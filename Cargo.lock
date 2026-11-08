@@ -627,6 +627,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "blurhash"
+version = "0.2.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e79769241dcd44edf79a732545e8b5cec84c247ac060f5252cd51885d093a8fc"
+
+[[package]]
 name = "bs58"
 version = "0.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2777,6 +2783,7 @@ dependencies = [
 name = "maser"
 version = "0.1.0"
 dependencies = [
+ "blurhash",
  "chrono",
  "eframe",
  "egui",

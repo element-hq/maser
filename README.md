@@ -114,17 +114,23 @@ an animated target outlives the frame that set it and fights those shifts.
 `MASER_TRACE=1` prints the per-frame scroll state. The client is built with
 `handle_refresh_tokens()` and persists refreshed tokens to `session.json` (MAS
 access tokens expire in minutes; without this, media and sync fail while cached
-rooms still render). Members panel has a live filter over name and id. Cmd/Ctrl-K opens a room
+rooms still render). Members panel has a live filter over name and id. Images and videos render as
+thumbnails (server-scaled to fit 800x600, or the sender's thumbnail for encrypted
+media) with their caption; a blurhash (`xyz.amorgan.blurhash`, decoded at 32x32)
+shows until the thumbnail lands. Tapping an image, or the avatar in member info,
+opens a full-window viewer of the original (thumbnail plus spinner while it
+downloads; Esc or click closes). Tapping a video downloads it to the temp dir and
+hands it to the OS player (`open` / `xdg-open`): no in-app video decoding. Cmd/Ctrl-K opens a room
 switcher (name and canonical alias, arrows/Enter/Esc, all hits in a scrolling list;
-`MASER_SWITCHER=<query>` pre-opens it and `MASER_KEYS=down,enter` injects keys for
-smoke tests).
+`MASER_SWITCHER=<query>` pre-opens it and `MASER_KEYS="down enter"` injects input for
+smoke tests: keys, `wait:<frames>`, `wheel:<px>`, `click:<x>,<y>`).
 
 Gaps on this branch: without Inter installed `<b>` falls back to the regular
 face; emoji-presentation sequences (`❤\uFE0F`) are routed to an "emoji" family
 by hand (`append`) because egui ignores the variation selector and would use
 Inter's text glyph, and the platform emoji font can't go first since Apple
 Color Emoji also claims space, digits, # and *; bare `❤` without the selector
-stays monochrome; the topic collapses to one truncated line; no macOS app-menu
+stays monochrome; only png/jpeg media decode (no gif/webp); the topic collapses to one truncated line; no macOS app-menu
 Log out; scroll offset corrections land one frame after history is prepended.
 
 ## Known gaps

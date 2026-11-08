@@ -73,13 +73,19 @@ enum Panel {
 
 #[derive(Clone, PartialEq)]
 enum Kind {
-    /// A message: plain body, and `formatted_body` when it has an HTML one.
-    Msg { body: String, html: Option<String> },
+    /// A message: plain body, `formatted_body` when it has an HTML one, and an image/video.
+    Msg { body: String, html: Option<String>, media: Option<Media> },
     /// A state change, as one line ("alice joined the room").
     State(String),
     /// The SDK's date divider.
     Day,
 }
+
+/// An image or video attachment. Thumbnails are cached under `t:<key>`, originals under
+/// `f:<key>`, decoded blurhashes under `b:<hash>` in `Maser::images`.
+#[derive(Clone)]
+struct Media { key: String, source: MediaSource, blurhash: Option<String>, w: u32, h: u32, video: bool, caption: Option<String>, name: String }
+impl PartialEq for Media { fn eq(&self, o: &Self) -> bool { self.key == o.key } }
 
 #[derive(Clone, PartialEq)]
 struct Item {
@@ -144,6 +150,10 @@ enum Cmd {
     Members(OwnedRoomId),
     /// Fetch one avatar thumbnail (members scrolled into view).
     Avatar(OwnedMxcUri),
+    /// Fetch an original (lightbox): cache key, source.
+    Fetch(String, MediaSource),
+    /// Download to a temp file and hand it to the OS (videos).
+    OpenExternal(MediaSource, String),
     /// Resolve a member row's profile (members scrolled into view).
     Profile(OwnedRoomId, OwnedUserId),
     /// Invalidate the session, wipe the local store, back to the login screen.
@@ -194,9 +204,11 @@ struct Maser {
     selected: Option<OwnedRoomId>,
     items: Vec<Item>,
     draft: String,
-    /// Decoded avatar thumbnails from the SDK thread; uploaded as textures on first use.
-    avatars: HashMap<OwnedMxcUri, Arc<Image>>,
-    textures: HashMap<OwnedMxcUri, egui::TextureHandle>,
+    /// Decoded images (avatars, thumbnails, originals, blurhashes) by cache key; uploaded as textures on first use.
+    images: HashMap<String, Arc<Image>>,
+    textures: HashMap<String, egui::TextureHandle>,
+    /// Full-screen media viewer: cache key of the original (thumbnail shows until it lands).
+    lightbox: Option<String>,
     icons: HashMap<&'static str, egui::TextureHandle>,
     member_filter: String,
     /// Cmd/Ctrl-K room switcher: (query, highlighted row).
@@ -231,7 +243,7 @@ impl Maser {
     fn fresh(tx: UnboundedSender<Cmd>, rx: std::sync::mpsc::Receiver<Box<dyn FnOnce(&mut Maser) + Send>>) -> Maser {
         Maser {
             tx, rx, logged_in: false, status: String::new(), hs: String::new(), user: String::new(), pass: String::new(),
-            rooms: vec![], selected: None, items: vec![], draft: String::new(), avatars: HashMap::new(), textures: HashMap::new(), icons: HashMap::new(), member_filter: String::new(), switcher: None,
+            rooms: vec![], selected: None, items: vec![], draft: String::new(), images: HashMap::new(), textures: HashMap::new(), lightbox: None, icons: HashMap::new(), member_filter: String::new(), switcher: None,
             topic: None, topic_open: false, panel: Panel::None, members: vec![], shown: WINDOW, rescroll: 3, last: None, anchor: None,
             set_offset: None, paginating: false, at_start: false, shot: None,
         }
@@ -344,20 +356,75 @@ impl Maser {
         ui.add_space(y - inner.bottom());
     }
 
-    fn tex(&mut self, ctx: &egui::Context, uri: Option<&OwnedMxcUri>) -> Option<egui::TextureId> {
-        let uri = uri?;
-        if let Some(t) = self.textures.get(uri) { return Some(t.id()); }
-        let img = self.avatars.get(uri)?.clone();
-        let t = ctx.load_texture(uri.to_string(), (*img).clone(), egui::TextureOptions::LINEAR);
-        let id = t.id();
-        self.textures.insert(uri.clone(), t);
-        Some(id)
+    fn tex(&mut self, ctx: &egui::Context, key: &str) -> Option<(egui::TextureId, Vec2)> {
+        if let Some(t) = self.textures.get(key) { return Some((t.id(), t.size_vec2())); }
+        let img = self.images.get(key)?.clone();
+        let t = ctx.load_texture(key, (*img).clone(), egui::TextureOptions::LINEAR);
+        let out = (t.id(), t.size_vec2());
+        self.textures.insert(key.to_owned(), t);
+        Some(out)
+    }
+
+    /// Open the viewer on an original, fetching it if needed.
+    fn open_lightbox(&mut self, key: &str, source: MediaSource) {
+        self.lightbox = Some(key.to_owned());
+        if !self.images.contains_key(&format!("f:{key}")) { self.send(Cmd::Fetch(key.to_owned(), source)); }
+    }
+
+    /// Thumbnail (or blurhash, or grey) fitted into 800x600 and the column; click opens the viewer.
+    fn media(&mut self, ui: &mut egui::Ui, m: &Media) {
+        let (w, h) = if m.w > 0 && m.h > 0 { (m.w as f32, m.h as f32) } else { (800.0, 600.0) };
+        let s = (800.0 / w).min(600.0 / h).min(ui.available_width() / w).min(1.0);
+        let (rect, resp) = ui.allocate_exact_size(Vec2::new(w * s, h * s), Sense::click());
+        let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+        let thumb = self.tex(ui.ctx(), &format!("t:{}", m.key));
+        let tex = thumb.or_else(|| {
+            let hash = m.blurhash.as_ref()?;
+            let key = format!("b:{hash}");
+            if !self.images.contains_key(&key) {
+                let px = blurhash::decode(hash, 32, 32, 1.0).ok()?;
+                self.images.insert(key.clone(), Arc::new(Image::from_rgba_unmultiplied([32, 32], &px)));
+            }
+            self.tex(ui.ctx(), &key)
+        });
+        match tex {
+            Some((t, _)) => { ui.painter().image(t, rect, uv, Color32::WHITE); }
+            None => { ui.painter().rect_filled(rect, 4.0, Color32::from_white_alpha(16)); }
+        }
+        if m.video {
+            ui.painter().circle_filled(rect.center(), 24.0, Color32::from_black_alpha(160));
+            ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, "▶", FontId::proportional(22.0), Color32::WHITE);
+        }
+        if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+            if m.video { self.send(Cmd::OpenExternal(m.source.clone(), m.name.clone())); } else { self.open_lightbox(&m.key, m.source.clone()); }
+        }
+    }
+
+    /// Full-window viewer: the original if loaded, else the thumbnail plus a spinner. Esc or click closes.
+    fn lightbox(&mut self, ctx: &egui::Context) {
+        let Some(key) = self.lightbox.clone() else { return };
+        let full = self.tex(ctx, &format!("f:{key}"));
+        let tex = full.or_else(|| self.tex(ctx, &format!("t:{key}")));
+        let screen = ctx.content_rect();
+        let clicked = egui::Area::new(egui::Id::new("lightbox")).order(egui::Order::Foreground).fixed_pos(screen.min).show(ctx, |ui| {
+            let (rect, resp) = ui.allocate_exact_size(screen.size(), Sense::click());
+            ui.painter().rect_filled(rect, 0.0, Color32::from_black_alpha(235));
+            let inner = rect.shrink(24.0);
+            if let Some((t, size)) = tex {
+                let s = (inner.width() / size.x).min(inner.height() / size.y).min(if full.is_some() { f32::INFINITY } else { 1.0 });
+                let r = egui::Rect::from_center_size(inner.center(), size * s);
+                ui.painter().image(t, r, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::WHITE);
+            }
+            if full.is_none() { ui.put(egui::Rect::from_center_size(inner.center(), Vec2::splat(32.0)), egui::Spinner::new()); }
+            resp.clicked()
+        }).inner;
+        if clicked || ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) { self.lightbox = None; }
     }
 
     /// A Compound avatar: the thumbnail if we have it, else the initial on a decorative colour.
     fn avatar(&mut self, ui: &mut egui::Ui, uri: Option<&OwnedMxcUri>, id: &str, name: &str, size: f32) -> egui::Response {
         let (rect, resp) = ui.allocate_exact_size(Vec2::splat(size), Sense::click());
-        if let Some(tex) = self.tex(ui.ctx(), uri) {
+        if let Some((tex, _)) = uri.and_then(|u| self.tex(ui.ctx(), u.as_str())) {
             ui.painter().image(tex, rect, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::WHITE);
         } else {
             let (bg, fg) = decorative(id);
@@ -397,7 +464,9 @@ impl Maser {
                     });
                     ui.vertical_centered(|ui| {
                         ui.add_space(24.0);
-                        self.avatar(ui, m.avatar.as_ref(), &m.id, &m.name, 96.0);
+                        if self.avatar(ui, m.avatar.as_ref(), &m.id, &m.name, 96.0).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && let Some(u) = &m.avatar {
+                            self.open_lightbox(u.as_str(), MediaSource::Plain(u.clone()));
+                        }
                         ui.add_space(8.0);
                         ui.label(bold(&m.name).size(16.0));
                         ui.label(RichText::new(&m.id).size(12.0).color(c(TEXT_SECONDARY)));
@@ -419,7 +488,7 @@ impl Maser {
                     egui::ScrollArea::vertical().auto_shrink(false).show_rows(ui, MEMBER_ROW, shown.len(), |ui, range| {
                         for idx in range {
                             let m = self.members[shown[idx]].clone();
-                            if let Some(u) = &m.avatar && !self.avatars.contains_key(u) { self.send(Cmd::Avatar(u.clone())); }
+                            if let Some(u) = &m.avatar && !self.images.contains_key(u.as_str()) { self.send(Cmd::Avatar(u.clone())); }
                             if !m.resolved && let (Some(room), Ok(uid)) = (&room, <&UserId>::try_from(m.id.as_str())) {
                                 self.send(Cmd::Profile(room.clone(), uid.to_owned()));
                             }
@@ -538,7 +607,7 @@ impl Maser {
             for i in &items {
                 if let Kind::State(t) = &i.kind { run.push(t.clone()); prev = None; continue; }
                 flush(ui, &mut run);
-                let Kind::Msg { body, html } = &i.kind else {
+                let Kind::Msg { body, html, media } = &i.kind else {
                     use chrono::TimeZone;
                     let day = chrono::Local.timestamp_millis_opt(i.ts as i64).single().map(|t| t.format("%A, %-d %B %Y").to_string()).unwrap_or_default();
                     ui.add_space(6.0);
@@ -570,7 +639,13 @@ impl Maser {
                             let quote = if who.is_empty() { format!("│ {what}") } else { format!("│ {who}: {what}") };
                             ui.add(Label::new(Text::plain(&quote, 12.0, c(TEXT_SECONDARY)).job).truncate());
                         }
-                        text.show(ui, false, Sense::hover());
+                        match media {
+                            Some(m) => {
+                                self.media(ui, m);
+                                if let Some(cap) = &m.caption { Text::plain(cap, 14.0, colour).show(ui, false, Sense::hover()); }
+                            }
+                            None => { text.show(ui, false, Sense::hover()); }
+                        }
                         self.reactions(ui, i);
                     });
                 });
@@ -756,7 +831,7 @@ impl Maser {
                 if edit.changed() { sel = 0; }
                 edit.request_focus();
                 if hits.is_empty() { ui.label(RichText::new("No rooms").color(c(TEXT_SECONDARY))); }
-                egui::ScrollArea::vertical().max_height(8.0 * 40.0).auto_shrink([false, true]).show(ui, |ui| {
+                egui::ScrollArea::vertical().max_height(8.0 * 40.0).min_scrolled_height(8.0 * 40.0).auto_shrink([false, true]).show(ui, |ui| {
                 for (i, (id, name, alias, avatar)) in hits.iter().enumerate() {
                     let bg = ui.painter().add(egui::Shape::Noop);
                     let resp = ui.scope_builder(egui::UiBuilder::new().sense(Sense::click()), |ui| {
@@ -801,15 +876,37 @@ impl eframe::App for Maser {
                 self.switcher = if self.switcher.is_some() { None } else { Some((String::new(), 0)) };
             }
             if self.switcher.is_none() && let Ok(q) = std::env::var("MASER_SWITCHER") { self.switcher = Some((q, 0)); unsafe { std::env::remove_var("MASER_SWITCHER") }; }
-            // Smoke test: MASER_KEYS=down,up,enter injects one key press per frame once the switcher is open.
-            if self.switcher.is_some() && let Ok(keys) = std::env::var("MASER_KEYS") {
-                let (k, rest) = keys.split_once(',').unwrap_or((&keys, ""));
-                let key = match k { "down" => egui::Key::ArrowDown, "up" => egui::Key::ArrowUp, _ => egui::Key::Enter };
-                ctx.input_mut(|i| i.events.push(egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE }));
-                unsafe { if rest.is_empty() { std::env::remove_var("MASER_KEYS") } else { std::env::set_var("MASER_KEYS", rest) } };
+            // Smoke test: MASER_KEYS="down up enter wait:30 wheel:400 click:550,300" injects one step per
+            // frame once a room is open and settled (wheel is logical px up; click is logical x,y).
+            if self.rescroll == 0 && !self.items.is_empty() && let Ok(keys) = std::env::var("MASER_KEYS") {
+                let (k, rest) = keys.trim().split_once(' ').unwrap_or((keys.trim(), ""));
+                let m = egui::Modifiers::NONE;
+                let mut next = rest.to_owned();
+                ctx.input_mut(|i| match k.split_once(':') {
+                    Some(("wait", n)) => if let Some(n) = n.parse::<u32>().ok().filter(|n| *n > 1) { next = format!("wait:{} {rest}", n - 1); },
+                    Some(("wheel", d)) => i.events.push(egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: Vec2::new(0.0, d.parse().unwrap_or(0.0)), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Wheel, modifiers: m }),
+                    Some(("click", xy)) => {
+                        let (x, y) = xy.split_once(',').unwrap_or(("0", "0"));
+                        let pos = egui::pos2(x.parse().unwrap_or(0.0), y.parse().unwrap_or(0.0));
+                        i.events.push(egui::Event::PointerMoved(pos));
+                        i.events.push(egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: true, modifiers: m });
+                        next = format!("release:{xy} {rest}");
+                    }
+                    Some(("release", xy)) => {
+                        let (x, y) = xy.split_once(',').unwrap_or(("0", "0"));
+                        let pos = egui::pos2(x.parse().unwrap_or(0.0), y.parse().unwrap_or(0.0));
+                        i.events.push(egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: false, modifiers: m });
+                    }
+                    _ => {
+                        let key = match k { "down" => egui::Key::ArrowDown, "up" => egui::Key::ArrowUp, "esc" => egui::Key::Escape, _ => egui::Key::Enter };
+                        i.events.push(egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: m });
+                    }
+                });
+                unsafe { if next.trim().is_empty() { std::env::remove_var("MASER_KEYS") } else { std::env::set_var("MASER_KEYS", next.trim()) } };
                 ctx.request_repaint();
             }
             self.main(ui);
+            self.lightbox(ctx);
             self.switcher(ctx);
         } else {
             egui::CentralPanel::default().show(ui, |ui| self.login(ui));
@@ -875,23 +972,36 @@ struct Sdk {
     replies_fetched: HashSet<String>,
     last_rooms: Vec<RoomSummary>,
     /// Avatar URIs already requested (the results go to the view's cache).
-    fetched: HashSet<OwnedMxcUri>,
+    fetched: HashSet<String>,
     /// Member rows whose profile has been resolved (reset per member list).
     profiled: HashSet<OwnedUserId>,
-    avatar_tx: UnboundedSender<(OwnedMxcUri, Arc<Image>)>,
+    avatar_tx: UnboundedSender<(String, Arc<Image>)>,
 }
 
 impl Sdk {
-    async fn start(client: Client, avatar_tx: UnboundedSender<(OwnedMxcUri, Arc<Image>)>) -> anyhow_lite::Result<Sdk> {
+    async fn start(client: Client, avatar_tx: UnboundedSender<(String, Arc<Image>)>) -> anyhow_lite::Result<Sdk> {
         let sync = SyncService::builder(client.clone()).build().await.map_err(|e| e.to_string())?;
         sync.start().await;
         Ok(Sdk { client, sync, timelines: HashMap::new(), live: None, last_rooms: vec![], fetched: HashSet::new(), profiled: HashSet::new(), replies_fetched: HashSet::new(), avatar_tx })
     }
 
     /// Fetch + decode an avatar thumbnail once; the UI gets it through `avatar_tx`.
+    /// Fetch + decode media once, downscaled to fit `max` (0 = as is); the UI gets it through `avatar_tx`.
+    fn fetch_media(&mut self, key: String, source: MediaSource, format: MediaFormat, max: (u32, u32)) {
+        if !self.fetched.insert(key.clone()) { return; }
+        let (media, tx) = (self.client.media(), self.avatar_tx.clone());
+        tokio::spawn(async move {
+            let Ok(bytes) = media.get_media_content(&MediaRequestParameters { source, format }, true).await else { return };
+            let Ok(mut decoded) = image::load_from_memory(&bytes) else { return };
+            if max.0 > 0 && (decoded.width() > max.0 || decoded.height() > max.1) { decoded = decoded.thumbnail(max.0, max.1); }
+            let rgba = decoded.to_rgba8();
+            let _ = tx.send((key, Arc::new(Image::from_rgba_unmultiplied([rgba.width() as usize, rgba.height() as usize], &rgba))));
+        });
+    }
+
     fn fetch_avatar(&mut self, uri: Option<&OwnedMxcUri>) {
         let Some(uri) = uri else { return };
-        if !self.fetched.insert(uri.clone()) {
+        if !self.fetched.insert(uri.to_string()) {
             return;
         }
         let (media, uri, tx) = (self.client.media(), uri.clone(), self.avatar_tx.clone());
@@ -913,7 +1023,7 @@ impl Sdk {
                 p.0[3] = (p.0[3] as f32 * (r - d + 0.5).clamp(0.0, 1.0)) as u8;
             }
             let img = Image::from_rgba_unmultiplied([rgba.width() as usize, rgba.height() as usize], &rgba);
-            let _ = tx.send((uri, Arc::new(img)));
+            let _ = tx.send((uri.to_string(), Arc::new(img)));
         });
     }
 
@@ -963,6 +1073,21 @@ impl Sdk {
         let Some((items, _, tl)) = &self.live else { return vec![] };
         let tl = tl.clone();
         let mut to_fetch: Vec<matrix_sdk::ruma::OwnedEventId> = Vec::new();
+        let mut thumbs: Vec<(String, MediaSource, MediaFormat)> = Vec::new();
+        // Thumbnail: the sender's one for encrypted media (servers can't make one), else a server scale.
+        let mut media = |source: &MediaSource, tsrc: Option<&MediaSource>, blurhash: Option<&String>, w: Option<matrix_sdk::ruma::UInt>, h: Option<matrix_sdk::ruma::UInt>, video: bool, body: &str, filename: Option<&String>| {
+            let key = match source { MediaSource::Plain(u) => u.to_string(), MediaSource::Encrypted(f) => f.url.to_string() };
+            let fmt = MediaFormat::Thumbnail(MediaThumbnailSettings::with_method(Method::Scale, 800u32.into(), 600u32.into()));
+            match (source, tsrc) {
+                (_, Some(t @ MediaSource::Encrypted(_))) => thumbs.push((format!("t:{key}"), t.clone(), MediaFormat::File)),
+                (_, Some(t)) => thumbs.push((format!("t:{key}"), t.clone(), fmt)),
+                (MediaSource::Plain(_), None) if !video => thumbs.push((format!("t:{key}"), source.clone(), fmt)),
+                (MediaSource::Encrypted(_), None) if !video => thumbs.push((format!("t:{key}"), source.clone(), MediaFormat::File)),
+                _ => {}
+            }
+            let caption = filename.filter(|f| *f != body).map(|_| body.to_owned());
+            Media { key, source: source.clone(), blurhash: blurhash.cloned(), w: w.map(u64::from).unwrap_or(0) as u32, h: h.map(u64::from).unwrap_or(0) as u32, video, caption, name: filename.cloned().unwrap_or_else(|| body.to_owned()) }
+        };
         let out: Vec<Item> = items.iter().filter_map(|i| {
             if let Some(VirtualTimelineItem::DateDivider(ts)) = i.as_virtual() {
                 return Some(Item { id: format!("day{}", ts.0), sender_id: String::new(), sender: String::new(), avatar: None, kind: Kind::Day, reactions: vec![], reply: None, ts: ts.0.into(), own: false, local: false });
@@ -979,9 +1104,14 @@ impl Sdk {
                             MessageType::Emote(t) => t.formatted.as_ref(),
                             _ => None,
                         };
-                        Kind::Msg { body: strip_reply_fallback(m.body()), html: formatted.filter(|f| f.format == MessageFormat::Html).map(|f| f.body.clone()) }
+                        let att = match m.msgtype() {
+                            MessageType::Image(c) => { let i = c.info.as_deref(); Some(media(&c.source, i.and_then(|i| i.thumbnail_source.as_ref()), i.and_then(|i| i.blurhash.as_ref()), i.and_then(|i| i.width), i.and_then(|i| i.height), false, &c.body, c.filename.as_ref())) }
+                            MessageType::Video(c) => { let i = c.info.as_deref(); Some(media(&c.source, i.and_then(|i| i.thumbnail_source.as_ref()), i.and_then(|i| i.blurhash.as_ref()), i.and_then(|i| i.width), i.and_then(|i| i.height), true, &c.body, c.filename.as_ref())) }
+                            _ => None,
+                        };
+                        Kind::Msg { body: strip_reply_fallback(m.body()), html: formatted.filter(|f| f.format == MessageFormat::Html).map(|f| f.body.clone()), media: att }
                     }
-                    None => Kind::Msg { body: e.content().as_unable_to_decrypt().map(|_| "🔒 Unable to decrypt".to_owned())?, html: None },
+                    None => Kind::Msg { body: e.content().as_unable_to_decrypt().map(|_| "🔒 Unable to decrypt".to_owned())?, html: None, media: None },
                 },
                 C::MembershipChange(m) => {
                     let who = m.display_name().unwrap_or_else(|| m.user_id().localpart().to_owned());
@@ -1044,6 +1174,7 @@ impl Sdk {
         for i in &out {
             self.fetch_avatar(i.avatar.as_ref());
         }
+        for (key, src, fmt) in thumbs { self.fetch_media(key, src, fmt, (800, 600)); }
         for id in to_fetch {
             if self.replies_fetched.insert(id.to_string()) {
                 let tl = tl.clone();
@@ -1147,8 +1278,8 @@ async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
             }
         };
         tokio::select! {
-            Some((uri, img)) = avatar_rx.recv() => {
-                ui.send(move |m| { m.avatars.insert(uri, img); });
+            Some((key, img)) = avatar_rx.recv() => {
+                ui.send(move |m| { m.images.insert(key, img); });
             },
             Some(diffs) = diffs => if let Some(s) = &mut sdk && let Some((items, _, tl)) = &mut s.live {
                 for d in diffs { d.apply(items); }
@@ -1251,6 +1382,21 @@ async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                     });
                 }
                 Cmd::Avatar(uri) => if let Some(s) = &mut sdk { s.fetch_avatar(Some(&uri)); },
+                // ponytail: 4096 cap keeps textures under GPU limits; tile if anyone posts a 10k panorama.
+                Cmd::Fetch(key, source) => if let Some(s) = &mut sdk { s.fetch_media(format!("f:{key}"), source, MediaFormat::File, (4096, 4096)); },
+                Cmd::OpenExternal(source, name) => if let Some(s) = &sdk {
+                    let media = s.client.media();
+                    tokio::spawn(async move {
+                        let Ok(bytes) = media.get_media_content(&MediaRequestParameters { source, format: MediaFormat::File }, true).await else { return };
+                        let name: String = name.chars().filter(|c| !matches!(c, '/' | '\\')).collect();
+                        let path = std::env::temp_dir().join("maser").join(name);
+                        let _ = std::fs::create_dir_all(path.parent().unwrap());
+                        if std::fs::write(&path, bytes).is_ok() {
+                            let opener = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+                            let _ = std::process::Command::new(opener).arg(&path).spawn();
+                        }
+                    });
+                },
                 Cmd::Logout => {
                     if let Some(s) = sdk.take() {
                         let _ = s.client.logout().await;
