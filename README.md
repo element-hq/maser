@@ -18,9 +18,12 @@ blenderui window (UI thread)  ──Cmd queue──▶  tokio thread: matrix-sdk
   `Vec<RoomSummary>` / `Vec<Item>` snapshots against the last ones and pushes
   changes to the view through `App::ui_sender()` (same snapshot-and-diff shape as
   laser's JSON API, minus the serialisation).
-* Vanilla crates.io `matrix-sdk 0.19.1` for now. The `Cargo.toml` comment marks
-  where to point it at `../matrix-rust-sdk` once laser's
-  minimised SDK settles.
+* Builds against two sibling checkouts, forked from laser's `laser` branches
+  onto a local `maser` branch (local work only, never pushed):
+  `../matrix-rust-sdk` (no regex, opt-in spaces/stickers/backups/
+  verification) and `../ruma` (`RUMA_EVENT_ALLOWLIST` compile-time allowlist for
+  event-enum deserializers, set in `.cargo/config.toml`; after editing it run
+  `cargo clean -p ruma-events`).
 * State: sqlite store in `~/.maser/` using the **system** libsqlite3 (not
   `bundled`), plus `session.json` (homeserver + tokens).
 * blenderui with `default-features = false, features = ["freetype"]`: no image
@@ -30,8 +33,9 @@ blenderui window (UI thread)  ──Cmd queue──▶  tokio thread: matrix-sdk
 
 ```
 cargo run --release
-./size.sh            # binary size + idle RSS, release profile
+./size.sh            # binary size + idle RSS/footprint, release profile
 ./size.sh baseline   # plain --release for comparison
+./build-nightly.sh   # nightly build-std + immediate-abort, smallest build (target-nightly/)
 ```
 
 Needs CMake and a C compiler (blenderui-sys builds the BUI kit from source).
