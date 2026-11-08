@@ -822,7 +822,8 @@ impl Sdk {
                         let what = ev.content.as_message().map(|m| strip_reply_fallback(m.body())).unwrap_or_else(|| "…".to_owned());
                         (who, what)
                     }
-                    _ => { to_fetch.push(r.event_id.clone()); (String::new(), "…".to_owned()) }
+                    // fetch_details_for_event takes the *reply* item's id, not the parent's
+                    _ => { to_fetch.extend(e.event_id().map(|id| id.to_owned())); (String::new(), "…".to_owned()) }
                 }),
                 kind,
                 reactions: e.reactions().iter().map(|(k, by)| (k.clone(), by.len(), me.as_ref().is_some_and(|m| by.contains_key(m)))).collect(),
