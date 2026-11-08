@@ -1,0 +1,44 @@
+[package]
+name = "maser"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+# Sibling checkouts (branch `maser`, forked from laser's `laser` branch): ../matrix-rust-sdk, ../ruma.
+matrix-sdk = { path = "../matrix-rust-sdk/crates/matrix-sdk", default-features = false, features = ["e2e-encryption", "sqlite", "rustls-aws-lc-rs"] }
+matrix-sdk-ui = { path = "../matrix-rust-sdk/crates/matrix-sdk-ui", default-features = false }
+# System libsqlite3 (macOS ships one): the `bundled` feature would compile sqlite into the binary.
+blenderui = { version = "0.5.0", default-features = false, features = ["freetype"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
+serde_json = "1"
+tracing = { version = "0.1", features = ["release_max_level_off"] }
+
+# Mirror the SDK workspace's patches so the dependency graph resolves identically.
+[patch."https://github.com/ruma/ruma"]
+ruma = { path = "../ruma/crates/ruma" }
+ruma-common = { path = "../ruma/crates/ruma-common" }
+ruma-events = { path = "../ruma/crates/ruma-events" }
+ruma-client-api = { path = "../ruma/crates/ruma-client-api" }
+ruma-html = { path = "../ruma/crates/ruma-html" }
+ruma-identifiers-validation = { path = "../ruma/crates/ruma-identifiers-validation" }
+ruma-macros = { path = "../ruma/crates/ruma-macros" }
+
+[patch.crates-io]
+const_panic = { git = "https://github.com/jplatte/const_panic", rev = "e0b317a9a7bde2d48a7d15b6a60d70e4a41d3b5f" }
+
+[profile.release]
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
+
+# What a plain `--release` gives, for comparison.
+[profile.baseline]
+inherits = "release"
+opt-level = 3
+lto = false
+codegen-units = 16
+panic = "unwind"
+strip = false

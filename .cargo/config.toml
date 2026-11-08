@@ -1,0 +1,5 @@
+[env]
+# Event types that get a real deserializer in ruma's Any*Event enums (see
+# ../ruma branch `laser`, ruma-macros). Everything else becomes `_Custom`.
+# Proc macros don't track env changes: after editing, `cargo clean -p ruma-events`.
+RUMA_EVENT_ALLOWLIST = "m.room.create,m.room.member,m.room.name,m.room.topic,m.room.avatar,m.room.canonical_alias,m.room.join_rules,m.room.history_visibility,m.room.guest_access,m.room.power_levels,m.room.encryption,m.room.tombstone,m.room.pinned_events,m.space.child,m.space.parent,io.element.functional_members,m.room.message,m.room.encrypted,m.room.redaction,m.reaction,m.sticker,m.room_key,m.room_key_request,m.forwarded_room_key,m.secret.request,m.secret.send,m.dummy,m.push_rules,m.direct,m.ignored_user_list,m.secret_storage.default_key,m.secret_storage.key.,m.cross_signing.master,m.cross_signing.self_signing,m.cross_signing.user_signing,m.megolm_backup.v1,m.fully_read,m.tag,m.marked_unread,m.receipt,m.typing,m.presence"
