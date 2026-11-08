@@ -342,7 +342,7 @@ impl Maser {
 
     fn right_panel(&mut self, ui: &mut egui::Ui) {
         if self.panel == Panel::None { return; }
-        egui::Panel::right("right").exact_size(260.0).resizable(false).show(ui, |ui| {
+        egui::Panel::right("right").default_size(260.0).min_size(160.0).show(ui, |ui| {
             match self.panel.clone() {
                 Panel::None => {}
                 Panel::Member(m) => {
@@ -355,13 +355,13 @@ impl Maser {
                         ui.add_space(16.0);
                         self.avatar(ui, m.avatar.as_ref(), &m.id, &m.name, 96.0);
                         ui.add_space(8.0);
-                        ui.label(RichText::new(&m.name).strong().size(16.0));
+                        ui.label(bold(&m.name).size(16.0));
                         ui.label(RichText::new(&m.id).size(12.0).color(c(TEXT_SECONDARY)));
                     });
                 }
                 Panel::Members => {
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new(format!("Members ({})", self.members.len())).strong());
+                        ui.label(bold(format!("Members ({})", self.members.len())));
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| if ui.button("Close").clicked() { self.panel = Panel::None; });
                     });
                     ui.separator();
@@ -390,28 +390,36 @@ impl Maser {
     }
 
     fn main(&mut self, ui: &mut egui::Ui) {
-        egui::Panel::left("rooms").exact_size(300.0).resizable(false).show(ui, |ui| {
+        egui::Panel::left("rooms").default_size(300.0).min_size(200.0).show(ui, |ui| {
             ui.add_space(4.0);
             egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
                 let rooms = self.rooms.clone();
                 for r in &rooms {
                     let sel = self.selected.as_ref() == Some(&r.id);
+                    // Background goes in a placeholder shape and is sized from the row's final rect:
+                    // `max_rect` inside a scroll area is everything below, not the row.
+                    let bg = ui.painter().add(egui::Shape::Noop);
                     let resp = ui.scope_builder(egui::UiBuilder::new().sense(Sense::click()), |ui| {
-                        let rect = ui.max_rect().expand2(Vec2::new(0.0, 4.0));
-                        if sel { ui.painter().rect_filled(rect, 8.0, c(SELECTED)); }
-                        ui.horizontal(|ui| {
-                            self.avatar(ui, r.avatar.as_ref(), r.id.as_str(), &r.name, 40.0);
-                            ui.vertical(|ui| {
-                                ui.add(Label::new(RichText::new(&r.name).strong()).truncate().selectable(false));
-                                ui.add(Label::new(RichText::new(r.preview.clone().unwrap_or_default()).size(12.0).color(c(TEXT_SECONDARY))).truncate().selectable(false));
-                            });
+                        // Fixed-height row (a nested layout would otherwise take the whole scroll area);
+                        // badge first (right to left) so the text column truncates to what is left.
+                        ui.allocate_ui_with_layout(Vec2::new(ui.available_width() - 8.0, 40.0), Layout::right_to_left(Align::Center), |ui| {
                             if r.unread > 0 {
-                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                    ui.add(egui::Button::new(RichText::new(r.unread.to_string()).size(11.0).strong().color(Color32::WHITE)).fill(c(ACCENT)).corner_radius(10.0));
-                                });
+                                ui.add(egui::Button::new(RichText::new(r.unread.to_string()).size(11.0).color(Color32::WHITE)).fill(c(ACCENT)).corner_radius(10.0));
                             }
+                            ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), 40.0), Layout::left_to_right(Align::Center), |ui| {
+                                self.avatar(ui, r.avatar.as_ref(), r.id.as_str(), &r.name, 40.0);
+                                ui.vertical(|ui| {
+                                    ui.set_max_width(ui.available_width());
+                                    ui.add(Label::new(bold(&r.name)).truncate().selectable(false));
+                                    ui.add(Label::new(RichText::new(r.preview.clone().unwrap_or_default()).size(12.0).color(c(TEXT_SECONDARY))).truncate().selectable(false));
+                                });
+                            });
                         });
                     }).response;
+                    if sel || resp.hovered() {
+                        let colour = if sel { c(SELECTED) } else { Color32::from_white_alpha(8) };
+                        ui.painter().set(bg, egui::Shape::rect_filled(resp.rect.expand2(Vec2::new(4.0, 4.0)), 8.0, colour));
+                    }
                     if resp.clicked() { self.open(r.id.clone()); }
                     ui.add_space(8.0);
                 }
@@ -440,7 +448,7 @@ impl Maser {
                         self.avatar(ui, r.avatar.as_ref(), r.id.as_str(), &r.name, 32.0);
                         ui.vertical(|ui| {
                             ui.set_max_width(ui.available_width() - 180.0); // room for the Members button
-                            ui.label(RichText::new(&r.name).strong().size(16.0));
+                            ui.label(bold(&r.name).size(16.0));
                             if let Some((plain, html)) = self.topic.clone().filter(|(t, _)| !t.trim().is_empty()) {
                                 let job = match html { Some(h) => rich(&h, 12.0, c(TEXT_SECONDARY)), None => plain_job(&plain, 12.0, c(TEXT_SECONDARY)) };
                                 let label = Label::new(job).sense(Sense::click());
@@ -505,7 +513,7 @@ impl Maser {
                     ui.vertical(|ui| {
                         if !grouped {
                             ui.horizontal(|ui| {
-                                ui.label(RichText::new(&i.sender).strong().size(14.0));
+                                ui.label(bold(&i.sender).size(14.0));
                                 ui.label(RichText::new(clock(i.ts)).size(11.0).color(c(TEXT_SECONDARY)));
                             });
                         }
@@ -570,7 +578,7 @@ fn rich(html: &str, size: f32, colour: Color32) -> LayoutJob {
                 let tag = el.name.local.to_string();
                 let block = matches!(tag.as_str(), "p" | "div" | "blockquote" | "ul" | "ol" | "li" | "pre" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "hr" | "table" | "tr");
                 match tag.as_str() {
-                    "b" | "strong" => f.color = Color32::WHITE,
+                    "b" | "strong" => f.font_id.family = bold_family(),
                     "i" | "em" => f.italics = true,
                     "u" => f.underline = Stroke::new(1.0, f.color),
                     "s" | "del" => f.strikethrough = Stroke::new(1.0, f.color),
@@ -1057,6 +1065,32 @@ async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
 }
 
 
+fn bold_family() -> egui::FontFamily { egui::FontFamily::Name("bold".into()) }
+fn bold(text: impl Into<String>) -> RichText { RichText::new(text).family(bold_family()) }
+
+/// Inter from the installed fonts (Regular into the proportional family, Bold as "bold").
+/// ponytail: no embedding (Regular + Bold is ~690 KB of binary); falls back to egui's Ubuntu
+/// Light, with "bold" then aliasing the proportional chain.
+fn install_fonts(ctx: &egui::Context) {
+    use egui::epaint::text::{FontInsert, FontPriority, InsertFontFamily, FontData};
+    let home = std::env::var("HOME").unwrap_or_default();
+    let dirs = [format!("{home}/Library/Fonts"), "/Library/Fonts".into(), format!("{home}/.local/share/fonts"), "/usr/share/fonts/truetype/inter".into(), "/usr/share/fonts/TTF".into()];
+    let find = |names: &[&str]| dirs.iter().flat_map(|d| names.iter().map(move |n| format!("{d}/{n}"))).find_map(|p| std::fs::read(p).ok());
+    let mut defs = egui::FontDefinitions::default();
+    let bold = find(&["Inter_700Bold.ttf", "Inter-Bold.ttf", "Inter-Bold.otf"]);
+    let mut bold_chain = defs.families[&egui::FontFamily::Proportional].clone();
+    if let Some(data) = find(&["Inter_400Regular.ttf", "Inter-Regular.ttf", "Inter-Regular.otf"]) {
+        defs.font_data.insert("Inter".into(), std::sync::Arc::new(FontData::from_owned(data)));
+        defs.families.get_mut(&egui::FontFamily::Proportional).unwrap().insert(0, "Inter".into());
+        bold_chain.insert(0, "Inter".into());
+    }
+    defs.families.insert(bold_family(), bold_chain);
+    ctx.set_fonts(defs);
+    if let Some(data) = bold {
+        ctx.add_font(FontInsert::new("Inter-Bold", FontData::from_owned(data), vec![InsertFontFamily { family: bold_family(), priority: FontPriority::Highest }]));
+    }
+}
+
 fn main() {
     rustls::crypto::ring::default_provider().install_default().expect("rustls provider");
     // `maser --screenshot out.png [--wait secs]`: capture the window after `wait` seconds and exit.
@@ -1073,6 +1107,7 @@ fn main() {
     eframe::run_native("maser", opts, Box::new(move |cc| {
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
         let (ui_tx, ui_rx) = std::sync::mpsc::channel();
+        install_fonts(&cc.egui_ctx);
         let ui = UiSender { tx: ui_tx, ctx: cc.egui_ctx.clone() };
         let mut app = Maser::fresh(tx, ui_rx);
         app.shot = shot.map(|p| (p, std::time::Instant::now(), wait));
