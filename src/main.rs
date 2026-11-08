@@ -334,7 +334,7 @@ impl Maser {
         let Some(room) = self.selected.clone() else { return };
         ui.horizontal_wrapped(|ui| {
             for (key, count, mine) in &i.reactions {
-                let chip = egui::Button::new(RichText::new(format!("{key} {count}")).size(12.0)).corner_radius(10.0).selected(*mine);
+                let chip = egui::Button::new(plain_job(&format!("{key} {count}"), 12.0, ui.visuals().text_color())).corner_radius(10.0).selected(*mine);
                 if ui.add(chip).clicked() { self.send(Cmd::React(room.clone(), i.id.clone(), key.clone())); }
             }
         });
@@ -411,7 +411,7 @@ impl Maser {
                                 ui.vertical(|ui| {
                                     ui.set_max_width(ui.available_width());
                                     ui.add(Label::new(bold(&r.name)).truncate().selectable(false));
-                                    ui.add(Label::new(RichText::new(r.preview.clone().unwrap_or_default()).size(12.0).color(c(TEXT_SECONDARY))).truncate().selectable(false));
+                                    ui.add(Label::new(plain_job(r.preview.as_deref().unwrap_or(""), 12.0, c(TEXT_SECONDARY))).truncate().selectable(false));
                                 });
                             });
                         });
@@ -519,7 +519,7 @@ impl Maser {
                         }
                         if let Some((who, what)) = &i.reply {
                             let quote = if who.is_empty() { format!("│ {what}") } else { format!("│ {who}: {what}") };
-                            ui.add(Label::new(RichText::new(quote).size(12.0).color(c(TEXT_SECONDARY))).truncate());
+                            ui.add(Label::new(plain_job(&quote, 12.0, c(TEXT_SECONDARY))).truncate());
                         }
                         ui.add(Label::new(job).wrap());
                         self.reactions(ui, i);
@@ -544,8 +544,26 @@ impl Maser {
 
 fn plain_job(text: &str, size: f32, colour: Color32) -> LayoutJob {
     let mut job = LayoutJob::default();
-    job.append(text, 0.0, TextFormat { font_id: FontId::proportional(size), color: colour, ..Default::default() });
+    append(&mut job, text, &TextFormat { font_id: FontId::proportional(size), color: colour, ..Default::default() });
     job
+}
+
+fn emoji_family() -> egui::FontFamily { egui::FontFamily::Name("emoji".into()) }
+
+/// `job.append`, but emoji-presentation sequences (`X\u{FE0F}`) go to the "emoji" family so the
+/// colour font wins over Inter's text glyph for ❤️ ☺️ ✈️. egui picks the first font with a glyph
+/// and ignores the variation selector; the emoji font can't simply go first because Apple Color
+/// Emoji also claims space, digits, # and *.
+fn append(job: &mut LayoutJob, text: &str, f: &TextFormat) {
+    let mut rest = text;
+    while let Some(i) = rest.find('\u{FE0F}') {
+        let start = rest[..i].char_indices().next_back().map_or(i, |(j, _)| j);
+        let end = i + '\u{FE0F}'.len_utf8();
+        if start > 0 { job.append(&rest[..start], 0.0, f.clone()); }
+        job.append(&rest[start..end], 0.0, TextFormat { font_id: FontId::new(f.font_id.size, emoji_family()), ..f.clone() });
+        rest = &rest[end..];
+    }
+    if !rest.is_empty() { job.append(rest, 0.0, f.clone()); }
 }
 
 /// A Matrix HTML body as one egui text layout: ruma-html parses and sanitises it (spec
@@ -562,7 +580,7 @@ fn rich(html: &str, size: f32, colour: Color32) -> LayoutJob {
                 if line.is_empty() { continue; }
                 if self.at_line_start && !self.prefix.is_empty() { self.job.append(&self.prefix, 0.0, f.clone()); }
                 self.at_line_start = false;
-                self.job.append(line, 0.0, f.clone());
+                append(&mut self.job, line, f);
             }
         }
         fn newline(&mut self) {
@@ -1085,6 +1103,9 @@ fn install_fonts(ctx: &egui::Context) {
         bold_chain.insert(0, "Inter".into());
     }
     defs.families.insert(bold_family(), bold_chain);
+    // No configured fonts: eframe's system font provider then discovers the platform colour
+    // emoji font (memory-mapped) for every cluster routed here.
+    defs.families.insert(emoji_family(), Vec::new());
     ctx.set_fonts(defs);
     if let Some(data) = bold {
         ctx.add_font(FontInsert::new("Inter-Bold", FontData::from_owned(data), vec![InsertFontFamily { family: bold_family(), priority: FontPriority::Highest }]));

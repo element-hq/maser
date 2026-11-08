@@ -103,9 +103,11 @@ dependency graph (winit, glutin, glow, accesskit). Smoke test:
 (captures the real window; there is no headless mode).
 
 Gaps on this branch: links in rich text are styled but not clickable; without
-Inter installed `<b>` falls back to the regular face; emoji that Inter also
-covers as text glyphs (❤ ✈ ☺) render monochrome because egui ignores the
-emoji variation selector; the topic collapses to one truncated line; no macOS app-menu Log out; infinite scroll
+Inter installed `<b>` falls back to the regular face; emoji-presentation
+sequences (`❤\uFE0F`) are routed to an "emoji" family by hand (`append`)
+because egui ignores the variation selector and would use Inter's text glyph,
+and the platform emoji font can't go first since Apple Color Emoji also claims
+space, digits, # and *; bare `❤` without the selector stays monochrome; the topic collapses to one truncated line; no macOS app-menu Log out; infinite scroll
 corrects the scroll offset one frame after history is prepended.
 
 ## Known gaps
