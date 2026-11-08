@@ -197,6 +197,7 @@ struct Maser {
     avatars: HashMap<OwnedMxcUri, Arc<Image>>,
     textures: HashMap<OwnedMxcUri, egui::TextureHandle>,
     icons: HashMap<&'static str, egui::TextureHandle>,
+    member_filter: String,
     /// The open room's topic: plain text and, when it has one, HTML; expanded or clamped.
     topic: Option<(String, Option<String>)>,
     topic_open: bool,
@@ -227,7 +228,7 @@ impl Maser {
     fn fresh(tx: UnboundedSender<Cmd>, rx: std::sync::mpsc::Receiver<Box<dyn FnOnce(&mut Maser) + Send>>) -> Maser {
         Maser {
             tx, rx, logged_in: false, status: String::new(), hs: String::new(), user: String::new(), pass: String::new(),
-            rooms: vec![], selected: None, items: vec![], draft: String::new(), avatars: HashMap::new(), textures: HashMap::new(), icons: HashMap::new(),
+            rooms: vec![], selected: None, items: vec![], draft: String::new(), avatars: HashMap::new(), textures: HashMap::new(), icons: HashMap::new(), member_filter: String::new(),
             topic: None, topic_open: false, panel: Panel::None, members: vec![], shown: WINDOW, rescroll: 3, last: None, anchor: None,
             set_offset: None, paginating: false, at_start: false, shot: None,
         }
@@ -260,6 +261,7 @@ impl Maser {
         self.topic = None;
         self.topic_open = false;
         self.members.clear();
+        self.member_filter.clear();
         self.shown = WINDOW;
         if self.panel != Panel::None { self.panel = Panel::Members; self.send(Cmd::Members(id.clone())); }
         self.rescroll = 3;
@@ -307,8 +309,8 @@ impl Maser {
     }
 
     /// Texture for an avatar we have decoded, uploaded on first use.
-    /// A Compound icon (assets/icons, white 48 px rasters of the SVGs) as a button.
-    fn icon_button(&mut self, ui: &mut egui::Ui, name: &'static str, text: Option<String>) -> egui::Response {
+    /// A Compound icon (assets/icons, white 48 px rasters of the SVGs) in a 32 px round button.
+    fn icon_button(&mut self, ui: &mut egui::Ui, name: &'static str) -> egui::Response {
         let tex = self.icons.entry(name).or_insert_with(|| {
             let png: &[u8] = match name {
                 "close" => include_bytes!("../assets/icons/close.png"),
@@ -319,10 +321,23 @@ impl Maser {
             let img = image::load_from_memory(png).expect("icon").to_rgba8();
             let img = egui::ColorImage::from_rgba_unmultiplied([img.width() as usize, img.height() as usize], &img);
             ui.ctx().load_texture(name, img, egui::TextureOptions::LINEAR)
-        });
-        let img = egui::Image::from_texture((tex.id(), Vec2::splat(48.0))).fit_to_exact_size(Vec2::splat(20.0)).tint(ui.visuals().text_color());
-        let b = match text { Some(t) => egui::Button::image_and_text(img, t), None => egui::Button::image(img) };
-        ui.add(b.frame(false))
+        }).id();
+        let (rect, resp) = ui.allocate_exact_size(Vec2::splat(32.0), Sense::click());
+        let v = ui.style().interact(&resp);
+        ui.painter().circle_filled(rect.center(), 16.0, if resp.hovered() { v.bg_fill } else { ui.visuals().faint_bg_color });
+        egui::Image::from_texture((tex, Vec2::splat(48.0))).tint(v.text_color()).paint_at(ui, egui::Rect::from_center_size(rect.center(), Vec2::splat(20.0)));
+        resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+    }
+
+    /// A header row of at least HEADER height from the panel's top, with a full-width hairline
+    /// under it. Both the room header and the members header use it, so the lines coincide.
+    fn header(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
+        let top = ui.clip_rect().top();
+        let h = HEADER - (ui.cursor().top() - top) - 8.0;
+        let inner = ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), h), Layout::left_to_right(Align::Center), add).response.rect;
+        let y = inner.bottom().max(top + HEADER - 1.0);
+        ui.painter().hline(ui.clip_rect().x_range(), y, ui.visuals().widgets.noninteractive.bg_stroke);
+        ui.add_space(y - inner.bottom());
     }
 
     fn tex(&mut self, ctx: &egui::Context, uri: Option<&OwnedMxcUri>) -> Option<egui::TextureId> {
@@ -372,12 +387,12 @@ impl Maser {
             match self.panel.clone() {
                 Panel::None => {}
                 Panel::Member(m) => {
-                    egui::Panel::top("rheader").exact_size(HEADER).show(ui, |ui| ui.horizontal_centered(|ui| {
-                        if self.icon_button(ui, "back", None).clicked() { self.panel = Panel::Members; }
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| if self.icon_button(ui, "close", None).clicked() { self.panel = Panel::None; });
-                    }));
+                    Self::header(ui, |ui| {
+                        if self.icon_button(ui, "back").clicked() { self.panel = Panel::Members; }
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| if self.icon_button(ui, "close").clicked() { self.panel = Panel::None; });
+                    });
                     ui.vertical_centered(|ui| {
-                        ui.add_space(16.0);
+                        ui.add_space(24.0);
                         self.avatar(ui, m.avatar.as_ref(), &m.id, &m.name, 96.0);
                         ui.add_space(8.0);
                         ui.label(bold(&m.name).size(16.0));
@@ -385,15 +400,21 @@ impl Maser {
                     });
                 }
                 Panel::Members => {
-                    egui::Panel::top("rheader").exact_size(HEADER).show(ui, |ui| ui.horizontal_centered(|ui| {
+                    Self::header(ui, |ui| {
                         ui.label(bold(format!("Members ({})", self.members.len())));
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| if self.icon_button(ui, "close", None).clicked() { self.panel = Panel::None; });
-                    }));
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| if self.icon_button(ui, "close").clicked() { self.panel = Panel::None; });
+                    });
                     let room = self.selected.clone();
+                    ui.add_space(8.0);
+                    ui.add(TextEdit::singleline(&mut self.member_filter).hint_text("Filter members").desired_width(f32::INFINITY));
+                    ui.add_space(4.0);
+                    // ponytail: linear scan of ids + names per frame; index it if 7k members ever show up slow.
+                    let q = self.member_filter.to_lowercase();
+                    let shown: Vec<usize> = (0..self.members.len()).filter(|&i| q.is_empty() || { let m = &self.members[i]; m.name.to_lowercase().contains(&q) || m.id.to_lowercase().contains(&q) }).collect();
                     // Virtual list: only the visible rows are laid out; they resolve their profile as they appear.
-                    egui::ScrollArea::vertical().auto_shrink(false).show_rows(ui, MEMBER_ROW, self.members.len(), |ui, range| {
+                    egui::ScrollArea::vertical().auto_shrink(false).show_rows(ui, MEMBER_ROW, shown.len(), |ui, range| {
                         for idx in range {
-                            let m = self.members[idx].clone();
+                            let m = self.members[shown[idx]].clone();
                             if let Some(u) = &m.avatar && !self.avatars.contains_key(u) { self.send(Cmd::Avatar(u.clone())); }
                             if !m.resolved && let (Some(room), Ok(uid)) = (&room, <&UserId>::try_from(m.id.as_str())) {
                                 self.send(Cmd::Profile(room.clone(), uid.to_owned()));
@@ -454,7 +475,7 @@ impl Maser {
             ui.add_space(6.0);
             ui.horizontal(|ui| ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let enabled = self.selected.is_some();
-                ui.add_enabled_ui(enabled, |ui| if self.icon_button(ui, "send", None).clicked() { self.send_draft(); });
+                ui.add_enabled_ui(enabled, |ui| if self.icon_button(ui, "send").clicked() { self.send_draft(); });
                 let edit = ui.add_enabled(enabled, TextEdit::singleline(&mut self.draft).hint_text("Message…").desired_width(ui.available_width()));
                 if edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                     self.send_draft();
@@ -464,16 +485,12 @@ impl Maser {
             ui.add_space(6.0);
         });
         let room = self.selected.as_ref().and_then(|id| self.rooms.iter().find(|r| &r.id == id)).cloned();
-        let mut header = egui::Panel::top("header");
-        if !self.topic_open { header = header.exact_size(HEADER); }
-        header.show(ui, |ui| {
-            ui.add_space(6.0);
-            ui.horizontal(|ui| {
+        egui::Panel::top("header").frame(egui::Frame::NONE.inner_margin(8).fill(ui.visuals().panel_fill)).show_separator_line(false).show(ui, |ui| Self::header(ui, |ui| {
                 match &room {
                     Some(r) => {
                         self.avatar(ui, r.avatar.as_ref(), r.id.as_str(), &r.name, 32.0);
                         ui.vertical(|ui| {
-                            ui.set_max_width(ui.available_width() - 80.0); // room for the members button
+                            ui.set_max_width(ui.available_width() - 48.0); // room for the members button
                             ui.label(bold(&r.name).size(16.0));
                             if let Some((plain, html)) = self.topic.clone().filter(|(t, _)| !t.trim().is_empty()) {
                                 let text = match html { Some(h) => rich(&h, 12.0, c(TEXT_SECONDARY)), None => Text::plain(&plain, 12.0, c(TEXT_SECONDARY)) };
@@ -486,14 +503,11 @@ impl Maser {
                     None => { ui.label(RichText::new("Pick a room").color(c(TEXT_SECONDARY))); }
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    let count = room.as_ref().map(|r| r.members.to_string());
-                    if self.icon_button(ui, "members", count).clicked() && let Some(id) = self.selected.clone() {
+                    if self.icon_button(ui, "members").clicked() && let Some(id) = self.selected.clone() {
                         self.panel = if self.panel == Panel::None { self.send(Cmd::Members(id)); Panel::Members } else { Panel::None };
                     }
                 });
-            });
-            ui.add_space(6.0);
-        });
+        }));
         egui::CentralPanel::default().show(ui, |ui| self.timeline(ui));
     }
 
@@ -759,12 +773,27 @@ async fn build_client(hs: &str) -> anyhow_lite::Result<Client> {
     let state = matrix_sdk_sqlite::SqliteStateStore::open(&dir, None).await.map_err(|e| e.to_string())?;
     let crypto = matrix_sdk_sqlite::SqliteCryptoStore::open(&dir, None).await.map_err(|e| e.to_string())?;
     let events = matrix_sdk_sqlite::SqliteEventCacheStore::open(&dir, None).await.map_err(|e| e.to_string())?;
-    Client::builder()
+    let client = Client::builder()
         .server_name_or_homeserver_url(hs)
         .store_config(StoreConfig::new(CrossProcessLockConfig::SingleProcess).state_store(state).crypto_store(crypto).event_cache_store(events))
+        // OAuth (MAS) access tokens are short-lived: refresh them, and persist the new ones.
+        .handle_refresh_tokens()
         .build()
         .await
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    let (c, mut changes) = (client.clone(), client.subscribe_to_session_changes());
+    tokio::spawn(async move {
+        while let Ok(change) = changes.recv().await {
+            match (change, c.session()) {
+                (matrix_sdk::SessionChange::TokensRefreshed, Some(matrix_sdk::AuthSession::OAuth(s))) =>
+                    save_session(&dir.join("session.json"), &c, Saved::OAuth { client_id: s.client_id.to_string(), user: s.user }),
+                (matrix_sdk::SessionChange::TokensRefreshed, Some(matrix_sdk::AuthSession::Matrix(s))) => save_session(&dir.join("session.json"), &c, Saved::Matrix(s)),
+                (matrix_sdk::SessionChange::UnknownToken { .. }, _) => eprintln!("maser: session invalid; log out and in again"),
+                _ => {}
+            }
+        }
+    });
+    Ok(client)
 }
 
 struct Sdk {

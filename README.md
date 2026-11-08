@@ -111,7 +111,10 @@ the first rendered event id (plus the paginating spinner) is the "content
 above" key; when it changes and the content height changes, the offset shifts
 by the growth so what is on screen stays put. Scroll animation is off because
 an animated target outlives the frame that set it and fights those shifts.
-`MASER_TRACE=1` prints the per-frame scroll state.
+`MASER_TRACE=1` prints the per-frame scroll state. The client is built with
+`handle_refresh_tokens()` and persists refreshed tokens to `session.json` (MAS
+access tokens expire in minutes; without this, media and sync fail while cached
+rooms still render). Members panel has a live filter over name and id.
 
 Gaps on this branch: without Inter installed `<b>` falls back to the regular
 face; emoji-presentation sequences (`❤\uFE0F`) are routed to an "emoji" family
