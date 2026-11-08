@@ -259,6 +259,7 @@ impl Maser {
     }
 
     fn open(&mut self, id: OwnedRoomId) {
+        if self.selected.as_ref() == Some(&id) { return; } // re-opening would blank the room for a frame
         self.selected = Some(id.clone());
         self.items.clear();
         self.topic = None;
