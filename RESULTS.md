@@ -65,3 +65,5 @@ the kit stopped pulling in C++ unwinding via FreeType); nightly has 1 KB.
   feature as laser did for IndexedDB).
 * The kit itself: Blender widgets we never show (number sliders, colour
   pickers, menus, file browser code paths).
+
+| 2026-11-08 | egui branch: eframe 0.37 glow + accesskit + system_fonts, same SDK | 11,630 KB stable | main at the same commit: 10,072 KB |

@@ -89,6 +89,22 @@ maser --screenshot out.ppm --steps "wait 5;click 120 12;wait 3;click 500 581;typ
 Steps are `wait <s>`, `click <x> <y>`, `type <text>`, `key <keysym>`; the final
 frame is written as a binary PPM (`sips -s format png out.ppm --out out.png`).
 
+## Branch `egui`
+
+Same SDK thread, commands and snapshots; the view is eframe 0.37 (glow backend,
+accesskit, system fonts) instead of blenderui. What it buys: selectable text
+everywhere, native draggable scrollbars, colour emoji via the platform font,
+screen-reader support via accesskit, and `ScrollArea::show_rows` for the member
+list. What it costs: ~1.5 MB more binary (see RESULTS.md) and a heavier
+dependency graph (winit, glutin, glow, accesskit). Smoke test:
+`MASER_OPEN="room name" [MASER_PANEL=members] maser --screenshot out.png --wait 8`
+(captures the real window; there is no headless mode).
+
+Gaps on this branch: links in rich text are styled but not clickable; `<b>` is
+rendered brighter because egui's default fonts have no bold face; the topic
+collapses to one truncated line; no macOS app-menu Log out; infinite scroll
+corrects the scroll offset one frame after history is prepended.
+
 ## Known gaps
 
 * Enter-to-send relies on the vendored blenderui patch that forwards the kit's

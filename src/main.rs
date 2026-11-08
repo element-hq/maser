@@ -1,16 +1,16 @@
 #![recursion_limit = "256"]
-//! maser: how small can a desktop Matrix client be on matrix-rust-sdk + blenderui?
+//! maser: how small can a desktop Matrix client be on matrix-rust-sdk + egui?
 //!
 //! One tokio thread owns the SDK; the UI thread owns the window. They talk
 //! through two queues: `Cmd` (UI → SDK) and `UiSender` closures (SDK → UI)
-//! that overwrite plain snapshot structs on the view, like laser's JSON
-//! snapshots but without the serialisation.
+//! applied to the app state before the next frame. Branch `egui`: the view is
+//! eframe/egui instead of blenderui, to compare size and get selectable text,
+//! native scrollbars, colour emoji and accessibility.
 
-use std::{collections::{HashMap, HashSet}, pin::Pin, rc::Rc, sync::Arc, time::Duration};
+use std::{collections::{HashMap, HashSet}, pin::Pin, sync::Arc, time::Duration};
 
 use futures_util::{Stream, StreamExt};
 
-use blenderui::prelude::*;
 use matrix_sdk::{
     Client, Room, RoomMemberships,
     deserialized_responses::RawSyncOrStrippedState,
@@ -30,7 +30,7 @@ use matrix_sdk::{
     },
     utils::UrlOrQuery,
 };
-use matrix_sdk_base::{StateStore, latest_event::LatestEventValue};
+use matrix_sdk_base::latest_event::LatestEventValue;
 use serde::{Deserialize, Serialize};
 use url::Url;
 use matrix_sdk_ui::{
@@ -89,12 +89,14 @@ struct Item {
     kind: Kind,
     /// (key, count, includes me)
     reactions: Vec<(String, usize, bool)>,
+    /// The replied-to event: (sender, body); body "…" while the SDK fetches it.
+    reply: Option<(String, String)>,
     ts: u64,
     own: bool,
     local: bool,
 }
 
-// Compound dark-theme tokens (compound-design-tokens), on Blender's grey canvas.
+// Compound dark-theme tokens (compound-design-tokens).
 const TEXT_SECONDARY: u32 = 0xa9b2bc;
 const BORDER: u32 = 0x3f4349;
 const SELECTED: u32 = 0x4a4d52;
@@ -110,19 +112,15 @@ const DECORATIVE: [(u32, u32); 6] = [
 const WINDOW: usize = 100;
 const MEMBER_ROW: f32 = 44.0;
 
-/// A Compound avatar: the thumbnail if we have it, else the initial on a decorative colour.
-fn avatar_el(avatars: &HashMap<OwnedMxcUri, Arc<blenderui::paint::Image>>, uri: Option<&OwnedMxcUri>, id: &str, name: &str, size: f32) -> Div {
-    let d = div().w(px(size)).h(px(size)).flex_shrink_0().rounded_full().overflow_hidden();
-    if let Some(pic) = uri.and_then(|u| avatars.get(u)) {
-        return d.child(img().image(pic.clone()).w(px(size)).h(px(size)).class("object-cover"));
-    }
-    let (bg, fg) = decorative(id);
-    let initial = name.trim_start_matches(['@', '#', '!']).chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default();
-    d.flex().items_center().justify_center().bg(rgb(bg)).text_color(rgb(fg)).font_weight(FontWeight::SEMIBOLD).text_size(px(size * 0.4)).child(initial)
-}
 
 fn decorative(id: &str) -> (u32, u32) {
     DECORATIVE[(id.encode_utf16().map(u32::from).sum::<u32>() % 6) as usize]
+}
+
+/// Drop the legacy plain-text reply fallback ("> <@u> quoted\n\nbody").
+fn strip_reply_fallback(body: &str) -> String {
+    if !body.starts_with("> ") { return body.to_owned(); }
+    body.split_once("\n\n").map_or_else(String::new, |(_, rest)| rest.to_owned())
 }
 
 fn clock(ts: u64) -> String {
@@ -157,78 +155,33 @@ enum Saved {
     OAuth { client_id: String, user: UserSession },
 }
 
-/// A Matrix HTML body as blenderui elements: ruma-html parses and sanitises it
-/// (spec tag/attribute allowlist, reply fallback stripped); the UA stylesheet
-/// does the rest. Parsed on each render: bodies are short.
-impl Maser {
-fn rich(&self, html: &str) -> Div {
-    use matrix_sdk::ruma::html::{Html, NodeData, NodeRef};
-    fn node(me: &Maser, n: NodeRef) -> Option<AnyElement> {
-        match n.data() {
-            NodeData::Text(t) => {
-                // spans don't line-wrap internally here: plain text goes in bare, emoji-bearing text in a span
-                let mut parts = me.text(&t.borrow(), 14.0);
-                Some(if parts.len() == 1 { parts.remove(0) } else { span().children(parts).into_any_element() })
-            }
-            NodeData::Element(el) => {
-                let attr = |k: &str| el.attrs.borrow().iter().find(|a| &*a.name.local == k).map(|a| a.value.to_string());
-                // Div::new wants a 'static tag: the sanitizer's allowlist, or span.
-                let tag = match &*el.name.local {
-                    "a" => "a", "b" => "b", "strong" => "strong", "i" => "i", "em" => "em", "u" => "u",
-                    "s" => "s", "del" => "del", "code" => "code", "pre" => "pre", "br" => "br", "p" => "p",
-                    "div" => "div", "blockquote" => "blockquote", "ul" => "ul", "ol" => "ol", "li" => "li",
-                    "h1" => "h1", "h2" => "h2", "h3" => "h3", "h4" => "h4", "h5" => "h5", "h6" => "h6",
-                    "sup" => "sup", "sub" => "sub", "hr" => "hr", "table" => "table", "thead" => "thead",
-                    "tbody" => "tbody", "tr" => "tr", "th" => "th", "td" => "td", "caption" => "caption",
-                    "details" => "details", "summary" => "summary",
-                    // ponytail: inline images show their alt text; wire mxc fetching if anyone misses them
-                    "img" => return Some(format!("[{}]", attr("alt").or_else(|| attr("title")).unwrap_or_else(|| "image".into())).into_any_element()),
-                    _ => "span",
-                };
-                let mut d = Div::new(tag);
-                if let Some(href) = attr("href") {
-                    d = d.href(href.clone()).cursor_pointer().on_click(move |_, _, _| { let _ = std::process::Command::new("open").arg(&href).spawn(); });
-                }
-                let style = [attr("data-mx-color").map(|c| format!("color:{c};")), attr("data-mx-bg-color").map(|c| format!("background:{c};"))]
-                    .into_iter().flatten().collect::<String>();
-                if !style.is_empty() {
-                    d = d.attr("style", style);
-                }
-                for c in n.children() {
-                    if let Some(c) = node(me, c) { d = d.child(c); }
-                }
-                Some(d.into_any_element())
-            }
-            _ => None,
-        }
-    }
-    let doc = Html::parse(html);
-    doc.sanitize();
-    let mut root = div().class("break-words");
-    for c in doc.children() {
-        if let Some(c) = node(self, c) { root = root.child(c); }
-    }
-    root
-}
-}
-
-/// Emoji presentation code points (Unicode emoji blocks; symbols with text presentation
-/// such as © are deliberately left to the text font).
-fn is_emoji(c: char) -> bool {
-    matches!(c as u32,
-        0x1F000..=0x1FAFF | 0x2600..=0x27BF | 0x2B00..=0x2BFF | 0x2300..=0x23FF
-        | 0x3030 | 0x303D | 0x3297 | 0x3299 | 0x203C | 0x2049)
-}
-
-/// Characters that extend an emoji run: ZWJ, variation selectors, skin tones, keycap, tags.
-fn is_emoji_joiner(c: char) -> bool {
-    matches!(c as u32, 0x200D | 0xFE0E | 0xFE0F | 0x1F3FB..=0x1F3FF | 0x20E3 | 0xE0020..=0xE007F | 0x23 | 0x2A | 0x30..=0x39)
-}
-
 // ---------------------------------------------------------------- view
+
+use egui::{Align, Color32, FontId, Label, Layout, RichText, Sense, Stroke, TextEdit, TextFormat, Vec2, text::LayoutJob};
+
+type Image = egui::ColorImage;
+
+/// SDK thread → UI: closures applied to the app before the next frame.
+#[derive(Clone)]
+struct UiSender {
+    tx: std::sync::mpsc::Sender<Box<dyn FnOnce(&mut Maser) + Send>>,
+    ctx: egui::Context,
+}
+
+impl UiSender {
+    fn send(&self, f: impl FnOnce(&mut Maser) + Send + 'static) {
+        let _ = self.tx.send(Box::new(f));
+        self.ctx.request_repaint();
+    }
+}
+
+fn c(rgb: u32) -> Color32 {
+    Color32::from_rgb((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8)
+}
 
 struct Maser {
     tx: UnboundedSender<Cmd>,
+    rx: std::sync::mpsc::Receiver<Box<dyn FnOnce(&mut Maser) + Send>>,
     logged_in: bool,
     status: String,
     hs: String,
@@ -238,30 +191,37 @@ struct Maser {
     selected: Option<OwnedRoomId>,
     items: Vec<Item>,
     draft: String,
-    /// Decoded avatar thumbnails, filled in by the SDK thread as they arrive.
-    avatars: Rc<HashMap<OwnedMxcUri, Arc<blenderui::paint::Image>>>,
-    /// Colour emoji bitmaps by (sequence, px): the kit's text engine has no emoji font.
-    emoji: std::cell::RefCell<HashMap<(String, u32), Option<Arc<blenderui::paint::Image>>>>,
+    /// Decoded avatar thumbnails from the SDK thread; uploaded as textures on first use.
+    avatars: HashMap<OwnedMxcUri, Arc<Image>>,
+    textures: HashMap<OwnedMxcUri, egui::TextureHandle>,
     /// The open room's topic: plain text and, when it has one, HTML; expanded or clamped.
     topic: Option<(String, Option<String>)>,
     topic_open: bool,
     panel: Panel,
-    /// Joined members of the open room, sorted by name (shared with the virtual list's row closure).
-    members: Rc<Vec<Member>>,
+    /// Joined members of the open room, sorted by id; rows resolve profiles as they show.
+    members: Vec<Member>,
     /// How many of the newest timeline items are rendered; grows as the user scrolls up.
     shown: usize,
-    /// Re-anchor the timeline to its newest message on the next render (room just opened).
-    rescroll: bool,
+    /// Scroll the timeline to its newest message on the next frame (room just opened / sent).
+    rescroll: u8,
+    /// Content grew at the top (window widened / history paginated): `(height, offset)`
+    /// before, so the next frame keeps what was on screen in place.
+    anchor: Option<(f32, f32)>,
+    set_offset: Option<f32>,
     /// Back-pagination in flight / the room's start was reached.
     paginating: bool,
     at_start: bool,
+    /// `--screenshot path`: capture after `shot_wait` seconds and exit (smoke test).
+    shot: Option<(String, std::time::Instant, f64)>,
 }
 
 impl Maser {
-    fn fresh(tx: UnboundedSender<Cmd>) -> Maser {
+    fn fresh(tx: UnboundedSender<Cmd>, rx: std::sync::mpsc::Receiver<Box<dyn FnOnce(&mut Maser) + Send>>) -> Maser {
         Maser {
-            tx, logged_in: false, status: String::new(), hs: String::new(), user: String::new(), pass: String::new(),
-            rooms: vec![], selected: None, items: vec![], draft: String::new(), avatars: Default::default(), emoji: Default::default(), topic: None, topic_open: false, panel: Panel::None, members: Default::default(), shown: WINDOW, rescroll: true, paginating: false, at_start: false,
+            tx, rx, logged_in: false, status: String::new(), hs: String::new(), user: String::new(), pass: String::new(),
+            rooms: vec![], selected: None, items: vec![], draft: String::new(), avatars: HashMap::new(), textures: HashMap::new(),
+            topic: None, topic_open: false, panel: Panel::None, members: vec![], shown: WINDOW, rescroll: 3, anchor: None,
+            set_offset: None, paginating: false, at_start: false, shot: None,
         }
     }
 
@@ -279,7 +239,6 @@ impl Maser {
     /// New timeline snapshot. Busy rooms' recent events are mostly joins/leaves we don't
     /// show, so keep paginating until there is a screenful of messages.
     fn set_items(&mut self, items: Vec<Item>) {
-        // Keep the rendered window covering what it did: new messages append at the end.
         self.shown += items.len().saturating_sub(self.items.len());
         self.items = items;
         if self.items.iter().filter(|i| matches!(i.kind, Kind::Msg { .. })).count() < 15 {
@@ -287,12 +246,25 @@ impl Maser {
         }
     }
 
-    fn send_draft(&mut self, cx: &mut Context<Self>) {
+    fn open(&mut self, id: OwnedRoomId) {
+        self.selected = Some(id.clone());
+        self.items.clear();
+        self.topic = None;
+        self.topic_open = false;
+        self.members.clear();
+        self.shown = WINDOW;
+        if self.panel != Panel::None { self.panel = Panel::Members; self.send(Cmd::Members(id.clone())); }
+        self.rescroll = 3;
+        self.at_start = false;
+        self.paginating = false;
+        self.send(Cmd::Open(id));
+    }
+
+    fn send_draft(&mut self) {
         if let (Some(id), false) = (&self.selected, self.draft.trim().is_empty()) {
             let body = std::mem::take(&mut self.draft);
-            self.rescroll = true;
+            self.rescroll = 3;
             self.send(Cmd::Send(id.clone(), body));
-            cx.notify();
         }
     }
 
@@ -300,291 +272,367 @@ impl Maser {
         if self.hs.is_empty() { "matrix.org".into() } else { self.hs.clone() }
     }
 
-    fn password_login(&mut self, cx: &mut Context<Self>) {
+    fn password_login(&mut self) {
         self.status = "Logging in…".into();
         self.send(Cmd::Login { hs: self.hs(), user: self.user.clone(), pass: self.pass.clone() });
-        cx.notify();
     }
 
-    fn login(&mut self, cx: &mut Context<Self>) -> Div {
-        let field = |id: &'static str, ph: &'static str, val: &str, pw: bool, set: fn(&mut Maser, String)| {
-            let mut i = input().id(id).placeholder(ph).value(val.to_owned()).w_full();
-            if pw {
-                i = i.input_type("password");
-            }
-            i.on_change(cx.listener(move |this, e: &ChangeEvent, _, cx| {
-                set(this, e.value.clone());
-                cx.notify();
-            }))
-        };
-        div().flex().flex_col().gap_2().p_4().w(px(320.0))
-            .child(h2().m_0().child("maser"))
-            .child(field("hs", "Homeserver (matrix.org)", &self.hs, false, |m, v| m.hs = v))
-            .child(field("user", "Username", &self.user, false, |m, v| m.user = v))
-            .child(field("pass", "Password", &self.pass, true, |m, v| m.pass = v)
-                .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| if e.keystroke.key == "Return" { this.password_login(cx) })))
-            .child(div().flex().gap_2()
-                .child(button().id("login").child("Log in").on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.password_login(cx))))
-                .child(button().id("oidc").child("Log in with browser").on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                    this.status = "Continue in your browser…".into();
-                    this.send(Cmd::Oidc { hs: this.hs() });
-                    cx.notify();
-                }))))
-            .child(div().text_size(px(12.0)).child(self.status.clone()))
-    }
-
-    /// `text` as inline children: plain runs as strings, emoji runs as colour bitmaps
-    /// `size` px tall (cached), since the kit's text engine has no emoji font.
-    fn text(&self, text: &str, size: f32) -> Vec<AnyElement> {
-        // split into (run, is_emoji)
-        let mut runs: Vec<(String, bool)> = Vec::new();
-        for c in text.chars() {
-            // spaces inside an emoji run stay in it: the emoji font spaces them naturally
-            let e = match runs.last() {
-                Some((_, true)) => is_emoji(c) || is_emoji_joiner(c) || c == ' ',
-                _ => is_emoji(c),
-            };
-            match runs.last_mut() {
-                Some((r, k)) if *k == e => r.push(c),
-                _ => runs.push((c.to_string(), e)),
-            }
-        }
-        runs.into_iter().map(|(run, is_emoji)| {
-            if is_emoji {
-                let run = run.trim_end().to_owned(); // the layout drops boundary spaces; mx-1 stands in
-                let key = (run.clone(), size as u32);
-                let cached = self.emoji.borrow_mut().entry(key).or_insert_with(|| blenderui::paint::Image::emoji(&run, (size * 2.0) as u32).map(Arc::new)).clone();
-                if let Some(pic) = cached {
-                    let h = size * 1.25;
-                    let w = h * pic.width as f32 / pic.height.max(1) as f32;
-                    return img().image(pic).h(px(h)).w(px(w)).class("inline-block align-text-bottom mx-1").into_any_element();
+    fn login(&mut self, ui: &mut egui::Ui) {
+        ui.vertical_centered(|ui| {
+            ui.set_max_width(320.0);
+            ui.add_space(40.0);
+            ui.heading("maser");
+            ui.add_space(8.0);
+            ui.add(TextEdit::singleline(&mut self.hs).hint_text("Homeserver (matrix.org)").desired_width(f32::INFINITY));
+            ui.add(TextEdit::singleline(&mut self.user).hint_text("Username").desired_width(f32::INFINITY));
+            let pw = ui.add(TextEdit::singleline(&mut self.pass).hint_text("Password").password(true).desired_width(f32::INFINITY));
+            let enter = pw.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            ui.horizontal(|ui| {
+                if ui.button("Log in").clicked() || enter { self.password_login(); }
+                if ui.button("Log in with browser").clicked() {
+                    self.status = "Continue in your browser…".into();
+                    self.send(Cmd::Oidc { hs: self.hs() });
                 }
-            }
-            run.into_any_element()
-        }).collect()
+            });
+            ui.small(&self.status);
+        });
     }
 
-    fn reactions(&self, i: &Item, cx: &mut Context<Self>) -> Option<Div> {
-        if i.reactions.is_empty() { return None; }
-        let room = self.selected.clone()?;
-        let mut row = div().flex().flex_wrap().gap_1().pt_1();
-        for (key, count, mine) in &i.reactions {
-            let (room, item, key2) = (room.clone(), i.id.clone(), key.clone());
-            let mut chip = div().flex().items_center().gap_1().px_2().rounded_full().cursor_pointer().text_size(px(12.0))
-                .bg(rgb(if *mine { 0x1f4a3d } else { SELECTED }))
-                .children(self.text(key, 14.0))
-                .child(count.to_string())
-                .on_click(cx.listener(move |this, _: &ClickEvent, _, _| this.send(Cmd::React(room.clone(), item.clone(), key2.clone()))));
-            if *mine { chip = chip.border_1().border_color(rgb(ACCENT)); }
-            row = row.child(chip);
-        }
-        Some(row)
-    }
-
-    /// An avatar that opens the member's profile in the right panel when clicked.
-    fn member_avatar(&self, m: &Member, size: f32, cx: &mut Context<Self>) -> Div {
-        let m = m.clone();
-        self.avatar(m.avatar.as_ref(), &m.id, &m.name, size).cursor_pointer()
-            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| { this.panel = Panel::Member(m.clone()); cx.notify(); }))
-    }
-
-    fn right_panel(&self, cx: &mut Context<Self>) -> Option<Div> {
-        let close = |label: &'static str, cx: &mut Context<Self>, to: Panel| button().child(label)
-            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| { this.panel = to.clone(); cx.notify(); }));
-        let panel = div().flex().flex_col().w(px(260.0)).h_full().border_l_1().border_color(rgb(BORDER));
-        match &self.panel {
-            Panel::None => None,
-            Panel::Member(m) => Some(panel
-                .child(div().flex().items_center().h(px(48.0)).px_3().gap_2().border_b_1().border_color(rgb(BORDER))
-                    .child(close("Back", cx, Panel::Members)).child(div().flex_1()).child(close("Close", cx, Panel::None)))
-                .child(div().flex().flex_col().items_center().gap_2().p_4()
-                    .child(self.avatar(m.avatar.as_ref(), &m.id, &m.name, 96.0))
-                    .child(div().font_weight(FontWeight::SEMIBOLD).text_size(px(16.0)).child(m.name.clone()))
-                    .child(div().text_size(px(12.0)).text_color(rgb(TEXT_SECONDARY)).class("break-all").child(m.id.clone())))),
-            Panel::Members => {
-                let (members, avatars, view, tx, room) = (self.members.clone(), self.avatars.clone(), cx.entity(), self.tx.clone(), self.selected.clone());
-                let list = uniform_list("members", members.len(), move |range, _, _| {
-                    members[range].iter().map(|m| {
-                        if let Some(u) = &m.avatar && !avatars.contains_key(u) { let _ = tx.send(Cmd::Avatar(u.clone())); }
-                        if !m.resolved && let (Some(room), Ok(uid)) = (&room, <&UserId>::try_from(m.id.as_str())) {
-                            let _ = tx.send(Cmd::Profile(room.clone(), uid.to_owned()));
-                        }
-                        let (m2, view) = (m.clone(), view.clone());
-                        div().flex().items_center().gap_2().px_3().h(px(MEMBER_ROW))
-                            .child(avatar_el(&avatars, m.avatar.as_ref(), &m.id, &m.name, 32.0).cursor_pointer()
-                                .on_click(move |_, _, cx| { view.update(cx, |this, cx| { this.panel = Panel::Member(m2.clone()); cx.notify(); }); }))
-                            .child(div().flex().flex_col().flex_1().min_w(px(0.0))
-                                .child(div().truncate().text_size(px(14.0)).child(m.name.clone()))
-                                .child(div().truncate().text_size(px(11.0)).text_color(rgb(TEXT_SECONDARY)).child(m.id.clone())))
-                    }).collect::<Vec<_>>()
-                }).item_height(px(MEMBER_ROW)).flex_1().min_h(px(0.0));
-                Some(panel
-                    .child(div().flex().items_center().h(px(48.0)).px_3().gap_2().border_b_1().border_color(rgb(BORDER))
-                        .child(div().font_weight(FontWeight::SEMIBOLD).flex_1().child(format!("Members ({})", self.members.len())))
-                        .child(close("Close", cx, Panel::None)))
-                    .child(list))
-            }
-        }
+    /// Texture for an avatar we have decoded, uploaded on first use.
+    fn tex(&mut self, ctx: &egui::Context, uri: Option<&OwnedMxcUri>) -> Option<egui::TextureId> {
+        let uri = uri?;
+        if let Some(t) = self.textures.get(uri) { return Some(t.id()); }
+        let img = self.avatars.get(uri)?.clone();
+        let t = ctx.load_texture(uri.to_string(), (*img).clone(), egui::TextureOptions::LINEAR);
+        let id = t.id();
+        self.textures.insert(uri.clone(), t);
+        Some(id)
     }
 
     /// A Compound avatar: the thumbnail if we have it, else the initial on a decorative colour.
-    fn avatar(&self, uri: Option<&OwnedMxcUri>, id: &str, name: &str, size: f32) -> Div {
-        avatar_el(&self.avatars, uri, id, name, size)
+    fn avatar(&mut self, ui: &mut egui::Ui, uri: Option<&OwnedMxcUri>, id: &str, name: &str, size: f32) -> egui::Response {
+        let (rect, resp) = ui.allocate_exact_size(Vec2::splat(size), Sense::click());
+        if let Some(tex) = self.tex(ui.ctx(), uri) {
+            ui.painter().image(tex, rect, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::WHITE);
+        } else {
+            let (bg, fg) = decorative(id);
+            ui.painter().circle_filled(rect.center(), size / 2.0, c(bg));
+            let initial = name.trim_start_matches(['@', '#', '!']).chars().next().map(|ch| ch.to_uppercase().to_string()).unwrap_or_default();
+            ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, initial, FontId::proportional(size * 0.4), c(fg));
+        }
+        resp
     }
 
-    fn main(&mut self, cx: &mut Context<Self>) -> Div {
-        let rooms: Vec<Div> = self.rooms.iter().map(|r| {
-            let id = r.id.clone();
-            let sel = self.selected.as_ref() == Some(&r.id);
-            let mut row = div().flex().items_center().gap_3().px_3().py_2().rounded_lg().cursor_pointer()
-                .child(self.avatar(r.avatar.as_ref(), r.id.as_str(), &r.name, 40.0))
-                .child(div().flex().flex_col().flex_1().min_w(px(0.0))
-                    .child(div().truncate().font_weight(FontWeight::SEMIBOLD).child(r.name.clone()))
-                    .child(div().truncate().text_size(px(12.0)).text_color(rgb(TEXT_SECONDARY)).child(r.preview.clone().unwrap_or_default())))
-                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    this.selected = Some(id.clone());
-                    this.items.clear();
-                    this.topic = None;
-                    this.topic_open = false;
-                    this.members = Default::default();
-                    this.shown = WINDOW;
-                    if this.panel != Panel::None { this.panel = Panel::Members; this.send(Cmd::Members(id.clone())); }
-                    this.rescroll = true;
-                    this.at_start = false;
-                    this.paginating = false;
-                    this.send(Cmd::Open(id.clone()));
-                    cx.notify();
-                }));
-            if sel {
-                row = row.bg(rgb(SELECTED));
-            }
-            if r.unread > 0 {
-                row = row.child(div().px_2().rounded_full().bg(rgb(ACCENT)).text_color(white()).text_size(px(11.0)).font_weight(FontWeight::SEMIBOLD).child(r.unread.to_string()));
-            }
-            row
-        }).collect();
-        // Compound groups consecutive messages from one sender within a few minutes, and
-        // folds long runs of state changes into one line.
-        let system = |text: String| div().px_4().py_1().text_size(px(12.0)).text_color(rgb(TEXT_SECONDARY)).child(text);
-        let mut prev: Option<(&str, u64)> = None;
-        let mut rows: Vec<Div> = Vec::new();
-        let mut run: Vec<&Item> = Vec::new(); // pending consecutive state items
-        let flush_run = |run: &mut Vec<&Item>, rows: &mut Vec<Div>| {
-            match run.len() {
-                0 => {}
-                1..=3 => for i in run.iter() { if let Kind::State(t) = &i.kind { rows.push(system(t.clone())); } },
-                n => { if let Kind::State(t) = &run[0].kind { rows.push(system(format!("{t}, and {} more changes", n - 1))); } }
-            }
-            run.clear();
-        };
-        // Only the newest `shown` items become elements; scrolling up widens the window.
-        for i in &self.items[self.items.len().saturating_sub(self.shown)..] {
-            if let Kind::State(_) = i.kind {
-                run.push(i);
-                prev = None;
-                continue;
-            }
-            flush_run(&mut run, &mut rows);
-            let Kind::Msg { body, html } = &i.kind else {
-                // Kind::Day
-                use chrono::TimeZone;
-                let day = chrono::Local.timestamp_millis_opt(i.ts as i64).single().map(|t| t.format("%A, %-d %B %Y").to_string()).unwrap_or_default();
-                rows.push(div().flex().items_center().gap_3().px_4().py_2()
-                    .child(div().flex_1().h(px(1.0)).bg(rgb(BORDER)))
-                    .child(div().text_size(px(12.0)).text_color(rgb(TEXT_SECONDARY)).child(day))
-                    .child(div().flex_1().h(px(1.0)).bg(rgb(BORDER))));
-                prev = None;
-                continue;
-            };
-            let grouped = prev.is_some_and(|(s, t)| s == i.sender_id && i.ts.saturating_sub(t) < 5 * 60_000);
-            prev = Some((&i.sender_id, i.ts));
-            let body = match html {
-                Some(h) => self.rich(h),
-                None => div().class("whitespace-pre-wrap break-words").children(self.text(body, 14.0)),
-            };
-            let body = if i.local { body.text_color(rgb(TEXT_SECONDARY)) } else { body };
-            let body = match self.reactions(i, cx) {
-                Some(r) => div().child(body).child(r),
-                None => body,
-            };
-            if grouped {
-                rows.push(div().flex().gap_3().px_4().child(div().w(px(32.0)).flex_shrink_0()).child(body.flex_1().min_w(px(0.0))));
-                continue;
-            }
-            let who = Member { id: i.sender_id.clone(), name: i.sender.clone(), avatar: i.avatar.clone(), resolved: true };
-            rows.push(div().flex().gap_3().px_4().pt_2()
-                .child(self.member_avatar(&who, 32.0, cx))
-                .child(div().flex().flex_col().flex_1().min_w(px(0.0))
-                    .child(div().flex().items_baseline().gap_2()
-                        .child(div().font_weight(FontWeight::SEMIBOLD).text_size(px(14.0)).child(i.sender.clone()))
-                        .child(div().text_size(px(11.0)).text_color(rgb(TEXT_SECONDARY)).child(clock(i.ts))))
-                    .child(body)));
+    fn member_avatar(&mut self, ui: &mut egui::Ui, m: &Member, size: f32) {
+        if self.avatar(ui, m.avatar.as_ref(), &m.id, &m.name, size).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+            self.panel = Panel::Member(m.clone());
         }
-        flush_run(&mut run, &mut rows);
-        let items = rows;
-        let room = self.selected.as_ref().and_then(|id| self.rooms.iter().find(|r| &r.id == id));
-        let topic = self.topic.as_ref().filter(|(t, _)| !t.trim().is_empty()).map(|(plain, html)| {
-            let body = match html { Some(h) => self.rich(h), None => div().children(self.text(plain, 12.0)) };
-            let mut t = div().text_size(px(12.0)).text_color(rgb(TEXT_SECONDARY)).cursor_pointer().child(body)
-                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| { this.topic_open = !this.topic_open; cx.notify(); }));
-            if !self.topic_open {
-                t = t.max_h(px(3.0 * 14.0)).overflow_hidden(); // 3 lines; click to expand
+    }
+
+    fn reactions(&mut self, ui: &mut egui::Ui, i: &Item) {
+        if i.reactions.is_empty() { return; }
+        let Some(room) = self.selected.clone() else { return };
+        ui.horizontal_wrapped(|ui| {
+            for (key, count, mine) in &i.reactions {
+                let chip = egui::Button::new(RichText::new(format!("{key} {count}")).size(12.0)).corner_radius(10.0).selected(*mine);
+                if ui.add(chip).clicked() { self.send(Cmd::React(room.clone(), i.id.clone(), key.clone())); }
             }
-            t
         });
-        let header = match room {
-            Some(r) => div().flex().items_center().gap_3()
-                .child(self.avatar(r.avatar.as_ref(), r.id.as_str(), &r.name, 32.0))
-                .child(div().flex().flex_col().flex_1().min_w(px(0.0))
-                    .child(div().font_weight(FontWeight::SEMIBOLD).text_size(px(16.0)).truncate().child(r.name.clone()))
-                    .children(topic)),
-            None => div().text_color(rgb(TEXT_SECONDARY)).child("Pick a room"),
-        };
-        let members_label = room.map_or_else(|| "Members".to_owned(), |r| format!("Members ({})", r.members));
-        let sel = self.selected.clone();
-        div().flex().size_full()
-            .child(div().flex().flex_col().w(px(300.0)).h_full().px_2().py_2().gap_1().border_r_1().border_color(rgb(BORDER)).class("overflow-y-auto").children(rooms))
-            .child(div().flex().flex_col().flex_1().h_full().min_w(px(0.0))
-                .child(div().flex().items_center().min_h(px(48.0)).px_4().py_2().gap_3().border_b_1().border_color(rgb(BORDER))
-                    .child(header.flex_1().min_w(px(0.0)))
-                    .child(button().child(members_label).disabled(sel.is_none()).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                        if let Some(id) = &this.selected {
-                            this.panel = if this.panel == Panel::None { this.send(Cmd::Members(id.clone())); Panel::Members } else { Panel::None };
-                            cx.notify();
-                        }
-                    })))
-                    .child(if self.paginating { div().text_size(px(12.0)).text_color(rgb(TEXT_SECONDARY)).child("Loading…") } else { div() }))
-                .child(div().id("timeline").flex().flex_col().flex_1().min_h(px(0.0)).py_2().class("overflow-y-auto").children(items)
-                    .on_scroll_wheel(cx.listener(|this, e: &ScrollWheelEvent, window, cx| {
-                        let near_top = window.scroll_state("timeline").is_none_or(|((_, y), _)| y < 400.0);
-                        if e.delta > 0.0 && near_top {
-                            if this.shown < this.items.len() { this.shown += WINDOW; cx.notify(); } else { this.paginate(); }
-                        }
-                    })))
-                .child(div().flex().gap_2().px_4().py_3().border_t_1().border_color(rgb(BORDER))
-                    .child(input().id("composer").placeholder("Message…").value(self.draft.clone()).flex_1().disabled(sel.is_none())
-                        .on_change(cx.listener(|this, e: &ChangeEvent, _, cx| { this.draft = e.value.clone(); cx.notify(); }))
-                        // Return: ../blenderui forwards the kit's submit (after the change above) as a key-down.
-                        .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| if e.keystroke.key == "Return" { this.send_draft(cx) })))
-                    .child(button().id("send").child("Send").disabled(sel.is_none())
-                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.send_draft(cx))))))
-            .children(self.right_panel(cx))
     }
-}
 
-impl Render for Maser {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let room = self.selected.as_ref().and_then(|id| self.rooms.iter().find(|r| &r.id == id));
-        window.set_window_title(&room.map_or_else(|| "maser".to_owned(), |r| format!("{} — maser", r.name)));
-        if std::mem::take(&mut self.rescroll) {
-            window.set_scroll_from_bottom("timeline", 0.0);
+    fn right_panel(&mut self, ui: &mut egui::Ui) {
+        if self.panel == Panel::None { return; }
+        egui::Panel::right("right").exact_size(260.0).resizable(false).show(ui, |ui| {
+            match self.panel.clone() {
+                Panel::None => {}
+                Panel::Member(m) => {
+                    ui.horizontal(|ui| {
+                        if ui.button("Back").clicked() { self.panel = Panel::Members; }
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| if ui.button("Close").clicked() { self.panel = Panel::None; });
+                    });
+                    ui.separator();
+                    ui.vertical_centered(|ui| {
+                        ui.add_space(16.0);
+                        self.avatar(ui, m.avatar.as_ref(), &m.id, &m.name, 96.0);
+                        ui.add_space(8.0);
+                        ui.label(RichText::new(&m.name).strong().size(16.0));
+                        ui.label(RichText::new(&m.id).size(12.0).color(c(TEXT_SECONDARY)));
+                    });
+                }
+                Panel::Members => {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(format!("Members ({})", self.members.len())).strong());
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| if ui.button("Close").clicked() { self.panel = Panel::None; });
+                    });
+                    ui.separator();
+                    let room = self.selected.clone();
+                    // Virtual list: only the visible rows are laid out; they resolve their profile as they appear.
+                    egui::ScrollArea::vertical().auto_shrink(false).show_rows(ui, MEMBER_ROW, self.members.len(), |ui, range| {
+                        for idx in range {
+                            let m = self.members[idx].clone();
+                            if let Some(u) = &m.avatar && !self.avatars.contains_key(u) { self.send(Cmd::Avatar(u.clone())); }
+                            if !m.resolved && let (Some(room), Ok(uid)) = (&room, <&UserId>::try_from(m.id.as_str())) {
+                                self.send(Cmd::Profile(room.clone(), uid.to_owned()));
+                            }
+                            ui.horizontal(|ui| {
+                                ui.set_height(MEMBER_ROW);
+                                self.member_avatar(ui, &m, 32.0);
+                                ui.vertical(|ui| {
+                                    ui.add(Label::new(RichText::new(&m.name).size(14.0)).truncate());
+                                    ui.add(Label::new(RichText::new(&m.id).size(11.0).color(c(TEXT_SECONDARY))).truncate());
+                                });
+                            });
+                        }
+                    });
+                }
+            }
+        });
+    }
+
+    fn main(&mut self, ui: &mut egui::Ui) {
+        egui::Panel::left("rooms").exact_size(300.0).resizable(false).show(ui, |ui| {
+            ui.add_space(4.0);
+            egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+                let rooms = self.rooms.clone();
+                for r in &rooms {
+                    let sel = self.selected.as_ref() == Some(&r.id);
+                    let resp = ui.scope_builder(egui::UiBuilder::new().sense(Sense::click()), |ui| {
+                        let rect = ui.max_rect().expand2(Vec2::new(0.0, 4.0));
+                        if sel { ui.painter().rect_filled(rect, 8.0, c(SELECTED)); }
+                        ui.horizontal(|ui| {
+                            self.avatar(ui, r.avatar.as_ref(), r.id.as_str(), &r.name, 40.0);
+                            ui.vertical(|ui| {
+                                ui.add(Label::new(RichText::new(&r.name).strong()).truncate().selectable(false));
+                                ui.add(Label::new(RichText::new(r.preview.clone().unwrap_or_default()).size(12.0).color(c(TEXT_SECONDARY))).truncate().selectable(false));
+                            });
+                            if r.unread > 0 {
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    ui.add(egui::Button::new(RichText::new(r.unread.to_string()).size(11.0).strong().color(Color32::WHITE)).fill(c(ACCENT)).corner_radius(10.0));
+                                });
+                            }
+                        });
+                    }).response;
+                    if resp.clicked() { self.open(r.id.clone()); }
+                    ui.add_space(8.0);
+                }
+            });
+        });
+        self.right_panel(ui);
+        egui::Panel::bottom("composer").show(ui, |ui| {
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                let enabled = self.selected.is_some();
+                if ui.add_enabled(enabled, egui::Button::new("Send")).clicked() { self.send_draft(); }
+                let edit = ui.add_enabled(enabled, TextEdit::singleline(&mut self.draft).hint_text("Message…").desired_width(f32::INFINITY));
+                if edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                    self.send_draft();
+                    edit.request_focus();
+                }
+            });
+            ui.add_space(6.0);
+        });
+        let room = self.selected.as_ref().and_then(|id| self.rooms.iter().find(|r| &r.id == id)).cloned();
+        egui::Panel::top("header").show(ui, |ui| {
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                match &room {
+                    Some(r) => {
+                        self.avatar(ui, r.avatar.as_ref(), r.id.as_str(), &r.name, 32.0);
+                        ui.vertical(|ui| {
+                            ui.set_max_width(ui.available_width() - 180.0); // room for the Members button
+                            ui.label(RichText::new(&r.name).strong().size(16.0));
+                            if let Some((plain, html)) = self.topic.clone().filter(|(t, _)| !t.trim().is_empty()) {
+                                let job = match html { Some(h) => rich(&h, 12.0, c(TEXT_SECONDARY)), None => plain_job(&plain, 12.0, c(TEXT_SECONDARY)) };
+                                let label = Label::new(job).sense(Sense::click());
+                                // ponytail: collapsed = one truncated line; click toggles the full topic
+                                let label = if self.topic_open { label } else { label.truncate() };
+                                if ui.add(label).clicked() { self.topic_open = !self.topic_open; }
+                            }
+                        });
+                    }
+                    None => { ui.label(RichText::new("Pick a room").color(c(TEXT_SECONDARY))); }
+                }
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let label = room.as_ref().map_or_else(|| "Members".to_owned(), |r| format!("Members ({})", r.members));
+                    if ui.add_enabled(room.is_some(), egui::Button::new(label)).clicked() && let Some(id) = self.selected.clone() {
+                        self.panel = if self.panel == Panel::None { self.send(Cmd::Members(id)); Panel::Members } else { Panel::None };
+                    }
+                    if self.paginating { ui.label(RichText::new("Loading…").size(12.0).color(c(TEXT_SECONDARY))); }
+                });
+            });
+            ui.add_space(6.0);
+        });
+        egui::CentralPanel::default().show(ui, |ui| self.timeline(ui));
+    }
+
+    fn timeline(&mut self, ui: &mut egui::Ui) {
+        let mut sa = egui::ScrollArea::vertical().auto_shrink(false).stick_to_bottom(true).id_salt("timeline");
+        if let Some(off) = self.set_offset.take() { sa = sa.vertical_scroll_offset(off); }
+        let out = sa.show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 2.0;
+            let items = self.items[self.items.len().saturating_sub(self.shown)..].to_vec();
+            let mut prev: Option<(String, u64)> = None;
+            let mut run: Vec<String> = Vec::new();
+            let system = |ui: &mut egui::Ui, t: &str| { ui.label(RichText::new(t).size(12.0).color(c(TEXT_SECONDARY))); };
+            let flush = |ui: &mut egui::Ui, run: &mut Vec<String>| {
+                match run.len() { 0 => {}, 1..=3 => for t in run.iter() { system(ui, t) }, n => system(ui, &format!("{}, and {} more changes", run[0], n - 1)) }
+                run.clear();
+            };
+            for i in &items {
+                if let Kind::State(t) = &i.kind { run.push(t.clone()); prev = None; continue; }
+                flush(ui, &mut run);
+                let Kind::Msg { body, html } = &i.kind else {
+                    use chrono::TimeZone;
+                    let day = chrono::Local.timestamp_millis_opt(i.ts as i64).single().map(|t| t.format("%A, %-d %B %Y").to_string()).unwrap_or_default();
+                    ui.add_space(6.0);
+                    ui.vertical_centered(|ui| system(ui, &day));
+                    ui.add_space(6.0);
+                    prev = None;
+                    continue;
+                };
+                let grouped = prev.as_ref().is_some_and(|(s, t)| *s == i.sender_id && i.ts.saturating_sub(*t) < 5 * 60_000);
+                prev = Some((i.sender_id.clone(), i.ts));
+                let colour = if i.local { c(TEXT_SECONDARY) } else { ui.visuals().text_color() };
+                let job = match html { Some(h) => rich(h, 14.0, colour), None => plain_job(body, 14.0, colour) };
+                if !grouped { ui.add_space(8.0); }
+                ui.horizontal_top(|ui| {
+                    if grouped {
+                        ui.add_space(32.0 + ui.spacing().item_spacing.x);
+                    } else {
+                        let who = Member { id: i.sender_id.clone(), name: i.sender.clone(), avatar: i.avatar.clone(), resolved: true };
+                        self.member_avatar(ui, &who, 32.0);
+                    }
+                    ui.vertical(|ui| {
+                        if !grouped {
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new(&i.sender).strong().size(14.0));
+                                ui.label(RichText::new(clock(i.ts)).size(11.0).color(c(TEXT_SECONDARY)));
+                            });
+                        }
+                        if let Some((who, what)) = &i.reply {
+                            let quote = if who.is_empty() { format!("│ {what}") } else { format!("│ {who}: {what}") };
+                            ui.add(Label::new(RichText::new(quote).size(12.0).color(c(TEXT_SECONDARY))).truncate());
+                        }
+                        ui.add(Label::new(job).wrap());
+                        self.reactions(ui, i);
+                    });
+                });
+            }
+            flush(ui, &mut run);
+            // Room just opened: jump to the newest message once there is content.
+            if self.rescroll > 0 && !items.is_empty() { self.rescroll -= 1; ui.scroll_to_cursor(Some(Align::BOTTOM)); ui.ctx().request_repaint(); }
+        });
+        let (off, h) = (out.state.clamped_offset().y, out.content_size.y);
+        // Content grew above the viewport: shift the offset by the growth so nothing jumps
+        // (applied next frame, so there is one frame of lag).
+        if let Some((h0, off0)) = self.anchor && h != h0 { self.set_offset = Some(off0 + (h - h0)); self.anchor = None; }
+        // Infinite scroll: near the top of a scrollable timeline, widen the rendered window, then back-paginate.
+        if off < 400.0 && h > out.inner_rect.height() && self.rescroll == 0 && self.anchor.is_none() {
+            if self.shown < self.items.len() { self.shown += WINDOW; self.anchor = Some((h, off)); }
+            else if !self.paginating && !self.at_start { self.paginate(); self.anchor = Some((h, off)); }
         }
-        let page = if self.logged_in { self.main(cx) } else { self.login(cx) };
-        html().styled().size_full().child(body().m_0().size_full().child(page))
     }
 }
 
-// ---------------------------------------------------------------- sdk thread
+fn plain_job(text: &str, size: f32, colour: Color32) -> LayoutJob {
+    let mut job = LayoutJob::default();
+    job.append(text, 0.0, TextFormat { font_id: FontId::proportional(size), color: colour, ..Default::default() });
+    job
+}
+
+/// A Matrix HTML body as one egui text layout: ruma-html parses and sanitises it (spec
+/// allowlist, reply fallback stripped); inline tags map to text formats, block tags to
+/// line breaks. ponytail: no clickable links or images; egui's fonts have no bold face,
+/// so <b> is rendered brighter.
+fn rich(html: &str, size: f32, colour: Color32) -> LayoutJob {
+    use matrix_sdk::ruma::html::{Html, NodeData, NodeRef};
+    struct W { job: LayoutJob, at_line_start: bool, prefix: String }
+    impl W {
+        fn text(&mut self, t: &str, f: &TextFormat) {
+            for (n, line) in t.split('\n').enumerate() {
+                if n > 0 { self.newline(); }
+                if line.is_empty() { continue; }
+                if self.at_line_start && !self.prefix.is_empty() { self.job.append(&self.prefix, 0.0, f.clone()); }
+                self.at_line_start = false;
+                self.job.append(line, 0.0, f.clone());
+            }
+        }
+        fn newline(&mut self) {
+            if !self.at_line_start { self.job.append("\n", 0.0, TextFormat::default()); self.at_line_start = true; }
+        }
+    }
+    fn walk(w: &mut W, n: NodeRef, f: &TextFormat, size: f32) {
+        match n.data() {
+            NodeData::Text(t) => { let t = t.borrow(); w.text(&t.replace('\n', " "), f) }
+            NodeData::Element(el) => {
+                let attr = |k: &str| el.attrs.borrow().iter().find(|a| &*a.name.local == k).map(|a| a.value.to_string());
+                let mut f = f.clone();
+                let tag = el.name.local.to_string();
+                let block = matches!(tag.as_str(), "p" | "div" | "blockquote" | "ul" | "ol" | "li" | "pre" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "hr" | "table" | "tr");
+                match tag.as_str() {
+                    "b" | "strong" => f.color = Color32::WHITE,
+                    "i" | "em" => f.italics = true,
+                    "u" => f.underline = Stroke::new(1.0, f.color),
+                    "s" | "del" => f.strikethrough = Stroke::new(1.0, f.color),
+                    "code" | "pre" => { f.font_id = FontId::monospace(size); f.background = Color32::from_gray(30); }
+                    "a" => { f.color = c(0x60a5fa); f.underline = Stroke::new(1.0, c(0x60a5fa)); }
+                    "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => f.font_id = FontId::proportional(size * 1.3),
+                    "br" => { w.job.append("\n", 0.0, TextFormat::default()); w.at_line_start = true; return; }
+                    "img" => { w.text(&format!("[{}]", attr("alt").or_else(|| attr("title")).unwrap_or_else(|| "image".into())), &f); return; }
+                    _ => {}
+                }
+                if let Some(col) = attr("data-mx-color").and_then(|s| u32::from_str_radix(s.trim_start_matches('#'), 16).ok()) { f.color = c(col); }
+                if block { w.newline(); }
+                let saved = w.prefix.clone();
+                match tag.as_str() { "li" => w.prefix.push_str("• "), "blockquote" => w.prefix.push_str("│ "), _ => {} }
+                if tag == "li" { w.text("", &f); w.job.append("• ", 0.0, f.clone()); w.at_line_start = false; w.prefix = saved.clone(); }
+                for ch in n.children() { walk(w, ch, &f, size); }
+                w.prefix = saved;
+                if block { w.newline(); }
+            }
+            _ => {}
+        }
+    }
+    let doc = Html::parse(html);
+    doc.sanitize();
+    let mut w = W { job: LayoutJob::default(), at_line_start: true, prefix: String::new() };
+    let base = TextFormat { font_id: FontId::proportional(size), color: colour, ..Default::default() };
+    for ch in doc.children() { walk(&mut w, ch, &base, size); }
+    w.job
+}
+
+impl eframe::App for Maser {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        let ctx = &ctx;
+        while let Ok(f) = self.rx.try_recv() { f(self); }
+        let room = self.selected.as_ref().and_then(|id| self.rooms.iter().find(|r| &r.id == id));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Title(room.map_or_else(|| "maser".to_owned(), |r| format!("{} — maser", r.name))));
+        if self.logged_in {
+            // Smoke test hooks: MASER_OPEN=<room name substring>, MASER_PANEL=members.
+            if self.selected.is_none() && let Ok(want) = std::env::var("MASER_OPEN") && let Some(r) = self.rooms.iter().find(|r| r.name.contains(&want)) {
+                let id = r.id.clone();
+                self.open(id.clone());
+                if std::env::var("MASER_PANEL").is_ok() { self.panel = Panel::Members; self.send(Cmd::Members(id)); }
+            }
+            self.main(ui);
+        } else {
+            egui::CentralPanel::default().show(ui, |ui| self.login(ui));
+        }
+        if let Some((path, t0, wait)) = &self.shot {
+            if t0.elapsed().as_secs_f64() > *wait {
+                let path = path.clone();
+                self.shot = None;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::ScreenshotCallback::new(move |img| {
+                    let [w, h] = img.size;
+                    let _ = image::RgbaImage::from_raw(w as u32, h as u32, img.as_raw().to_vec()).map(|im| im.save(path));
+                    std::process::exit(0);
+                })));
+            }
+            ctx.request_repaint_after(Duration::from_millis(200));
+        }
+    }
+}
 
 fn data_dir() -> std::path::PathBuf {
     let d = std::env::home_dir().unwrap_or_default().join(".maser");
@@ -612,20 +660,22 @@ struct Sdk {
     sync: SyncService,
     timelines: HashMap<OwnedRoomId, Arc<Timeline>>,
     /// The open room's live timeline: current items + the diff stream feeding them.
-    live: Option<(Vector<Arc<TimelineItem>>, Pin<Box<dyn Stream<Item = Vec<VectorDiff<Arc<TimelineItem>>>> + Send>>)>,
+    live: Option<(Vector<Arc<TimelineItem>>, Pin<Box<dyn Stream<Item = Vec<VectorDiff<Arc<TimelineItem>>>> + Send>>, Arc<Timeline>)>,
+    /// Replied-to events we've asked the timeline to fetch details for.
+    replies_fetched: HashSet<String>,
     last_rooms: Vec<RoomSummary>,
     /// Avatar URIs already requested (the results go to the view's cache).
     fetched: HashSet<OwnedMxcUri>,
     /// Member rows whose profile has been resolved (reset per member list).
     profiled: HashSet<OwnedUserId>,
-    avatar_tx: UnboundedSender<(OwnedMxcUri, Arc<blenderui::paint::Image>)>,
+    avatar_tx: UnboundedSender<(OwnedMxcUri, Arc<Image>)>,
 }
 
 impl Sdk {
-    async fn start(client: Client, avatar_tx: UnboundedSender<(OwnedMxcUri, Arc<blenderui::paint::Image>)>) -> anyhow_lite::Result<Sdk> {
+    async fn start(client: Client, avatar_tx: UnboundedSender<(OwnedMxcUri, Arc<Image>)>) -> anyhow_lite::Result<Sdk> {
         let sync = SyncService::builder(client.clone()).build().await.map_err(|e| e.to_string())?;
         sync.start().await;
-        Ok(Sdk { client, sync, timelines: HashMap::new(), live: None, last_rooms: vec![], fetched: HashSet::new(), profiled: HashSet::new(), avatar_tx })
+        Ok(Sdk { client, sync, timelines: HashMap::new(), live: None, last_rooms: vec![], fetched: HashSet::new(), profiled: HashSet::new(), replies_fetched: HashSet::new(), avatar_tx })
     }
 
     /// Fetch + decode an avatar thumbnail once; the UI gets it through `avatar_tx`.
@@ -652,9 +702,8 @@ impl Sdk {
                 let d = ((x as f32 + 0.5 - cx).powi(2) + (y as f32 + 0.5 - cy).powi(2)).sqrt();
                 p.0[3] = (p.0[3] as f32 * (r - d + 0.5).clamp(0.0, 1.0)) as u8;
             }
-            if let Some(img) = blenderui::paint::Image::from_rgba(rgba.width(), rgba.height(), &rgba) {
-                let _ = tx.send((uri, Arc::new(img)));
-            }
+            let img = Image::from_rgba_unmultiplied([rgba.width() as usize, rgba.height() as usize], &rgba);
+            let _ = tx.send((uri, Arc::new(img)));
         });
     }
 
@@ -700,10 +749,12 @@ impl Sdk {
         use matrix_sdk::ruma::events::room::message::{MessageFormat, MessageType};
         use matrix_sdk_ui::timeline::{AnyOtherStateEventContentChange as S, MembershipChange as M, TimelineItemContent as C, VirtualTimelineItem};
         let me = self.client.user_id().map(|u| u.to_owned());
-        let Some((items, _)) = &self.live else { return vec![] };
+        let Some((items, _, tl)) = &self.live else { return vec![] };
+        let tl = tl.clone();
+        let mut to_fetch: Vec<matrix_sdk::ruma::OwnedEventId> = Vec::new();
         let out: Vec<Item> = items.iter().filter_map(|i| {
             if let Some(VirtualTimelineItem::DateDivider(ts)) = i.as_virtual() {
-                return Some(Item { id: format!("day{}", ts.0), sender_id: String::new(), sender: String::new(), avatar: None, kind: Kind::Day, reactions: vec![], ts: ts.0.into(), own: false, local: false });
+                return Some(Item { id: format!("day{}", ts.0), sender_id: String::new(), sender: String::new(), avatar: None, kind: Kind::Day, reactions: vec![], reply: None, ts: ts.0.into(), own: false, local: false });
             }
             let e = i.as_event()?;
             let profile = match e.sender_profile() { TimelineDetails::Ready(p) => Some(p), _ => None };
@@ -717,7 +768,7 @@ impl Sdk {
                             MessageType::Emote(t) => t.formatted.as_ref(),
                             _ => None,
                         };
-                        Kind::Msg { body: m.body().to_owned(), html: formatted.filter(|f| f.format == MessageFormat::Html).map(|f| f.body.clone()) }
+                        Kind::Msg { body: strip_reply_fallback(m.body()), html: formatted.filter(|f| f.format == MessageFormat::Html).map(|f| f.body.clone()) }
                     }
                     None => Kind::Msg { body: e.content().as_unable_to_decrypt().map(|_| "🔒 Unable to decrypt".to_owned())?, html: None },
                 },
@@ -765,6 +816,14 @@ impl Sdk {
                 },
                 sender_id: e.sender().to_string(),
                 sender, avatar: profile.and_then(|p| p.avatar_url.clone()),
+                reply: e.content().in_reply_to().map(|r| match &r.event {
+                    TimelineDetails::Ready(ev) => {
+                        let who = match &ev.sender_profile { TimelineDetails::Ready(p) => p.display_name.clone(), _ => None }.unwrap_or_else(|| ev.sender.localpart().to_owned());
+                        let what = ev.content.as_message().map(|m| strip_reply_fallback(m.body())).unwrap_or_else(|| "…".to_owned());
+                        (who, what)
+                    }
+                    _ => { to_fetch.push(r.event_id.clone()); (String::new(), "…".to_owned()) }
+                }),
                 kind,
                 reactions: e.reactions().iter().map(|(k, by)| (k.clone(), by.len(), me.as_ref().is_some_and(|m| by.contains_key(m)))).collect(),
                 ts: e.timestamp().0.into(), own: e.is_own(), local: e.is_local_echo(),
@@ -773,12 +832,18 @@ impl Sdk {
         for i in &out {
             self.fetch_avatar(i.avatar.as_ref());
         }
+        for id in to_fetch {
+            if self.replies_fetched.insert(id.to_string()) {
+                let tl = tl.clone();
+                tokio::spawn(async move { let _ = tl.fetch_details_for_event(&id).await; });
+            }
+        }
         out
     }
 
-    fn push_items(&mut self, ui: &UiSender, view: Entity<Maser>) {
+    fn push_items(&mut self, ui: &UiSender) {
         let items = self.items();
-        ui.send(move |cx| { view.update(cx, |m, cx| { m.set_items(items); cx.notify(); }); });
+        ui.send(move |m| { m.set_items(items); });
     }
 }
 
@@ -835,9 +900,9 @@ async fn oidc_login(client: &Client) -> anyhow_lite::Result<()> {
     oauth.finish_login(UrlOrQuery::Url(url)).await.map_err(|e| e.to_string())
 }
 
-async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender, view: Entity<Maser>) {
+async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
     let set = |ui: &UiSender, f: fn(&mut Maser, String), s: String| {
-        ui.send(move |cx| { view.update(cx, |m, cx| { f(m, s); cx.notify(); }); });
+        ui.send(move |m| { f(m, s); });
     };
     let session_file = data_dir().join("session.json");
     let mut sdk: Option<Sdk> = None;
@@ -855,7 +920,7 @@ async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender, view: Entity<Mase
             Sdk::start(client, avatar_tx.clone()).await
         }.await;
         match restored {
-            Ok(s) => { sdk = Some(s); ui.send(move |cx| { view.update(cx, |m, cx| { m.logged_in = true; cx.notify(); }); }); }
+            Ok(s) => { sdk = Some(s); ui.send(move |m| { m.logged_in = true; }); }
             Err(e) => set(&ui, |m, s| m.status = s, format!("Restore failed: {e}")),
         }
     }
@@ -865,17 +930,17 @@ async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender, view: Entity<Mase
     loop {
         let diffs = async {
             match sdk.as_mut().and_then(|s| s.live.as_mut()) {
-                Some((_, stream)) => stream.next().await,
+                Some((_, stream, _)) => stream.next().await,
                 None => std::future::pending().await,
             }
         };
         tokio::select! {
             Some((uri, img)) = avatar_rx.recv() => {
-                ui.send(move |cx| { view.update(cx, |m, cx| { Rc::make_mut(&mut m.avatars).insert(uri, img); cx.notify(); }); });
+                ui.send(move |m| { m.avatars.insert(uri, img); });
             },
-            Some(diffs) = diffs => if let Some(s) = &mut sdk && let Some((items, _)) = &mut s.live {
+            Some(diffs) = diffs => if let Some(s) = &mut sdk && let Some((items, _, _)) = &mut s.live {
                 for d in diffs { d.apply(items); }
-                s.push_items(&ui, view);
+                s.push_items(&ui);
             },
             Some(cmd) = rx.recv() => match cmd {
                 Cmd::Login { hs, user, pass } => {
@@ -888,7 +953,7 @@ async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender, view: Entity<Mase
                         Sdk::start(client, avatar_tx.clone()).await
                     }.await;
                     match r {
-                        Ok(s) => { sdk = Some(s); ui.send(move |cx| { view.update(cx, |m, cx| { m.logged_in = true; m.pass.clear(); cx.notify(); }); }); }
+                        Ok(s) => { sdk = Some(s); ui.send(move |m| { m.logged_in = true; m.pass.clear(); }); }
                         Err(e) => set(&ui, |m, s| m.status = s, e),
                     }
                 }
@@ -901,7 +966,7 @@ async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender, view: Entity<Mase
                         Sdk::start(client, avatar_tx.clone()).await
                     }.await;
                     match r {
-                        Ok(s) => { sdk = Some(s); ui.send(move |cx| { view.update(cx, |m, cx| { m.logged_in = true; cx.notify(); }); }); }
+                        Ok(s) => { sdk = Some(s); ui.send(move |m| { m.logged_in = true; }); }
                         Err(e) => set(&ui, |m, s| m.status = s, e),
                     }
                 }
@@ -911,7 +976,7 @@ async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender, view: Entity<Mase
                     s.live = None;
                     if let Some(tl) = s.timeline(&id).await {
                         let (items, stream) = tl.subscribe().await;
-                        s.live = Some((items, Box::pin(stream)));
+                        s.live = Some((items, Box::pin(stream), tl.clone()));
                         // Paginated events only get sender names/avatars once the member list is known.
                         let tl = tl.clone();
                         tokio::spawn(async move { tl.fetch_members().await });
@@ -919,19 +984,19 @@ async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender, view: Entity<Mase
                     if let Some(room) = s.client.get_room(&id) {
                         let topic = room_topic(&room).await;
                         let id2 = id.clone();
-                        ui.send(move |cx| { view.update(cx, |m, cx| { if m.selected.as_ref() == Some(&id2) { m.topic = topic; } cx.notify(); }); });
+                        ui.send(move |m| { if m.selected.as_ref() == Some(&id2) { m.topic = topic; } });
                     }
-                    s.push_items(&ui, view);
+                    s.push_items(&ui);
                 }
                 Cmd::Send(id, body) => if let Some(s) = &mut sdk && let Some(tl) = s.timeline(&id).await {
                     let _ = tl.send(RoomMessageEventContent::text_plain(body).into()).await;
                 }
                 Cmd::Paginate(id) => if let Some(s) = &mut sdk && let Some(tl) = s.timeline(&id).await {
                     let at_start = tl.paginate_backwards(40).await.unwrap_or(true);
-                    ui.send(move |cx| { view.update(cx, |m, cx| {
+                    ui.send(move |m| {
                         if m.selected.as_ref() == Some(&id) { m.paginating = false; m.at_start = at_start; }
-                        cx.notify();
-                    }); });
+                       
+                    });
                 }
                 Cmd::React(room, item, key) => if let Some(s) = &mut sdk && let Some(tl) = s.timeline(&room).await {
                     let id = match <&matrix_sdk::ruma::EventId>::try_from(item.as_str()) {
@@ -947,7 +1012,7 @@ async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender, view: Entity<Mase
                     let mut ids = s.client.state_store().get_user_ids(&id, RoomMemberships::JOIN).await.unwrap_or_default();
                     ids.sort();
                     let list: Vec<Member> = ids.into_iter().map(|u| Member { name: u.localpart().to_owned(), id: u.to_string(), avatar: None, resolved: false }).collect();
-                    ui.send(move |cx| { view.update(cx, |m, cx| { if m.selected.as_ref() == Some(&id) { m.members = Rc::new(list); } cx.notify(); }); });
+                    ui.send(move |m| { if m.selected.as_ref() == Some(&id) { m.members = list; } });
                 }
                 Cmd::Profile(room, uid) => if let Some(s) = &mut sdk && s.profiled.insert(uid.clone()) && let Some(r) = s.client.get_room(&room) {
                     let (name, avatar) = match r.get_member_no_sync(&uid).await {
@@ -956,13 +1021,13 @@ async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender, view: Entity<Mase
                     };
                     s.fetch_avatar(avatar.as_ref());
                     let id = uid.to_string();
-                    ui.send(move |cx| { view.update(cx, |m, cx| {
+                    ui.send(move |m| {
                         if m.selected.as_ref() != Some(&room) { return; }
                         let resolved = Member { id: id.clone(), name, avatar, resolved: true };
-                        if let Ok(i) = m.members.binary_search_by(|x| x.id.cmp(&id)) { Rc::make_mut(&mut m.members)[i] = resolved.clone(); }
+                        if let Ok(i) = m.members.binary_search_by(|x| x.id.cmp(&id)) { m.members[i] = resolved.clone(); }
                         if matches!(&m.panel, Panel::Member(p) if p.id == id) { m.panel = Panel::Member(resolved); }
-                        cx.notify();
-                    }); });
+                       
+                    });
                 }
                 Cmd::Avatar(uri) => if let Some(s) = &mut sdk { s.fetch_avatar(Some(&uri)); },
                 Cmd::Logout => {
@@ -972,72 +1037,47 @@ async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender, view: Entity<Mase
                     }
                     // Stores belong to that user: start the next login clean.
                     let _ = std::fs::remove_dir_all(data_dir());
-                    ui.send(move |cx| { view.update(cx, |m, cx| {
-                        *m = Maser { tx: m.tx.clone(), status: "Logged out".into(), ..Maser::fresh(m.tx.clone()) };
-                        cx.notify();
-                    }); });
+                    ui.send(move |m| {
+                        let (tx, rx) = (m.tx.clone(), std::mem::replace(&mut m.rx, std::sync::mpsc::channel().1));
+                        *m = Maser { status: "Logged out".into(), ..Maser::fresh(tx, rx) };
+                       
+                    });
                 }
             },
             _ = tick.tick() => if let Some(s) = &mut sdk {
                 let rooms = s.rooms();
                 if rooms != s.last_rooms {
                     s.last_rooms = rooms.clone();
-                    ui.send(move |cx| { view.update(cx, |m, cx| { m.rooms = rooms; cx.notify(); }); });
+                    ui.send(move |m| { m.rooms = rooms; });
                 }
             },
         }
     }
 }
 
+
 fn main() {
     rustls::crypto::ring::default_provider().install_default().expect("rustls provider");
-    // `maser --screenshot out.ppm`: render the window off-screen and exit (UI smoke test).
+    // `maser --screenshot out.png [--wait secs]`: capture the window after `wait` seconds and exit.
     let shot = std::env::args().skip_while(|a| a != "--screenshot").nth(1);
-    let app = if shot.is_some() { Application::headless() } else { Application::new() };
-    app.run(move |cx: &mut App| {
-        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
-        let ui = cx.ui_sender();
-        let opts = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(Bounds { origin: point(px(0.0), px(0.0)), size: size(px(900.0), px(600.0)) })),
-            titlebar: Some(TitlebarOptions { title: Some("maser".into()), ..Default::default() }),
-            ..Default::default()
-        };
-        // Dock icon (a bare executable has none). The PNG has black corners: key them out.
-        if let Ok(icon) = image::load_from_memory(include_bytes!("../assets/icon.png")) {
-            let mut rgba = icon.to_rgba8();
-            for p in rgba.pixels_mut() {
-                if p.0[0] < 24 && p.0[1] < 24 && p.0[2] < 24 { p.0[3] = 0; }
-            }
-            cx.set_app_icon(rgba.width(), rgba.height(), &rgba);
-        }
-        let menu_tx = tx.clone();
-        cx.add_app_menu_item("Log out", "", move |_| { let _ = menu_tx.send(Cmd::Logout); });
-        let win = cx.open_window(opts, |_, cx| cx.new(|_| Maser::fresh(tx))).unwrap();
-        let view = win.root();
-        std::thread::spawn(move || {
-            tokio::runtime::Builder::new_multi_thread().enable_all().worker_threads(2).build().unwrap().block_on(backend(rx, ui, view));
-        });
-        if let Some(path) = shot {
-            // Headless smoke test: `--steps "wait 5;click 120 12;type hi;key Return"`, then draw.
-            let steps = std::env::args().skip_while(|a| a != "--steps").nth(1).unwrap_or_default();
-            for step in steps.split(';').map(str::trim).filter(|s| !s.is_empty()) {
-                let a: Vec<&str> = if step.starts_with("type ") { step.splitn(2, ' ').collect() } else { step.splitn(3, ' ').collect() };
-                match a[0] {
-                    "wait" => for _ in 0..(a[1].parse::<f64>().unwrap() * 10.0) as u64 { std::thread::sleep(Duration::from_millis(100)); cx.run_pending(); },
-                    "click" => cx.simulate_click(win.id, a[1].parse().unwrap(), a[2].parse().unwrap()),
-                    "type" => cx.simulate_key(win.id, a[1], ""),
-                    "key" => cx.simulate_key(win.id, "", a[1]),
-                    "drag" => { let v: Vec<f32> = a[1..].join(" ").split(' ').map(|x| x.parse().unwrap()).collect(); cx.simulate_drag(win.id, (v[0], v[1]), (v[2], v[3])) }
-                    "scroll" => { let v = a[1..].join(" "); let v: Vec<&str> = v.split(' ').collect(); cx.simulate_scroll(win.id, v[0].parse().unwrap(), v[1].parse().unwrap(), v[2].parse().unwrap()) }
-                    _ => panic!("bad step {step}"),
-                }
-                cx.draw(win.id);
-            }
-            let (w, h, px) = cx.draw(win.id);
-            let mut out = format!("P6 {w} {h} 255\n").into_bytes();
-            out.extend(px.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8]));
-            std::fs::write(path, out).unwrap();
-            std::process::exit(0);
-        }
+    let wait: f64 = std::env::args().skip_while(|a| a != "--wait").nth(1).and_then(|w| w.parse().ok()).unwrap_or(5.0);
+    let icon = image::load_from_memory(include_bytes!("../assets/icon.png")).ok().map(|icon| {
+        let mut rgba = icon.to_rgba8();
+        for p in rgba.pixels_mut() { if p.0[0] < 24 && p.0[1] < 24 && p.0[2] < 24 { p.0[3] = 0; } }
+        egui::IconData { width: rgba.width(), height: rgba.height(), rgba: rgba.into_raw() }
     });
+    let mut viewport = egui::ViewportBuilder::default().with_inner_size([900.0, 600.0]).with_title("maser");
+    if let Some(icon) = icon { viewport = viewport.with_icon(icon); }
+    let opts = eframe::NativeOptions { viewport, ..Default::default() };
+    eframe::run_native("maser", opts, Box::new(move |cc| {
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        let (ui_tx, ui_rx) = std::sync::mpsc::channel();
+        let ui = UiSender { tx: ui_tx, ctx: cc.egui_ctx.clone() };
+        let mut app = Maser::fresh(tx, ui_rx);
+        app.shot = shot.map(|p| (p, std::time::Instant::now(), wait));
+        std::thread::spawn(move || {
+            tokio::runtime::Builder::new_multi_thread().enable_all().worker_threads(2).build().unwrap().block_on(backend(rx, ui));
+        });
+        Ok(Box::new(app))
+    })).expect("eframe");
 }

@@ -6,4 +6,4 @@ RUMA_EVENT_ALLOWLIST = "m.room.create,m.room.member,m.room.name,m.room.topic,m.r
 # blenderui-sys: don't embed the 850 KB Inter font; the kit falls back to the
 # platform's font folders (Helvetica/SF on macOS), and don't compile in Blender's 781
 # icon SVGs (BUI_NO_ICONS, ../blenderui-sys patch). The cmake crate forwards CFLAGS.
-CFLAGS = "-DBUI_NO_INTER -DBUI_NO_ICONS"
+
