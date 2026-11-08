@@ -23,14 +23,14 @@ use matrix_sdk::{
     },
     media::{MediaFormat, MediaRequestParameters, MediaThumbnailSettings},
     ruma::{
-        OwnedMxcUri, OwnedRoomId,
+        OwnedMxcUri, OwnedRoomId, OwnedUserId, UserId,
         events::{SyncStateEvent, room::{MediaSource, message::RoomMessageEventContent, topic::RoomTopicEventContent}},
         media::Method,
         serde::Raw,
     },
     utils::UrlOrQuery,
 };
-use matrix_sdk_base::latest_event::LatestEventValue;
+use matrix_sdk_base::{StateStore, latest_event::LatestEventValue};
 use serde::{Deserialize, Serialize};
 use url::Url;
 use matrix_sdk_ui::{
@@ -58,6 +58,8 @@ struct Member {
     id: String,
     name: String,
     avatar: Option<OwnedMxcUri>,
+    /// Profile (name, avatar) read from the store yet? Member rows start as bare ids.
+    resolved: bool,
 }
 
 /// The right panel.
@@ -141,6 +143,8 @@ enum Cmd {
     Members(OwnedRoomId),
     /// Fetch one avatar thumbnail (members scrolled into view).
     Avatar(OwnedMxcUri),
+    /// Resolve a member row's profile (members scrolled into view).
+    Profile(OwnedRoomId, OwnedUserId),
     /// Invalidate the session, wipe the local store, back to the login screen.
     Logout,
 }
@@ -398,10 +402,13 @@ impl Maser {
                     .child(div().font_weight(FontWeight::SEMIBOLD).text_size(px(16.0)).child(m.name.clone()))
                     .child(div().text_size(px(12.0)).text_color(rgb(TEXT_SECONDARY)).class("break-all").child(m.id.clone())))),
             Panel::Members => {
-                let (members, avatars, view, tx) = (self.members.clone(), self.avatars.clone(), cx.entity(), self.tx.clone());
+                let (members, avatars, view, tx, room) = (self.members.clone(), self.avatars.clone(), cx.entity(), self.tx.clone(), self.selected.clone());
                 let list = uniform_list("members", members.len(), move |range, _, _| {
                     members[range].iter().map(|m| {
                         if let Some(u) = &m.avatar && !avatars.contains_key(u) { let _ = tx.send(Cmd::Avatar(u.clone())); }
+                        if !m.resolved && let (Some(room), Ok(uid)) = (&room, <&UserId>::try_from(m.id.as_str())) {
+                            let _ = tx.send(Cmd::Profile(room.clone(), uid.to_owned()));
+                        }
                         let (m2, view) = (m.clone(), view.clone());
                         div().flex().items_center().gap_2().px_3().h(px(MEMBER_ROW))
                             .child(avatar_el(&avatars, m.avatar.as_ref(), &m.id, &m.name, 32.0).cursor_pointer()
@@ -504,7 +511,7 @@ impl Maser {
                 rows.push(div().flex().gap_3().px_4().child(div().w(px(32.0)).flex_shrink_0()).child(body.flex_1().min_w(px(0.0))));
                 continue;
             }
-            let who = Member { id: i.sender_id.clone(), name: i.sender.clone(), avatar: i.avatar.clone() };
+            let who = Member { id: i.sender_id.clone(), name: i.sender.clone(), avatar: i.avatar.clone(), resolved: true };
             rows.push(div().flex().gap_3().px_4().pt_2()
                 .child(self.member_avatar(&who, 32.0, cx))
                 .child(div().flex().flex_col().flex_1().min_w(px(0.0))
@@ -609,6 +616,8 @@ struct Sdk {
     last_rooms: Vec<RoomSummary>,
     /// Avatar URIs already requested (the results go to the view's cache).
     fetched: HashSet<OwnedMxcUri>,
+    /// Member rows whose profile has been resolved (reset per member list).
+    profiled: HashSet<OwnedUserId>,
     avatar_tx: UnboundedSender<(OwnedMxcUri, Arc<blenderui::paint::Image>)>,
 }
 
@@ -616,7 +625,7 @@ impl Sdk {
     async fn start(client: Client, avatar_tx: UnboundedSender<(OwnedMxcUri, Arc<blenderui::paint::Image>)>) -> anyhow_lite::Result<Sdk> {
         let sync = SyncService::builder(client.clone()).build().await.map_err(|e| e.to_string())?;
         sync.start().await;
-        Ok(Sdk { client, sync, timelines: HashMap::new(), live: None, last_rooms: vec![], fetched: HashSet::new(), avatar_tx })
+        Ok(Sdk { client, sync, timelines: HashMap::new(), live: None, last_rooms: vec![], fetched: HashSet::new(), profiled: HashSet::new(), avatar_tx })
     }
 
     /// Fetch + decode an avatar thumbnail once; the UI gets it through `avatar_tx`.
@@ -929,13 +938,29 @@ async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender, view: Entity<Mase
                     };
                     let _ = tl.toggle_reaction(&id, &key).await;
                 }
-                Cmd::Members(id) => if let Some(s) = &sdk && let Some(room) = s.client.get_room(&id) {
-                    let members = room.members(RoomMemberships::JOIN).await.unwrap_or_default();
-                    let mut list: Vec<Member> = members.iter().map(|m| Member {
-                        id: m.user_id().to_string(), name: m.name().to_owned(), avatar: m.avatar_url().map(|u| u.to_owned()),
-                    }).collect();
-                    list.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+                // Member list: ids only (one cheap store query); rows resolve their profile
+                // as they scroll into view. Sorted by id since names aren't known yet.
+                Cmd::Members(id) => if let Some(s) = &mut sdk {
+                    s.profiled.clear();
+                    let mut ids = s.client.state_store().get_user_ids(&id, RoomMemberships::JOIN).await.unwrap_or_default();
+                    ids.sort();
+                    let list: Vec<Member> = ids.into_iter().map(|u| Member { name: u.localpart().to_owned(), id: u.to_string(), avatar: None, resolved: false }).collect();
                     ui.send(move |cx| { view.update(cx, |m, cx| { if m.selected.as_ref() == Some(&id) { m.members = Rc::new(list); } cx.notify(); }); });
+                }
+                Cmd::Profile(room, uid) => if let Some(s) = &mut sdk && s.profiled.insert(uid.clone()) && let Some(r) = s.client.get_room(&room) {
+                    let (name, avatar) = match r.get_member_no_sync(&uid).await {
+                        Ok(Some(m)) => (m.name().to_owned(), m.avatar_url().map(|u| u.to_owned())),
+                        _ => (uid.localpart().to_owned(), None),
+                    };
+                    s.fetch_avatar(avatar.as_ref());
+                    let id = uid.to_string();
+                    ui.send(move |cx| { view.update(cx, |m, cx| {
+                        if m.selected.as_ref() != Some(&room) { return; }
+                        let resolved = Member { id: id.clone(), name, avatar, resolved: true };
+                        if let Ok(i) = m.members.binary_search_by(|x| x.id.cmp(&id)) { Rc::make_mut(&mut m.members)[i] = resolved.clone(); }
+                        if matches!(&m.panel, Panel::Member(p) if p.id == id) { m.panel = Panel::Member(resolved); }
+                        cx.notify();
+                    }); });
                 }
                 Cmd::Avatar(uri) => if let Some(s) = &mut sdk { s.fetch_avatar(Some(&uri)); },
                 Cmd::Logout => {

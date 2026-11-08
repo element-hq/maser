@@ -102,8 +102,10 @@ frame is written as a binary PPM (`sips -s format png out.ppm --out out.png`).
   Needs a selection pass in `../blenderui` (hit-test glyph runs, paint the
   range, copy to the pasteboard).
 * The members panel is blenderui's `uniform_list` (O(visible rows) per frame;
-  avatars fetched as rows scroll into view). The full member list is still
-  loaded from the store in one go when the panel opens.
+  avatars fetched as rows scroll into view). Opening it runs one cheap
+  ids-only store query, so the first page appears at once; rows resolve
+  their name/avatar from the store as they come into view. Sorted by id
+  (names aren't known up front). The SDK has no paginated member API.
 * Timeline renders only the newest 100 items (plus 100 more per scroll-up
   before paginating). Variable-height rows rule out `uniform_list`; items
   already scrolled past are never dropped again, so a very long read-back
