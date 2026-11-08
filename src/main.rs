@@ -6,7 +6,7 @@
 //! that overwrite plain snapshot structs on the view, like laser's JSON
 //! snapshots but without the serialisation.
 
-use std::{collections::HashMap, pin::Pin, sync::Arc, time::Duration};
+use std::{collections::{HashMap, HashSet}, pin::Pin, sync::Arc, time::Duration};
 
 use futures_util::{Stream, StreamExt};
 
@@ -20,9 +20,16 @@ use matrix_sdk::{
             registration::{ApplicationType, ClientMetadata, Localized, OAuthGrantType},
         },
     },
-    ruma::{OwnedRoomId, events::room::message::RoomMessageEventContent, serde::Raw},
+    media::{MediaFormat, MediaRequestParameters, MediaThumbnailSettings},
+    ruma::{
+        OwnedMxcUri, OwnedRoomId,
+        events::room::{MediaSource, message::RoomMessageEventContent},
+        media::Method,
+        serde::Raw,
+    },
     utils::UrlOrQuery,
 };
+use matrix_sdk_base::latest_event::LatestEventValue;
 use serde::{Deserialize, Serialize};
 use url::Url;
 use matrix_sdk_ui::{
@@ -38,17 +45,43 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 struct RoomSummary {
     id: OwnedRoomId,
     name: String,
+    avatar: Option<OwnedMxcUri>,
     unread: u64,
+    preview: Option<String>,
     ts: u64,
 }
 
 #[derive(Clone, PartialEq)]
 struct Item {
     id: String,
+    sender_id: String,
     sender: String,
+    avatar: Option<OwnedMxcUri>,
     body: String,
+    ts: u64,
     own: bool,
     local: bool,
+}
+
+// Compound dark-theme tokens (compound-design-tokens), on Blender's grey canvas.
+const TEXT_SECONDARY: u32 = 0xa9b2bc;
+const BORDER: u32 = 0x3f4349;
+const SELECTED: u32 = 0x4a4d52;
+const ACCENT: u32 = 0x0dbd8b;
+/// `--cpd-color-bg-decorative-N` / `--cpd-color-text-decorative-N`, N = 1..=6.
+const DECORATIVE: [(u32, u32); 6] = [
+    (0x002600, 0x56c02c), (0x001b4e, 0x21bacd), (0x37004e, 0xd991de),
+    (0x22006a, 0xad9cfe), (0x450018, 0xfe84a2), (0x470000, 0xf6913d),
+];
+
+/// Compound's `useIdColorHash`: sum of UTF-16 code units mod 6.
+fn decorative(id: &str) -> (u32, u32) {
+    DECORATIVE[(id.encode_utf16().map(u32::from).sum::<u32>() % 6) as usize]
+}
+
+fn clock(ts: u64) -> String {
+    use chrono::TimeZone;
+    chrono::Local.timestamp_millis_opt(ts as i64).single().map(|t| t.format("%H:%M").to_string()).unwrap_or_default()
 }
 
 enum Cmd {
@@ -81,6 +114,8 @@ struct Maser {
     selected: Option<OwnedRoomId>,
     items: Vec<Item>,
     draft: String,
+    /// Decoded avatar thumbnails, filled in by the SDK thread as they arrive.
+    avatars: HashMap<OwnedMxcUri, Arc<blenderui::paint::Image>>,
 }
 
 impl Maser {
@@ -133,40 +168,76 @@ impl Maser {
             .child(div().text_size(px(12.0)).child(self.status.clone()))
     }
 
+    /// A Compound avatar: the thumbnail if we have it, else the initial on a decorative colour.
+    fn avatar(&self, uri: Option<&OwnedMxcUri>, id: &str, name: &str, size: f32) -> Div {
+        let d = div().w(px(size)).h(px(size)).flex_shrink_0().rounded_full().overflow_hidden();
+        if let Some(pic) = uri.and_then(|u| self.avatars.get(u)) {
+            return d.child(img().image(pic.clone()).w(px(size)).h(px(size)).class("object-cover"));
+        }
+        let (bg, fg) = decorative(id);
+        let initial = name.trim_start_matches(['@', '#', '!']).chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default();
+        d.flex().items_center().justify_center().bg(rgb(bg)).text_color(rgb(fg)).font_weight(FontWeight::SEMIBOLD).text_size(px(size * 0.4)).child(initial)
+    }
+
     fn main(&mut self, cx: &mut Context<Self>) -> Div {
         let rooms = self.rooms.iter().map(|r| {
             let id = r.id.clone();
             let sel = self.selected.as_ref() == Some(&r.id);
-            div().flex().items_center().px_2().py_1().gap_2().cursor_pointer()
-                .class(if sel { "bg-zinc-700" } else { "" })
-                .child(div().flex_1().truncate().child(r.name.clone()))
-                .child(if r.unread > 0 { span().text_size(px(11.0)).child(r.unread.to_string()) } else { span() })
+            let mut row = div().flex().items_center().gap_3().px_3().py_2().rounded_lg().cursor_pointer()
+                .child(self.avatar(r.avatar.as_ref(), r.id.as_str(), &r.name, 40.0))
+                .child(div().flex().flex_col().flex_1().min_w(px(0.0))
+                    .child(div().truncate().font_weight(FontWeight::SEMIBOLD).child(r.name.clone()))
+                    .child(div().truncate().text_size(px(12.0)).text_color(rgb(TEXT_SECONDARY)).child(r.preview.clone().unwrap_or_default())))
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                     this.selected = Some(id.clone());
                     this.items.clear();
                     this.send(Cmd::Open(id.clone()));
                     cx.notify();
-                }))
+                }));
+            if sel {
+                row = row.bg(rgb(SELECTED));
+            }
+            if r.unread > 0 {
+                row = row.child(div().px_2().rounded_full().bg(rgb(ACCENT)).text_color(white()).text_size(px(11.0)).font_weight(FontWeight::SEMIBOLD).child(r.unread.to_string()));
+            }
+            row
         });
-        let items = self.items.iter().map(|i| {
-            div().flex().flex_col().px_3().py_1()
-                .child(div().text_size(px(11.0)).class(if i.own { "text-sky-400" } else { "text-zinc-400" }).child(i.sender.clone()))
-                .child(div().class(if i.local { "text-zinc-500" } else { "" }).child(i.body.clone()))
-        });
-        let room_name = self.selected.as_ref()
-            .and_then(|id| self.rooms.iter().find(|r| &r.id == id))
-            .map_or_else(|| "Pick a room".to_owned(), |r| r.name.clone());
+        // Compound groups consecutive messages from one sender within a few minutes.
+        let mut prev: Option<(&str, u64)> = None;
+        let items: Vec<Div> = self.items.iter().map(|i| {
+            let grouped = prev.is_some_and(|(s, t)| s == i.sender_id && i.ts.saturating_sub(t) < 5 * 60_000);
+            prev = Some((&i.sender_id, i.ts));
+            let body = div().class("whitespace-pre-wrap break-words").child(i.body.clone());
+            let body = if i.local { body.text_color(rgb(TEXT_SECONDARY)) } else { body };
+            if grouped {
+                return div().flex().gap_3().px_4().child(div().w(px(32.0)).flex_shrink_0()).child(body.flex_1().min_w(px(0.0)));
+            }
+            div().flex().gap_3().px_4().pt_2()
+                .child(self.avatar(i.avatar.as_ref(), &i.sender_id, &i.sender, 32.0))
+                .child(div().flex().flex_col().flex_1().min_w(px(0.0))
+                    .child(div().flex().items_baseline().gap_2()
+                        .child(div().font_weight(FontWeight::SEMIBOLD).text_size(px(14.0)).child(i.sender.clone()))
+                        .child(div().text_size(px(11.0)).text_color(rgb(TEXT_SECONDARY)).child(clock(i.ts))))
+                    .child(body))
+        }).collect();
+        let room = self.selected.as_ref().and_then(|id| self.rooms.iter().find(|r| &r.id == id));
+        let header = match room {
+            Some(r) => div().flex().items_center().gap_3()
+                .child(self.avatar(r.avatar.as_ref(), r.id.as_str(), &r.name, 32.0))
+                .child(div().font_weight(FontWeight::SEMIBOLD).text_size(px(16.0)).truncate().child(r.name.clone())),
+            None => div().text_color(rgb(TEXT_SECONDARY)).child("Pick a room"),
+        };
         let sel = self.selected.clone();
         div().flex().size_full()
-            .child(div().flex().flex_col().w(px(240.0)).h_full().class("overflow-y-auto border-r border-zinc-700").children(rooms))
-            .child(div().flex().flex_col().flex_1().h_full()
-                .child(div().flex().items_center().h(px(32.0)).px_3().class("border-b border-zinc-700").child(b().child(room_name))
-                    .child(div().flex_1())
+            .child(div().flex().flex_col().w(px(300.0)).h_full().px_2().py_2().gap_1().border_r_1().border_color(rgb(BORDER)).class("overflow-y-auto").children(rooms))
+            .child(div().flex().flex_col().flex_1().h_full().min_w(px(0.0))
+                .child(div().flex().items_center().h(px(48.0)).px_4().gap_3().border_b_1().border_color(rgb(BORDER))
+                    .child(header.flex_1().min_w(px(0.0)))
                     .child(button().child("Older").disabled(sel.is_none()).on_click(cx.listener(|this, _: &ClickEvent, _, _| {
                         if let Some(id) = &this.selected { this.send(Cmd::Paginate(id.clone())); }
                     }))))
-                .child(div().flex().flex_col().flex_1().min_h(px(0.0)).class("overflow-y-auto").children(items))
-                .child(div().flex().gap_2().p_2()
+                .child(div().flex().flex_col().flex_1().min_h(px(0.0)).py_2().class("overflow-y-auto").children(items))
+                .child(div().flex().gap_2().px_4().py_3().border_t_1().border_color(rgb(BORDER))
                     .child(input().id("composer").placeholder("Message…").value(self.draft.clone()).flex_1().disabled(sel.is_none())
                         .on_change(cx.listener(|this, e: &ChangeEvent, _, cx| { this.draft = e.value.clone(); cx.notify(); }))
                         // Return: ../blenderui forwards the kit's submit (after the change above) as a key-down.
@@ -213,13 +284,44 @@ struct Sdk {
     /// The open room's live timeline: current items + the diff stream feeding them.
     live: Option<(Vector<Arc<TimelineItem>>, Pin<Box<dyn Stream<Item = Vec<VectorDiff<Arc<TimelineItem>>>> + Send>>)>,
     last_rooms: Vec<RoomSummary>,
+    /// Avatar URIs already requested (the results go to the view's cache).
+    fetched: HashSet<OwnedMxcUri>,
+    avatar_tx: UnboundedSender<(OwnedMxcUri, Arc<blenderui::paint::Image>)>,
 }
 
 impl Sdk {
-    async fn start(client: Client) -> anyhow_lite::Result<Sdk> {
+    async fn start(client: Client, avatar_tx: UnboundedSender<(OwnedMxcUri, Arc<blenderui::paint::Image>)>) -> anyhow_lite::Result<Sdk> {
         let sync = SyncService::builder(client.clone()).build().await.map_err(|e| e.to_string())?;
         sync.start().await;
-        Ok(Sdk { client, sync, timelines: HashMap::new(), live: None, last_rooms: vec![] })
+        Ok(Sdk { client, sync, timelines: HashMap::new(), live: None, last_rooms: vec![], fetched: HashSet::new(), avatar_tx })
+    }
+
+    /// Fetch + decode an avatar thumbnail once; the UI gets it through `avatar_tx`.
+    fn fetch_avatar(&mut self, uri: Option<&OwnedMxcUri>) {
+        let Some(uri) = uri else { return };
+        if !self.fetched.insert(uri.clone()) {
+            return;
+        }
+        let (media, uri, tx) = (self.client.media(), uri.clone(), self.avatar_tx.clone());
+        tokio::spawn(async move {
+            let req = MediaRequestParameters {
+                source: MediaSource::Plain(uri.clone()),
+                format: MediaFormat::Thumbnail(MediaThumbnailSettings::with_method(Method::Crop, 80u32.into(), 80u32.into())),
+            };
+            let Ok(bytes) = media.get_media_content(&req, true).await else { return };
+            let Ok(decoded) = image::load_from_memory(&bytes) else { return };
+            let mut rgba = decoded.to_rgba8();
+            // Round it here: the layout engine doesn't clip images to border-radius.
+            let (w, h) = (rgba.width() as f32, rgba.height() as f32);
+            let (cx, cy, r) = (w / 2.0, h / 2.0, w.min(h) / 2.0);
+            for (x, y, p) in rgba.enumerate_pixels_mut() {
+                let d = ((x as f32 + 0.5 - cx).powi(2) + (y as f32 + 0.5 - cy).powi(2)).sqrt();
+                p.0[3] = (p.0[3] as f32 * (r - d + 0.5).clamp(0.0, 1.0)) as u8;
+            }
+            if let Some(img) = blenderui::paint::Image::from_rgba(rgba.width(), rgba.height(), &rgba) {
+                let _ = tx.send((uri, Arc::new(img)));
+            }
+        });
     }
 
     async fn timeline(&mut self, id: &OwnedRoomId) -> Option<Arc<Timeline>> {
@@ -234,42 +336,57 @@ impl Sdk {
         Some(t)
     }
 
-    fn rooms(&self) -> Vec<RoomSummary> {
+    fn rooms(&mut self) -> Vec<RoomSummary> {
         let mut rooms: Vec<RoomSummary> = self.client.joined_rooms().into_iter().filter(|r| !r.is_space()).map(|r| {
-            let ts: u64 = r.latest_event_timestamp().map(|t| t.0.into()).unwrap_or(0);
+            let latest = matrix_sdk::BaseRoom::latest_event(&r); // the sync one, not Room::latest_event().await
+            let preview = match &latest {
+                LatestEventValue::Remote(ev) => ev.raw().get_field::<serde_json::Value>("content").ok().flatten()
+                    .and_then(|c| c.get("body")?.as_str().map(|s| s.chars().take(80).collect())),
+                _ => None,
+            };
+            let ts: u64 = latest.timestamp().map(|t| t.0.into()).unwrap_or(0);
             RoomSummary {
                 id: r.room_id().to_owned(),
                 name: r.cached_display_name().map(|n| n.to_string()).unwrap_or_else(|| r.room_id().to_string()),
+                avatar: r.avatar_url(),
                 unread: r.num_unread_messages(),
+                preview,
                 ts: ts.max(r.recency_stamp().map(u64::from).unwrap_or(0)),
             }
         }).collect();
         rooms.sort_by(|a, b| b.ts.cmp(&a.ts).then_with(|| a.id.cmp(&b.id)));
+        for r in &rooms {
+            self.fetch_avatar(r.avatar.as_ref());
+        }
         rooms
     }
 
-    fn items(&self) -> Vec<Item> {
+    fn items(&mut self) -> Vec<Item> {
         let Some((items, _)) = &self.live else { return vec![] };
-        items.iter().filter_map(|i| i.as_event()).filter_map(|e| {
+        let out: Vec<Item> = items.iter().filter_map(|i| i.as_event()).filter_map(|e| {
             let body = match e.content().as_message() {
                 Some(m) => m.body().to_owned(),
                 None => e.content().as_unable_to_decrypt().map(|_| "🔒 Unable to decrypt".to_owned())?,
             };
-            let sender = match e.sender_profile() {
-                TimelineDetails::Ready(p) => p.display_name.clone(),
-                _ => None,
-            }.unwrap_or_else(|| e.sender().localpart().to_owned());
+            let profile = match e.sender_profile() { TimelineDetails::Ready(p) => Some(p), _ => None };
             Some(Item {
                 id: match e.identifier() {
                     TimelineEventItemId::EventId(id) => id.to_string(),
                     TimelineEventItemId::TransactionId(id) => id.to_string(),
                 },
-                sender, body, own: e.is_own(), local: e.is_local_echo(),
+                sender_id: e.sender().to_string(),
+                sender: profile.and_then(|p| p.display_name.clone()).unwrap_or_else(|| e.sender().localpart().to_owned()),
+                avatar: profile.and_then(|p| p.avatar_url.clone()),
+                body, ts: e.timestamp().0.into(), own: e.is_own(), local: e.is_local_echo(),
             })
-        }).collect()
+        }).collect();
+        for i in &out {
+            self.fetch_avatar(i.avatar.as_ref());
+        }
+        out
     }
 
-    fn push_items(&self, ui: &UiSender, view: Entity<Maser>) {
+    fn push_items(&mut self, ui: &UiSender, view: Entity<Maser>) {
         let items = self.items();
         ui.send(move |cx| { view.update(cx, |m, cx| { m.items = items; cx.notify(); }); });
     }
@@ -321,6 +438,7 @@ async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender, view: Entity<Mase
     };
     let session_file = data_dir().join("session.json");
     let mut sdk: Option<Sdk> = None;
+    let (avatar_tx, mut avatar_rx) = tokio::sync::mpsc::unbounded_channel();
 
     // Restore a saved session.
     if let Ok(bytes) = std::fs::read(&session_file) {
@@ -331,7 +449,7 @@ async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender, view: Entity<Mase
                 Saved::Matrix(s) => client.restore_session(s).await,
                 Saved::OAuth { client_id, user } => client.restore_session(OAuthSession { client_id: ClientId::new(client_id), user }).await,
             }.map_err(|e| e.to_string())?;
-            Sdk::start(client).await
+            Sdk::start(client, avatar_tx.clone()).await
         }.await;
         match restored {
             Ok(s) => { sdk = Some(s); ui.send(move |cx| { view.update(cx, |m, cx| { m.logged_in = true; cx.notify(); }); }); }
@@ -349,6 +467,9 @@ async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender, view: Entity<Mase
             }
         };
         tokio::select! {
+            Some((uri, img)) = avatar_rx.recv() => {
+                ui.send(move |cx| { view.update(cx, |m, cx| { m.avatars.insert(uri, img); cx.notify(); }); });
+            },
             Some(diffs) = diffs => if let Some(s) = &mut sdk && let Some((items, _)) = &mut s.live {
                 for d in diffs { d.apply(items); }
                 s.push_items(&ui, view);
@@ -361,7 +482,7 @@ async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender, view: Entity<Mase
                         if let Some(matrix_sdk::AuthSession::Matrix(s)) = client.session() {
                             save_session(&session_file, &client, Saved::Matrix(s));
                         }
-                        Sdk::start(client).await
+                        Sdk::start(client, avatar_tx.clone()).await
                     }.await;
                     match r {
                         Ok(s) => { sdk = Some(s); ui.send(move |cx| { view.update(cx, |m, cx| { m.logged_in = true; m.pass.clear(); cx.notify(); }); }); }
@@ -374,7 +495,7 @@ async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender, view: Entity<Mase
                         oidc_login(&client).await?;
                         let s = client.oauth().full_session().ok_or("no session after login")?;
                         save_session(&session_file, &client, Saved::OAuth { client_id: s.client_id.to_string(), user: s.user });
-                        Sdk::start(client).await
+                        Sdk::start(client, avatar_tx.clone()).await
                     }.await;
                     match r {
                         Ok(s) => { sdk = Some(s); ui.send(move |cx| { view.update(cx, |m, cx| { m.logged_in = true; cx.notify(); }); }); }
@@ -423,7 +544,7 @@ fn main() {
         };
         let win = cx.open_window(opts, |_, cx| cx.new(|_| Maser {
             tx, logged_in: false, status: String::new(), hs: String::new(), user: String::new(), pass: String::new(),
-            rooms: vec![], selected: None, items: vec![], draft: String::new(),
+            rooms: vec![], selected: None, items: vec![], draft: String::new(), avatars: HashMap::new(),
         })).unwrap();
         let view = win.root();
         std::thread::spawn(move || {

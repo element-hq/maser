@@ -5,7 +5,11 @@ can a native Matrix client be on matrix-rust-sdk, with
 [blenderui](https://crates.io/crates/blenderui) (Blender's UI toolkit via a C
 kit, gpui-style Rust API) instead of a web view?
 
-Scope: password or OIDC (MAS) login, room list, timeline, composer, back-pagination.
+Scope: password or OIDC (MAS) login, room list with avatars/previews/unread
+badges, timeline with avatars, timestamps and sender grouping, composer,
+back-pagination. Layout follows Compound (element-hq/compound: 300 px sidebar,
+40/32 px avatars, decorative avatar colours from `useIdColorHash`) on Blender's
+canvas and widgets.
 
 ## Architecture
 
@@ -25,6 +29,9 @@ blenderui window (UI thread)  ──Cmd queue──▶  tokio thread: matrix-sdk
   verification) and `../ruma` (`RUMA_EVENT_ALLOWLIST` compile-time allowlist for
   event-enum deserializers, set in `.cargo/config.toml`; after editing it run
   `cargo clean -p ruma-events`).
+* Avatars: 80 px crop thumbnails via the SDK media API, decoded with the `image`
+  crate (png + jpeg only), circle-masked, and handed to blenderui as RGBA
+  (`Image::from_rgba`); the view caches them by `mxc://` URI.
 * State: sqlite state, crypto and event-cache stores in `~/.maser/` using the
   **system** libsqlite3 (not `bundled`); the media store is in memory until we
   render media. `session.json` holds homeserver + tokens.

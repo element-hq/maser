@@ -17,6 +17,7 @@ macOS arm64, Rust 1.96, matrix-sdk 0.19.1, blenderui 0.5.0
 | + nightly flags as above | 7 850 KB | **smallest so far** |
 | stable, live timeline stream instead of polling (futures-util) | 8 943 KB | +17 KB |
 | stable, + OIDC login (oauth client registration, loopback redirect) + Enter-to-send | 9 042 KB | +99 KB |
+| stable, + avatars (`image` png+jpeg decoders, chrono) and the Compound layout | 9 237 KB | +195 KB |
 
 Dynamic deps are all system: libsqlite3, libc++, Security, Cocoa, CoreGraphics.
 For comparison laser's wasm (private SDK, nightly) is 7 226 KB raw.
