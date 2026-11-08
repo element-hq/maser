@@ -101,10 +101,15 @@ frame is written as a binary PPM (`sips -s format png out.ppm --out out.png`).
   selection model (the kit's own text fields and its virtual chat list do).
   Needs a selection pass in `../blenderui` (hit-test glyph runs, paint the
   range, copy to the pasteboard).
-* The members panel renders a growing prefix of the sorted member list rather
-  than a true virtualised window; fine to a few thousand members.
-* Timeline is a plain scrolling div, not the kit's virtual chat list; fine for
-  a few hundred items.
+* The members panel is blenderui's `uniform_list` (O(visible rows) per frame;
+  avatars fetched as rows scroll into view). The full member list is still
+  loaded from the store in one go when the panel opens.
+* Timeline renders only the newest 100 items (plus 100 more per scroll-up
+  before paginating). Variable-height rows rule out `uniform_list`; items
+  already scrolled past are never dropped again, so a very long read-back
+  session grows the element count.
+* Scrollbars: vertical thumbs are draggable (vendored blenderui patch);
+  horizontal ones are paint-only.
 
 ## Size log
 

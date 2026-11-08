@@ -6,7 +6,7 @@
 //! that overwrite plain snapshot structs on the view, like laser's JSON
 //! snapshots but without the serialisation.
 
-use std::{collections::{HashMap, HashSet}, pin::Pin, sync::Arc, time::Duration};
+use std::{collections::{HashMap, HashSet}, pin::Pin, rc::Rc, sync::Arc, time::Duration};
 
 use futures_util::{Stream, StreamExt};
 
@@ -104,6 +104,21 @@ const DECORATIVE: [(u32, u32); 6] = [
 ];
 
 /// Compound's `useIdColorHash`: sum of UTF-16 code units mod 6.
+/// Timeline items rendered at first / added per scroll-up; member list row height.
+const WINDOW: usize = 100;
+const MEMBER_ROW: f32 = 44.0;
+
+/// A Compound avatar: the thumbnail if we have it, else the initial on a decorative colour.
+fn avatar_el(avatars: &HashMap<OwnedMxcUri, Arc<blenderui::paint::Image>>, uri: Option<&OwnedMxcUri>, id: &str, name: &str, size: f32) -> Div {
+    let d = div().w(px(size)).h(px(size)).flex_shrink_0().rounded_full().overflow_hidden();
+    if let Some(pic) = uri.and_then(|u| avatars.get(u)) {
+        return d.child(img().image(pic.clone()).w(px(size)).h(px(size)).class("object-cover"));
+    }
+    let (bg, fg) = decorative(id);
+    let initial = name.trim_start_matches(['@', '#', '!']).chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default();
+    d.flex().items_center().justify_center().bg(rgb(bg)).text_color(rgb(fg)).font_weight(FontWeight::SEMIBOLD).text_size(px(size * 0.4)).child(initial)
+}
+
 fn decorative(id: &str) -> (u32, u32) {
     DECORATIVE[(id.encode_utf16().map(u32::from).sum::<u32>() % 6) as usize]
 }
@@ -124,6 +139,8 @@ enum Cmd {
     React(OwnedRoomId, String, String),
     /// Load the joined member list for the right panel.
     Members(OwnedRoomId),
+    /// Fetch one avatar thumbnail (members scrolled into view).
+    Avatar(OwnedMxcUri),
     /// Invalidate the session, wipe the local store, back to the login screen.
     Logout,
 }
@@ -218,17 +235,17 @@ struct Maser {
     items: Vec<Item>,
     draft: String,
     /// Decoded avatar thumbnails, filled in by the SDK thread as they arrive.
-    avatars: HashMap<OwnedMxcUri, Arc<blenderui::paint::Image>>,
+    avatars: Rc<HashMap<OwnedMxcUri, Arc<blenderui::paint::Image>>>,
     /// Colour emoji bitmaps by (sequence, px): the kit's text engine has no emoji font.
     emoji: std::cell::RefCell<HashMap<(String, u32), Option<Arc<blenderui::paint::Image>>>>,
     /// The open room's topic: plain text and, when it has one, HTML; expanded or clamped.
     topic: Option<(String, Option<String>)>,
     topic_open: bool,
     panel: Panel,
-    /// Joined members of the open room, sorted by name; `members_shown` is how many the panel
-    /// renders (grows as the user scrolls: a prefix window, not a true virtual list).
-    members: Vec<Member>,
-    members_shown: usize,
+    /// Joined members of the open room, sorted by name (shared with the virtual list's row closure).
+    members: Rc<Vec<Member>>,
+    /// How many of the newest timeline items are rendered; grows as the user scrolls up.
+    shown: usize,
     /// Re-anchor the timeline to its newest message on the next render (room just opened).
     rescroll: bool,
     /// Back-pagination in flight / the room's start was reached.
@@ -240,7 +257,7 @@ impl Maser {
     fn fresh(tx: UnboundedSender<Cmd>) -> Maser {
         Maser {
             tx, logged_in: false, status: String::new(), hs: String::new(), user: String::new(), pass: String::new(),
-            rooms: vec![], selected: None, items: vec![], draft: String::new(), avatars: HashMap::new(), emoji: Default::default(), topic: None, topic_open: false, panel: Panel::None, members: vec![], members_shown: 50, rescroll: true, paginating: false, at_start: false,
+            rooms: vec![], selected: None, items: vec![], draft: String::new(), avatars: Default::default(), emoji: Default::default(), topic: None, topic_open: false, panel: Panel::None, members: Default::default(), shown: WINDOW, rescroll: true, paginating: false, at_start: false,
         }
     }
 
@@ -258,6 +275,8 @@ impl Maser {
     /// New timeline snapshot. Busy rooms' recent events are mostly joins/leaves we don't
     /// show, so keep paginating until there is a screenful of messages.
     fn set_items(&mut self, items: Vec<Item>) {
+        // Keep the rendered window covering what it did: new messages append at the end.
+        self.shown += items.len().saturating_sub(self.items.len());
         self.items = items;
         if self.items.iter().filter(|i| matches!(i.kind, Kind::Msg { .. })).count() < 15 {
             self.paginate();
@@ -379,41 +398,31 @@ impl Maser {
                     .child(div().font_weight(FontWeight::SEMIBOLD).text_size(px(16.0)).child(m.name.clone()))
                     .child(div().text_size(px(12.0)).text_color(rgb(TEXT_SECONDARY)).class("break-all").child(m.id.clone())))),
             Panel::Members => {
-                let rows: Vec<Div> = self.members.iter().take(self.members_shown).map(|m| {
-                    div().flex().items_center().gap_2().px_3().py_1()
-                        .child(self.member_avatar(m, 32.0, cx))
-                        .child(div().flex().flex_col().flex_1().min_w(px(0.0))
-                            .child(div().truncate().text_size(px(14.0)).child(m.name.clone()))
-                            .child(div().truncate().text_size(px(11.0)).text_color(rgb(TEXT_SECONDARY)).child(m.id.clone())))
-                }).collect();
-                let more = self.members.len() > self.members_shown;
+                let (members, avatars, view, tx) = (self.members.clone(), self.avatars.clone(), cx.entity(), self.tx.clone());
+                let list = uniform_list("members", members.len(), move |range, _, _| {
+                    members[range].iter().map(|m| {
+                        if let Some(u) = &m.avatar && !avatars.contains_key(u) { let _ = tx.send(Cmd::Avatar(u.clone())); }
+                        let (m2, view) = (m.clone(), view.clone());
+                        div().flex().items_center().gap_2().px_3().h(px(MEMBER_ROW))
+                            .child(avatar_el(&avatars, m.avatar.as_ref(), &m.id, &m.name, 32.0).cursor_pointer()
+                                .on_click(move |_, _, cx| { view.update(cx, |this, cx| { this.panel = Panel::Member(m2.clone()); cx.notify(); }); }))
+                            .child(div().flex().flex_col().flex_1().min_w(px(0.0))
+                                .child(div().truncate().text_size(px(14.0)).child(m.name.clone()))
+                                .child(div().truncate().text_size(px(11.0)).text_color(rgb(TEXT_SECONDARY)).child(m.id.clone())))
+                    }).collect::<Vec<_>>()
+                }).item_height(px(MEMBER_ROW)).flex_1().min_h(px(0.0));
                 Some(panel
                     .child(div().flex().items_center().h(px(48.0)).px_3().gap_2().border_b_1().border_color(rgb(BORDER))
                         .child(div().font_weight(FontWeight::SEMIBOLD).flex_1().child(format!("Members ({})", self.members.len())))
                         .child(close("Close", cx, Panel::None)))
-                    .child(div().id("members").flex().flex_col().flex_1().min_h(px(0.0)).py_1().class("overflow-y-auto").children(rows)
-                        .child(if more { div().px_3().py_2().text_size(px(12.0)).text_color(rgb(TEXT_SECONDARY)).child("Scroll for more…") } else { div() })
-                        // infinite scroll: wheel-down near the end shows the next 50
-                        .on_scroll_wheel(cx.listener(|this, e: &ScrollWheelEvent, window, cx| {
-                            let near_end = window.scroll_state("members").is_none_or(|((_, y), (_, max))| max - y < 300.0);
-                            if e.delta < 0.0 && near_end && this.members_shown < this.members.len() {
-                                this.members_shown += 50;
-                                cx.notify();
-                            }
-                        }))))
+                    .child(list))
             }
         }
     }
 
     /// A Compound avatar: the thumbnail if we have it, else the initial on a decorative colour.
     fn avatar(&self, uri: Option<&OwnedMxcUri>, id: &str, name: &str, size: f32) -> Div {
-        let d = div().w(px(size)).h(px(size)).flex_shrink_0().rounded_full().overflow_hidden();
-        if let Some(pic) = uri.and_then(|u| self.avatars.get(u)) {
-            return d.child(img().image(pic.clone()).w(px(size)).h(px(size)).class("object-cover"));
-        }
-        let (bg, fg) = decorative(id);
-        let initial = name.trim_start_matches(['@', '#', '!']).chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default();
-        d.flex().items_center().justify_center().bg(rgb(bg)).text_color(rgb(fg)).font_weight(FontWeight::SEMIBOLD).text_size(px(size * 0.4)).child(initial)
+        avatar_el(&self.avatars, uri, id, name, size)
     }
 
     fn main(&mut self, cx: &mut Context<Self>) -> Div {
@@ -430,8 +439,8 @@ impl Maser {
                     this.items.clear();
                     this.topic = None;
                     this.topic_open = false;
-                    this.members.clear();
-                    this.members_shown = 50;
+                    this.members = Default::default();
+                    this.shown = WINDOW;
                     if this.panel != Panel::None { this.panel = Panel::Members; this.send(Cmd::Members(id.clone())); }
                     this.rescroll = true;
                     this.at_start = false;
@@ -461,7 +470,8 @@ impl Maser {
             }
             run.clear();
         };
-        for i in &self.items {
+        // Only the newest `shown` items become elements; scrolling up widens the window.
+        for i in &self.items[self.items.len().saturating_sub(self.shown)..] {
             if let Kind::State(_) = i.kind {
                 run.push(i);
                 prev = None;
@@ -538,9 +548,11 @@ impl Maser {
                     })))
                     .child(if self.paginating { div().text_size(px(12.0)).text_color(rgb(TEXT_SECONDARY)).child("Loading…") } else { div() }))
                 .child(div().id("timeline").flex().flex_col().flex_1().min_h(px(0.0)).py_2().class("overflow-y-auto").children(items)
-                    .on_scroll_wheel(cx.listener(|this, e: &ScrollWheelEvent, window, _| {
+                    .on_scroll_wheel(cx.listener(|this, e: &ScrollWheelEvent, window, cx| {
                         let near_top = window.scroll_state("timeline").is_none_or(|((_, y), _)| y < 400.0);
-                        if e.delta > 0.0 && near_top { this.paginate(); }
+                        if e.delta > 0.0 && near_top {
+                            if this.shown < this.items.len() { this.shown += WINDOW; cx.notify(); } else { this.paginate(); }
+                        }
                     })))
                 .child(div().flex().gap_2().px_4().py_3().border_t_1().border_color(rgb(BORDER))
                     .child(input().id("composer").placeholder("Message…").value(self.draft.clone()).flex_1().disabled(sel.is_none())
@@ -848,7 +860,7 @@ async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender, view: Entity<Mase
         };
         tokio::select! {
             Some((uri, img)) = avatar_rx.recv() => {
-                ui.send(move |cx| { view.update(cx, |m, cx| { m.avatars.insert(uri, img); cx.notify(); }); });
+                ui.send(move |cx| { view.update(cx, |m, cx| { Rc::make_mut(&mut m.avatars).insert(uri, img); cx.notify(); }); });
             },
             Some(diffs) = diffs => if let Some(s) = &mut sdk && let Some((items, _)) = &mut s.live {
                 for d in diffs { d.apply(items); }
@@ -923,8 +935,9 @@ async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender, view: Entity<Mase
                         id: m.user_id().to_string(), name: m.name().to_owned(), avatar: m.avatar_url().map(|u| u.to_owned()),
                     }).collect();
                     list.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
-                    ui.send(move |cx| { view.update(cx, |m, cx| { if m.selected.as_ref() == Some(&id) { m.members = list; } cx.notify(); }); });
+                    ui.send(move |cx| { view.update(cx, |m, cx| { if m.selected.as_ref() == Some(&id) { m.members = Rc::new(list); } cx.notify(); }); });
                 }
+                Cmd::Avatar(uri) => if let Some(s) = &mut sdk { s.fetch_avatar(Some(&uri)); },
                 Cmd::Logout => {
                     if let Some(s) = sdk.take() {
                         let _ = s.client.logout().await;
@@ -987,6 +1000,7 @@ fn main() {
                     "click" => cx.simulate_click(win.id, a[1].parse().unwrap(), a[2].parse().unwrap()),
                     "type" => cx.simulate_key(win.id, a[1], ""),
                     "key" => cx.simulate_key(win.id, "", a[1]),
+                    "drag" => { let v: Vec<f32> = a[1..].join(" ").split(' ').map(|x| x.parse().unwrap()).collect(); cx.simulate_drag(win.id, (v[0], v[1]), (v[2], v[3])) }
                     "scroll" => { let v = a[1..].join(" "); let v: Vec<&str> = v.split(' ').collect(); cx.simulate_scroll(win.id, v[0].parse().unwrap(), v[1].parse().unwrap(), v[2].parse().unwrap()) }
                     _ => panic!("bad step {step}"),
                 }
