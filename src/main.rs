@@ -47,6 +47,7 @@ struct RoomSummary {
     id: OwnedRoomId,
     name: String,
     avatar: Option<OwnedMxcUri>,
+    alias: Option<String>,
     unread: u64,
     preview: Option<String>,
     members: u64,
@@ -198,6 +199,8 @@ struct Maser {
     textures: HashMap<OwnedMxcUri, egui::TextureHandle>,
     icons: HashMap<&'static str, egui::TextureHandle>,
     member_filter: String,
+    /// Cmd/Ctrl-K room switcher: (query, highlighted row).
+    switcher: Option<(String, usize)>,
     /// The open room's topic: plain text and, when it has one, HTML; expanded or clamped.
     topic: Option<(String, Option<String>)>,
     topic_open: bool,
@@ -228,7 +231,7 @@ impl Maser {
     fn fresh(tx: UnboundedSender<Cmd>, rx: std::sync::mpsc::Receiver<Box<dyn FnOnce(&mut Maser) + Send>>) -> Maser {
         Maser {
             tx, rx, logged_in: false, status: String::new(), hs: String::new(), user: String::new(), pass: String::new(),
-            rooms: vec![], selected: None, items: vec![], draft: String::new(), avatars: HashMap::new(), textures: HashMap::new(), icons: HashMap::new(), member_filter: String::new(),
+            rooms: vec![], selected: None, items: vec![], draft: String::new(), avatars: HashMap::new(), textures: HashMap::new(), icons: HashMap::new(), member_filter: String::new(), switcher: None,
             topic: None, topic_open: false, panel: Panel::None, members: vec![], shown: WINDOW, rescroll: 3, last: None, anchor: None,
             set_offset: None, paginating: false, at_start: false, shot: None,
         }
@@ -728,6 +731,50 @@ fn rich(html: &str, size: f32, colour: Color32) -> Text {
     w.t
 }
 
+impl Maser {
+    /// Fast switcher: filters rooms by name and canonical alias; arrows move, Enter opens, Esc closes.
+    fn switcher(&mut self, ctx: &egui::Context) {
+        let Some((mut q, mut sel)) = self.switcher.take() else { return };
+        let ql = q.to_lowercase();
+        let hits: Vec<(OwnedRoomId, String, Option<String>, Option<OwnedMxcUri>)> = self.rooms.iter()
+            .filter(|r| ql.is_empty() || r.name.to_lowercase().contains(&ql) || r.alias.as_ref().is_some_and(|a| a.to_lowercase().contains(&ql)))
+            .take(8).map(|r| (r.id.clone(), r.name.clone(), r.alias.clone(), r.avatar.clone())).collect();
+        sel = sel.min(hits.len().saturating_sub(1));
+        let (esc, enter, up, down) = ctx.input_mut(|i| (
+            i.consume_key(egui::Modifiers::NONE, egui::Key::Escape), i.consume_key(egui::Modifiers::NONE, egui::Key::Enter),
+            i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp), i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown)));
+        if up { sel = sel.saturating_sub(1); }
+        if down && sel + 1 < hits.len() { sel += 1; }
+        let mut pick = if enter { hits.get(sel).map(|h| h.0.clone()) } else { None };
+        let mut keep = !esc && pick.is_none();
+        let win = egui::Window::new("switcher").title_bar(false).resizable(false).collapsible(false).fixed_size([480.0, 0.0])
+            .anchor(egui::Align2::CENTER_TOP, [0.0, 80.0]).show(ctx, |ui| {
+                let edit = ui.add(egui::TextEdit::singleline(&mut q).hint_text("Switch to room…").desired_width(f32::INFINITY));
+                if edit.changed() { sel = 0; }
+                edit.request_focus();
+                if hits.is_empty() { ui.label(RichText::new("No rooms").color(c(TEXT_SECONDARY))); }
+                for (i, (id, name, alias, avatar)) in hits.iter().enumerate() {
+                    let bg = ui.painter().add(egui::Shape::Noop);
+                    let resp = ui.scope_builder(egui::UiBuilder::new().sense(Sense::click()), |ui| {
+                        ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), 36.0), Layout::left_to_right(Align::Center), |ui| {
+                            ui.set_min_width(ui.available_width());
+                            self.avatar(ui, avatar.as_ref(), id.as_str(), name, 28.0);
+                            ui.add(Label::new(bold(name)).truncate().selectable(false));
+                            if let Some(a) = alias { ui.add(Label::new(RichText::new(a).size(12.0).color(c(TEXT_SECONDARY))).truncate().selectable(false)); }
+                        });
+                    }).response;
+                    if resp.hovered() { sel = i; }
+                    if resp.clicked() { pick = Some(id.clone()); keep = false; }
+                    if sel == i { ui.painter().set(bg, egui::Shape::rect_filled(resp.rect.expand(2.0), 6.0, c(SELECTED))); }
+                }
+            });
+        // Click outside the window closes it.
+        if let Some(w) = win && let Some(p) = ctx.input(|i| i.pointer.interact_pos().filter(|_| i.pointer.any_click())) && !w.response.rect.contains(p) { keep = false; }
+        if let Some(id) = pick { self.open(id); }
+        if keep { self.switcher = Some((q, sel)); }
+    }
+}
+
 impl eframe::App for Maser {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
@@ -742,7 +789,12 @@ impl eframe::App for Maser {
                 self.open(id.clone());
                 if std::env::var("MASER_PANEL").is_ok() { self.panel = Panel::Members; self.send(Cmd::Members(id)); }
             }
+            if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::K)) {
+                self.switcher = if self.switcher.is_some() { None } else { Some((String::new(), 0)) };
+            }
+            if self.switcher.is_none() && let Ok(q) = std::env::var("MASER_SWITCHER") { self.switcher = Some((q, 0)); unsafe { std::env::remove_var("MASER_SWITCHER") }; }
             self.main(ui);
+            self.switcher(ctx);
         } else {
             egui::CentralPanel::default().show(ui, |ui| self.login(ui));
         }
@@ -874,6 +926,7 @@ impl Sdk {
                 id: r.room_id().to_owned(),
                 name: r.cached_display_name().map(|n| n.to_string()).unwrap_or_else(|| r.room_id().to_string()),
                 avatar: r.avatar_url(),
+                alias: r.canonical_alias().map(|a| a.to_string()),
                 unread: r.num_unread_messages(),
                 preview,
                 members: r.joined_members_count(),
