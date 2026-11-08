@@ -6,7 +6,9 @@
 //! that overwrite plain snapshot structs on the view, like laser's JSON
 //! snapshots but without the serialisation.
 
-use std::{collections::HashMap, sync::Arc, time::Duration};
+use std::{collections::HashMap, pin::Pin, sync::Arc, time::Duration};
+
+use futures_util::{Stream, StreamExt};
 
 use blenderui::prelude::*;
 use matrix_sdk::{
@@ -15,8 +17,9 @@ use matrix_sdk::{
     ruma::{OwnedRoomId, events::room::message::RoomMessageEventContent},
 };
 use matrix_sdk_ui::{
+    eyeball_im::{Vector, VectorDiff},
     sync_service::SyncService,
-    timeline::{RoomExt, Timeline, TimelineDetails, TimelineEventItemId},
+    timeline::{RoomExt, Timeline, TimelineDetails, TimelineEventItemId, TimelineItem},
 };
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
@@ -176,16 +179,16 @@ struct Sdk {
     client: Client,
     sync: SyncService,
     timelines: HashMap<OwnedRoomId, Arc<Timeline>>,
-    selected: Option<OwnedRoomId>,
+    /// The open room's live timeline: current items + the diff stream feeding them.
+    live: Option<(Vector<Arc<TimelineItem>>, Pin<Box<dyn Stream<Item = Vec<VectorDiff<Arc<TimelineItem>>>> + Send>>)>,
     last_rooms: Vec<RoomSummary>,
-    last_items: Vec<Item>,
 }
 
 impl Sdk {
     async fn start(client: Client) -> anyhow_lite::Result<Sdk> {
         let sync = SyncService::builder(client.clone()).build().await.map_err(|e| e.to_string())?;
         sync.start().await;
-        Ok(Sdk { client, sync, timelines: HashMap::new(), selected: None, last_rooms: vec![], last_items: vec![] })
+        Ok(Sdk { client, sync, timelines: HashMap::new(), live: None, last_rooms: vec![] })
     }
 
     async fn timeline(&mut self, id: &OwnedRoomId) -> Option<Arc<Timeline>> {
@@ -214,10 +217,9 @@ impl Sdk {
         rooms
     }
 
-    async fn items(&mut self) -> Vec<Item> {
-        let Some(id) = self.selected.clone() else { return vec![] };
-        let Some(tl) = self.timeline(&id).await else { return vec![] };
-        tl.items().await.iter().filter_map(|i| i.as_event()).filter_map(|e| {
+    fn items(&self) -> Vec<Item> {
+        let Some((items, _)) = &self.live else { return vec![] };
+        items.iter().filter_map(|i| i.as_event()).filter_map(|e| {
             let body = match e.content().as_message() {
                 Some(m) => m.body().to_owned(),
                 None => e.content().as_unable_to_decrypt().map(|_| "🔒 Unable to decrypt".to_owned())?,
@@ -234,6 +236,11 @@ impl Sdk {
                 sender, body, own: e.is_own(), local: e.is_local_echo(),
             })
         }).collect()
+    }
+
+    fn push_items(&self, ui: &UiSender, view: Entity<Maser>) {
+        let items = self.items();
+        ui.send(move |cx| { view.update(cx, |m, cx| { m.items = items; cx.notify(); }); });
     }
 }
 
@@ -263,11 +270,20 @@ async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender, view: Entity<Mase
         }
     }
 
-    // ponytail: 1 s poll + diff instead of subscribing to SDK streams; swap for
-    // Timeline::subscribe / RoomListService streams if latency matters.
+    // The timeline is live (Timeline::subscribe diffs); the room list is a 1 s poll + diff.
     let mut tick = tokio::time::interval(Duration::from_secs(1));
     loop {
+        let diffs = async {
+            match sdk.as_mut().and_then(|s| s.live.as_mut()) {
+                Some((_, stream)) => stream.next().await,
+                None => std::future::pending().await,
+            }
+        };
         tokio::select! {
+            Some(diffs) = diffs => if let Some(s) = &mut sdk && let Some((items, _)) = &mut s.live {
+                for d in diffs { d.apply(items); }
+                s.push_items(&ui, view);
+            },
             Some(cmd) = rx.recv() => match cmd {
                 Cmd::Login { hs, user, pass } => {
                     let r: anyhow_lite::Result<Sdk> = async {
@@ -286,8 +302,12 @@ async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender, view: Entity<Mase
                 Cmd::Open(id) => if let Some(s) = &mut sdk {
                     // Sliding sync sends one event per room until the room is subscribed to.
                     s.sync.room_list_service().set_room_subscriptions(&[&id]).await;
-                    s.selected = Some(id);
-                    s.last_items.clear();
+                    s.live = None;
+                    if let Some(tl) = s.timeline(&id).await {
+                        let (items, stream) = tl.subscribe().await;
+                        s.live = Some((items, Box::pin(stream)));
+                    }
+                    s.push_items(&ui, view);
                 }
                 Cmd::Send(id, body) => if let Some(s) = &mut sdk && let Some(tl) = s.timeline(&id).await {
                     let _ = tl.send(RoomMessageEventContent::text_plain(body).into()).await;
@@ -301,11 +321,6 @@ async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender, view: Entity<Mase
                 if rooms != s.last_rooms {
                     s.last_rooms = rooms.clone();
                     ui.send(move |cx| { view.update(cx, |m, cx| { m.rooms = rooms; cx.notify(); }); });
-                }
-                let items = s.items().await;
-                if items != s.last_items {
-                    s.last_items = items.clone();
-                    ui.send(move |cx| { view.update(cx, |m, cx| { m.items = items; cx.notify(); }); });
                 }
             },
         }
@@ -338,7 +353,7 @@ fn main() {
             for step in steps.split(';').map(str::trim).filter(|s| !s.is_empty()) {
                 let a: Vec<&str> = if step.starts_with("type ") { step.splitn(2, ' ').collect() } else { step.splitn(3, ' ').collect() };
                 match a[0] {
-                    "wait" => for _ in 0..a[1].parse::<u64>().unwrap() * 10 { std::thread::sleep(Duration::from_millis(100)); cx.run_pending(); },
+                    "wait" => for _ in 0..(a[1].parse::<f64>().unwrap() * 10.0) as u64 { std::thread::sleep(Duration::from_millis(100)); cx.run_pending(); },
                     "click" => cx.simulate_click(win.id, a[1].parse().unwrap(), a[2].parse().unwrap()),
                     "type" => cx.simulate_key(win.id, a[1], ""),
                     "key" => cx.simulate_key(win.id, "", a[1]),

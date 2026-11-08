@@ -235,8 +235,6 @@ dependencies = [
 [[package]]
 name = "blenderui"
 version = "0.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8be7f10974f3057fe0ef3b2ea4e406b2963bcf66ee1bb938361ef39ac74d1116"
 dependencies = [
  "blenderui-macros",
  "blenderui-sys",
@@ -1728,6 +1726,7 @@ name = "maser"
 version = "0.1.0"
 dependencies = [
  "blenderui",
+ "futures-util",
  "matrix-sdk",
  "matrix-sdk-sqlite",
  "matrix-sdk-ui",

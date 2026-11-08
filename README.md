@@ -14,11 +14,12 @@ blenderui window (UI thread)  ──Cmd queue──▶  tokio thread: matrix-sdk
   Render from snapshot structs ◀──UiSender──   SyncService, Timeline per open room
 ```
 
-* `src/main.rs` is the whole thing. The SDK thread polls once a second, diffs
-  `Vec<RoomSummary>` / `Vec<Item>` snapshots against the last ones and pushes
-  changes to the view through `App::ui_sender()` (same snapshot-and-diff shape as
-  laser's JSON API, minus the serialisation).
-* Builds against three sibling checkouts (see above for `../blenderui-sys`), two forked from laser's `laser` branches
+* `src/main.rs` is the whole thing. The SDK thread follows the open room's
+  `Timeline::subscribe()` diff stream (so local echo is immediate) and polls the
+  room list once a second; both push plain snapshot structs to the view through
+  `App::ui_sender()` (same snapshot shape as laser's JSON API, minus the
+  serialisation).
+* Builds against four sibling checkouts (see above for the blenderui pair), two forked from laser's `laser` branches
   onto a local `maser` branch (local work only, never pushed):
   `../matrix-rust-sdk` (no regex, opt-in spaces/stickers/backups/
   verification) and `../ruma` (`RUMA_EVENT_ALLOWLIST` compile-time allowlist for
@@ -32,7 +33,9 @@ blenderui window (UI thread)  ──Cmd queue──▶  tokio thread: matrix-sdk
   `.cargo/config.toml` pass `-DBUI_NO_INTER` (system font instead of the
   embedded 854 KB Inter) and `-DBUI_NO_ICONS` (needs the sibling
   `../blenderui-sys`: crates.io 0.5.0 plus a one-hunk patch compiling out
-  Blender's 781 icon SVGs).
+  Blender's 781 icon SVGs). `../blenderui` + `../blenderui-sys` also carry a
+  `BK_WHEEL_PIXELS` patch so trackpad scrolling is pixel-precise instead of
+  40 px steps; both are candidates to upstream.
 * TLS: rustls with the `ring` provider (the SDK's default aws-lc-rs is ~350 KB
   bigger); `idna_adapter` pinned to 1.1 so `url` uses unicode-rs, not ICU.
 
