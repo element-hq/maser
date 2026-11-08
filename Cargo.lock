@@ -266,8 +266,6 @@ checksum = "4b975b99afe5c38d8861dc374a1cc16a8185a24fda9daf0feb1c6f5af9028102"
 [[package]]
 name = "blenderui-sys"
 version = "0.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0d81f641d81003f8819f377cdcf320660ca016c7a4c96896aeb6f8c6f28cc2f4"
 dependencies = [
  "cmake",
 ]
@@ -1731,6 +1729,7 @@ version = "0.1.0"
 dependencies = [
  "blenderui",
  "matrix-sdk",
+ "matrix-sdk-sqlite",
  "matrix-sdk-ui",
  "rustls",
  "serde_json",

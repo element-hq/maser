@@ -6,9 +6,12 @@ publish = false
 
 [dependencies]
 # Sibling checkouts (branch `maser`, forked from laser's `laser` branch): ../matrix-rust-sdk, ../ruma.
-matrix-sdk = { path = "../matrix-rust-sdk/crates/matrix-sdk", default-features = false, features = ["e2e-encryption", "sqlite"] }
+matrix-sdk = { path = "../matrix-rust-sdk/crates/matrix-sdk", default-features = false, features = ["e2e-encryption"] }
 matrix-sdk-ui = { path = "../matrix-rust-sdk/crates/matrix-sdk-ui", default-features = false }
-# System libsqlite3 (macOS ships one): the `bundled` feature would compile sqlite into the binary.
+# State, crypto and event-cache stores (offline history); media stays in memory until we render
+# any. System libsqlite3 (macOS ships one): the `bundled` feature would compile sqlite in.
+matrix-sdk-sqlite = { path = "../matrix-rust-sdk/crates/matrix-sdk-sqlite", default-features = false, features = ["state-store", "crypto-store", "event-cache-store"] }
+# No freetype (stb_truetype renders the same); CFLAGS in .cargo/config.toml drop the embedded font and icons.
 blenderui = { version = "0.5.0", default-features = false }
 # reqwest is built with `rustls-no-provider`; ring is much smaller than the default aws-lc-rs.
 rustls = { version = "0.23", default-features = false, features = ["ring"] }
@@ -27,6 +30,8 @@ ruma-identifiers-validation = { path = "../ruma/crates/ruma-identifiers-validati
 ruma-macros = { path = "../ruma/crates/ruma-macros" }
 
 [patch.crates-io]
+# ../blenderui-sys: crates.io 0.5.0 plus the BUI_NO_ICONS define (see its git log).
+blenderui-sys = { path = "../blenderui-sys" }
 const_panic = { git = "https://github.com/jplatte/const_panic", rev = "e0b317a9a7bde2d48a7d15b6a60d70e4a41d3b5f" }
 
 [profile.release]

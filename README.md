@@ -18,16 +18,23 @@ blenderui window (UI thread)  ──Cmd queue──▶  tokio thread: matrix-sdk
   `Vec<RoomSummary>` / `Vec<Item>` snapshots against the last ones and pushes
   changes to the view through `App::ui_sender()` (same snapshot-and-diff shape as
   laser's JSON API, minus the serialisation).
-* Builds against two sibling checkouts, forked from laser's `laser` branches
+* Builds against three sibling checkouts (see above for `../blenderui-sys`), two forked from laser's `laser` branches
   onto a local `maser` branch (local work only, never pushed):
   `../matrix-rust-sdk` (no regex, opt-in spaces/stickers/backups/
   verification) and `../ruma` (`RUMA_EVENT_ALLOWLIST` compile-time allowlist for
   event-enum deserializers, set in `.cargo/config.toml`; after editing it run
   `cargo clean -p ruma-events`).
-* State: sqlite store in `~/.maser/` using the **system** libsqlite3 (not
-  `bundled`), plus `session.json` (homeserver + tokens).
-* blenderui with `default-features = false, features = ["freetype"]`: no image
-  codecs, video, GPU path, file browser.
+* State: sqlite state, crypto and event-cache stores in `~/.maser/` using the
+  **system** libsqlite3 (not `bundled`); the media store is in memory until we
+  render media. `session.json` holds homeserver + tokens.
+* blenderui with `default-features = false`: no image codecs, video, GPU path,
+  file browser or FreeType (stb_truetype renders the same). `CFLAGS` in
+  `.cargo/config.toml` pass `-DBUI_NO_INTER` (system font instead of the
+  embedded 854 KB Inter) and `-DBUI_NO_ICONS` (needs the sibling
+  `../blenderui-sys`: crates.io 0.5.0 plus a one-hunk patch compiling out
+  Blender's 781 icon SVGs).
+* TLS: rustls with the `ring` provider (the SDK's default aws-lc-rs is ~350 KB
+  bigger); `idna_adapter` pinned to 1.1 so `url` uses unicode-rs, not ICU.
 
 ## Build & measure
 

@@ -158,9 +158,15 @@ fn data_dir() -> std::path::PathBuf {
 }
 
 async fn build_client(hs: &str) -> anyhow_lite::Result<Client> {
+    use matrix_sdk::{config::StoreConfig, cross_process_lock::CrossProcessLockConfig};
+    // Persist state, crypto and the event cache; media lives in memory (we render none yet).
+    let dir = data_dir();
+    let state = matrix_sdk_sqlite::SqliteStateStore::open(&dir, None).await.map_err(|e| e.to_string())?;
+    let crypto = matrix_sdk_sqlite::SqliteCryptoStore::open(&dir, None).await.map_err(|e| e.to_string())?;
+    let events = matrix_sdk_sqlite::SqliteEventCacheStore::open(&dir, None).await.map_err(|e| e.to_string())?;
     Client::builder()
         .server_name_or_homeserver_url(hs)
-        .sqlite_store(data_dir(), None)
+        .store_config(StoreConfig::new(CrossProcessLockConfig::SingleProcess).state_store(state).crypto_store(crypto).event_cache_store(events))
         .build()
         .await
         .map_err(|e| e.to_string())
@@ -188,6 +194,8 @@ impl Sdk {
         }
         let room: Room = self.client.get_room(id)?;
         let t = Arc::new(room.timeline().await.ok()?);
+        // Fetch some history when a room is first opened.
+        let _ = t.paginate_backwards(20).await;
         self.timelines.insert(id.clone(), t.clone());
         Some(t)
     }

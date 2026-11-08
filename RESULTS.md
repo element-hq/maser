@@ -12,8 +12,9 @@ macOS arm64, Rust 1.96, matrix-sdk 0.19.1, blenderui 0.5.0
 | same, sibling `matrix-rust-sdk` + `ruma` (branch `maser`: no regex, no backups/verification/spaces/stickers, ruma event allowlist) | 11 548 KB | -11%; **current stable build** |
 | + nightly `-Zbuild-std` + `optimize_for_size` + `immediate-abort` + `fmt-debug=none` (`build-nightly.sh`) | 10 503 KB | -9% |
 | stable + rustls `ring` provider instead of aws-lc-rs, `idna_adapter` pinned to 1.1 (unicode-rs, no ICU), `-DBUI_NO_INTER` (system font instead of the embedded 854 KB Inter) | 10 278 KB | -11% vs 11 548 |
-| + blenderui without `freetype` (stb_truetype; renders the same) | 9 832 KB | **current stable build** |
-| + nightly flags as above | 8 755 KB | **smallest so far** |
+| + blenderui without `freetype` (stb_truetype; renders the same) | 9 832 KB | |
+| + `-DBUI_NO_ICONS` (patched `../blenderui-sys`: Blender's 781 icon SVGs compiled out) + sqlite state/crypto/event-cache stores only (media store in memory) | 8 926 KB | **current stable build**; state+crypto only would be 8 796 KB but loses offline history |
+| + nightly flags as above | 7 850 KB | **smallest so far** |
 
 Dynamic deps are all system: libsqlite3, libc++, Security, Cocoa, CoreGraphics.
 For comparison laser's wasm (private SDK, nightly) is 7 226 KB raw.
@@ -22,9 +23,8 @@ For comparison laser's wasm (private SDK, nightly) is 7 226 KB raw.
 
 | state | RSS (`ps`) | physical footprint (`vmmap`) |
 |---|---:|---:|
-| headless, synced | 18 MB | 7.0 MB |
-| window, login screen | 148 MB | 62.6 MB |
-| window, synced + room open | 178 MB | 72.7 MB |
+| headless, synced | 19 MB | 7.9 MB |
+| window, synced + room open | 143 MB | 56.3 MB (was 72.7 MB with Inter + FreeType + icons) |
 
 RSS is dominated by resident pages of the dyld shared cache (AppKit & co.,
 ~700 MB of `__TEXT` mapped); footprint is the process-private number. Of the
@@ -33,7 +33,7 @@ RSS is dominated by resident pages of the dyld shared cache (AppKit & co.,
 The SDK + sync itself is the ~7 MB headless figure plus ~11 MB once a room
 is open.
 
-## Where the bytes go (stable 9 832 KB build, `cargo bloat --profile bloat`)
+## Where the bytes go (stable build before the icon/store trims, `cargo bloat --profile bloat`)
 
 | bucket | KB | note |
 |---|---:|---|
@@ -47,10 +47,16 @@ is open.
 | rustls + ring + webpki | ~290 | was ~640 with aws-lc-rs |
 | reqwest + hyper + h2 + http | ~250 | |
 
-Sections: `__text` 7.0 MB, `__const` 0.9 MB, `__cstring` 0.85 MB (icons SVGs
-are 0.79 MB of that), `__gcc_except_tab` 1.2 MB on stable vs 1 KB on nightly.
+Sections (current stable): `__text` 7.2 MB, `__const` 0.9 MB, `__cstring`
+0.1 MB (was 0.85 MB with the icon SVGs), `__gcc_except_tab` 6 KB (1.2 MB before
+the kit stopped pulling in C++ unwinding via FreeType); nightly has 1 KB.
 
 ## Not yet tried
 
-* Blender's 781 icon SVGs (792 KB of strings) compiled into the kit.
-* sqlite state + crypto stores only (event cache and media in memory, as laser).
+* `curve25519-dalek` precomputed tables (~125 KB `__const`) via vodozemac.
+* std (~0.9 MB): more `build-std` features, or `-Zlocation-detail=none` effects on
+  what remains.
+* matrix_sdk_sqlite (~1 MB .text): fewer migrations (`legacy-migrations`-style
+  feature as laser did for IndexedDB).
+* The kit itself: Blender widgets we never show (number sliders, colour
+  pickers, menus, file browser code paths).
