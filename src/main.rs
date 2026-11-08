@@ -585,8 +585,9 @@ impl Maser {
         }
         self.last = Some((h, first));
         if self.anchor.is_some_and(|h0| h != h0) { self.anchor = None; }
-        // Infinite scroll: near the top of a scrollable timeline, widen the rendered window, then back-paginate.
-        if off < 400.0 && h > out.inner_rect.height() && self.rescroll == 0 && self.anchor.is_none() {
+        // Infinite scroll: near the top (or the content doesn't fill the view), widen the rendered
+        // window, then back-paginate. `anchor` holds it until the content grows or a page completes.
+        if off < 400.0 && self.rescroll == 0 && self.anchor.is_none() {
             if self.shown < self.items.len() { self.shown += WINDOW; self.anchor = Some(h); }
             else if !self.paginating && !self.at_start { self.paginate(); self.anchor = Some(h); }
         }
@@ -1143,9 +1144,9 @@ async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                     ui.send(move |m| {
                         if m.selected.as_ref() == Some(&id) {
                             m.paginating = false; m.at_start = res.as_ref().is_ok_and(|&s| s);
-                            // Everything fetched may have been hidden (no diff, so set_items won't re-check).
-                            // Not after an error, or a dead session would loop on the server.
-                            if res.is_ok() && m.items.iter().filter(|i| matches!(i.kind, Kind::Msg { .. })).count() < 15 { m.paginate(); }
+                            // A page of hidden events changes nothing on screen; let the scroll trigger
+                            // ask again. Not after an error, or a dead session would loop on the server.
+                            if res.is_ok() { m.anchor = None; }
                         }
                     });
                 }
