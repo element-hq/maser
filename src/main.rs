@@ -296,9 +296,9 @@ impl Maser {
             ui.add_space(40.0);
             ui.heading("maser");
             ui.add_space(8.0);
-            ui.add(TextEdit::singleline(&mut self.hs).hint_text("Homeserver (matrix.org)").desired_width(f32::INFINITY));
-            ui.add(TextEdit::singleline(&mut self.user).hint_text("Username").desired_width(f32::INFINITY));
-            let pw = ui.add(TextEdit::singleline(&mut self.pass).hint_text("Password").password(true).desired_width(f32::INFINITY));
+            ui.add(TextEdit::singleline(&mut self.hs).margin(egui::Margin::symmetric(8, 6)).hint_text("Homeserver (matrix.org)").desired_width(f32::INFINITY));
+            ui.add(TextEdit::singleline(&mut self.user).margin(egui::Margin::symmetric(8, 6)).hint_text("Username").desired_width(f32::INFINITY));
+            let pw = ui.add(TextEdit::singleline(&mut self.pass).margin(egui::Margin::symmetric(8, 6)).hint_text("Password").password(true).desired_width(f32::INFINITY));
             let enter = pw.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             ui.horizontal(|ui| {
                 if ui.button("Log in").clicked() || enter { self.password_login(); }
@@ -409,7 +409,7 @@ impl Maser {
                     });
                     let room = self.selected.clone();
                     ui.add_space(8.0);
-                    ui.add(TextEdit::singleline(&mut self.member_filter).hint_text("Filter members").desired_width(f32::INFINITY));
+                    ui.add(TextEdit::singleline(&mut self.member_filter).margin(egui::Margin::symmetric(8, 6)).hint_text("Filter members").desired_width(f32::INFINITY));
                     ui.add_space(4.0);
                     // ponytail: linear scan of ids + names per frame; index it if 7k members ever show up slow.
                     let q = self.member_filter.to_lowercase();
@@ -479,7 +479,7 @@ impl Maser {
             ui.horizontal(|ui| ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let enabled = self.selected.is_some();
                 ui.add_enabled_ui(enabled, |ui| if self.icon_button(ui, "send").clicked() { self.send_draft(); });
-                let edit = ui.add_enabled(enabled, TextEdit::singleline(&mut self.draft).hint_text("Message…").desired_width(ui.available_width()));
+                let edit = ui.add_enabled(enabled, TextEdit::singleline(&mut self.draft).margin(egui::Margin::symmetric(8, 6)).hint_text("Message…").desired_width(ui.available_width()));
                 if edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                     self.send_draft();
                     edit.request_focus();
@@ -749,7 +749,7 @@ impl Maser {
         let mut keep = !esc && pick.is_none();
         let win = egui::Window::new("switcher").title_bar(false).resizable(false).collapsible(false).fixed_size([480.0, 0.0])
             .anchor(egui::Align2::CENTER_TOP, [0.0, 80.0]).show(ctx, |ui| {
-                let edit = ui.add(egui::TextEdit::singleline(&mut q).hint_text("Switch to room…").desired_width(f32::INFINITY));
+                let edit = ui.add(egui::TextEdit::singleline(&mut q).margin(egui::Margin::symmetric(8, 6)).hint_text("Switch to room…").desired_width(f32::INFINITY));
                 if edit.changed() { sel = 0; }
                 edit.request_focus();
                 if hits.is_empty() { ui.label(RichText::new("No rooms").color(c(TEXT_SECONDARY))); }
