@@ -12,7 +12,8 @@ use futures_util::{Stream, StreamExt};
 
 use blenderui::prelude::*;
 use matrix_sdk::{
-    Client, Room,
+    Client, Room, RoomMemberships,
+    deserialized_responses::RawSyncOrStrippedState,
     authentication::{
         matrix::MatrixSession,
         oauth::{
@@ -23,7 +24,7 @@ use matrix_sdk::{
     media::{MediaFormat, MediaRequestParameters, MediaThumbnailSettings},
     ruma::{
         OwnedMxcUri, OwnedRoomId,
-        events::room::{MediaSource, message::RoomMessageEventContent},
+        events::{SyncStateEvent, room::{MediaSource, message::RoomMessageEventContent, topic::RoomTopicEventContent}},
         media::Method,
         serde::Raw,
     },
@@ -48,7 +49,23 @@ struct RoomSummary {
     avatar: Option<OwnedMxcUri>,
     unread: u64,
     preview: Option<String>,
+    members: u64,
     ts: u64,
+}
+
+#[derive(Clone, PartialEq)]
+struct Member {
+    id: String,
+    name: String,
+    avatar: Option<OwnedMxcUri>,
+}
+
+/// The right panel.
+#[derive(Clone, PartialEq)]
+enum Panel {
+    None,
+    Members,
+    Member(Member),
 }
 
 #[derive(Clone, PartialEq)]
@@ -68,6 +85,8 @@ struct Item {
     sender: String,
     avatar: Option<OwnedMxcUri>,
     kind: Kind,
+    /// (key, count, includes me)
+    reactions: Vec<(String, usize, bool)>,
     ts: u64,
     own: bool,
     local: bool,
@@ -101,6 +120,10 @@ enum Cmd {
     Open(OwnedRoomId),
     Send(OwnedRoomId, String),
     Paginate(OwnedRoomId),
+    /// Toggle a reaction (key) on a timeline item (event or transaction id).
+    React(OwnedRoomId, String, String),
+    /// Load the joined member list for the right panel.
+    Members(OwnedRoomId),
     /// Invalidate the session, wipe the local store, back to the login screen.
     Logout,
 }
@@ -116,11 +139,16 @@ enum Saved {
 /// A Matrix HTML body as blenderui elements: ruma-html parses and sanitises it
 /// (spec tag/attribute allowlist, reply fallback stripped); the UA stylesheet
 /// does the rest. Parsed on each render: bodies are short.
-fn rich(html: &str) -> Div {
+impl Maser {
+fn rich(&self, html: &str) -> Div {
     use matrix_sdk::ruma::html::{Html, NodeData, NodeRef};
-    fn node(n: NodeRef) -> Option<AnyElement> {
+    fn node(me: &Maser, n: NodeRef) -> Option<AnyElement> {
         match n.data() {
-            NodeData::Text(t) => Some(t.borrow().to_string().into_any_element()),
+            NodeData::Text(t) => {
+                // spans don't line-wrap internally here: plain text goes in bare, emoji-bearing text in a span
+                let mut parts = me.text(&t.borrow(), 14.0);
+                Some(if parts.len() == 1 { parts.remove(0) } else { span().children(parts).into_any_element() })
+            }
             NodeData::Element(el) => {
                 let attr = |k: &str| el.attrs.borrow().iter().find(|a| &*a.name.local == k).map(|a| a.value.to_string());
                 // Div::new wants a 'static tag: the sanitizer's allowlist, or span.
@@ -146,7 +174,7 @@ fn rich(html: &str) -> Div {
                     d = d.attr("style", style);
                 }
                 for c in n.children() {
-                    if let Some(c) = node(c) { d = d.child(c); }
+                    if let Some(c) = node(me, c) { d = d.child(c); }
                 }
                 Some(d.into_any_element())
             }
@@ -157,9 +185,23 @@ fn rich(html: &str) -> Div {
     doc.sanitize();
     let mut root = div().class("break-words");
     for c in doc.children() {
-        if let Some(c) = node(c) { root = root.child(c); }
+        if let Some(c) = node(self, c) { root = root.child(c); }
     }
     root
+}
+}
+
+/// Emoji presentation code points (Unicode emoji blocks; symbols with text presentation
+/// such as © are deliberately left to the text font).
+fn is_emoji(c: char) -> bool {
+    matches!(c as u32,
+        0x1F000..=0x1FAFF | 0x2600..=0x27BF | 0x2B00..=0x2BFF | 0x2300..=0x23FF
+        | 0x3030 | 0x303D | 0x3297 | 0x3299 | 0x203C | 0x2049)
+}
+
+/// Characters that extend an emoji run: ZWJ, variation selectors, skin tones, keycap, tags.
+fn is_emoji_joiner(c: char) -> bool {
+    matches!(c as u32, 0x200D | 0xFE0E | 0xFE0F | 0x1F3FB..=0x1F3FF | 0x20E3 | 0xE0020..=0xE007F | 0x23 | 0x2A | 0x30..=0x39)
 }
 
 // ---------------------------------------------------------------- view
@@ -177,6 +219,16 @@ struct Maser {
     draft: String,
     /// Decoded avatar thumbnails, filled in by the SDK thread as they arrive.
     avatars: HashMap<OwnedMxcUri, Arc<blenderui::paint::Image>>,
+    /// Colour emoji bitmaps by (sequence, px): the kit's text engine has no emoji font.
+    emoji: std::cell::RefCell<HashMap<(String, u32), Option<Arc<blenderui::paint::Image>>>>,
+    /// The open room's topic: plain text and, when it has one, HTML; expanded or clamped.
+    topic: Option<(String, Option<String>)>,
+    topic_open: bool,
+    panel: Panel,
+    /// Joined members of the open room, sorted by name; `members_shown` is how many the panel
+    /// renders (grows as the user scrolls: a prefix window, not a true virtual list).
+    members: Vec<Member>,
+    members_shown: usize,
     /// Re-anchor the timeline to its newest message on the next render (room just opened).
     rescroll: bool,
     /// Back-pagination in flight / the room's start was reached.
@@ -188,7 +240,7 @@ impl Maser {
     fn fresh(tx: UnboundedSender<Cmd>) -> Maser {
         Maser {
             tx, logged_in: false, status: String::new(), hs: String::new(), user: String::new(), pass: String::new(),
-            rooms: vec![], selected: None, items: vec![], draft: String::new(), avatars: HashMap::new(), rescroll: true, paginating: false, at_start: false,
+            rooms: vec![], selected: None, items: vec![], draft: String::new(), avatars: HashMap::new(), emoji: Default::default(), topic: None, topic_open: false, panel: Panel::None, members: vec![], members_shown: 50, rescroll: true, paginating: false, at_start: false,
         }
     }
 
@@ -258,6 +310,101 @@ impl Maser {
             .child(div().text_size(px(12.0)).child(self.status.clone()))
     }
 
+    /// `text` as inline children: plain runs as strings, emoji runs as colour bitmaps
+    /// `size` px tall (cached), since the kit's text engine has no emoji font.
+    fn text(&self, text: &str, size: f32) -> Vec<AnyElement> {
+        // split into (run, is_emoji)
+        let mut runs: Vec<(String, bool)> = Vec::new();
+        for c in text.chars() {
+            // spaces inside an emoji run stay in it: the emoji font spaces them naturally
+            let e = match runs.last() {
+                Some((_, true)) => is_emoji(c) || is_emoji_joiner(c) || c == ' ',
+                _ => is_emoji(c),
+            };
+            match runs.last_mut() {
+                Some((r, k)) if *k == e => r.push(c),
+                _ => runs.push((c.to_string(), e)),
+            }
+        }
+        runs.into_iter().map(|(run, is_emoji)| {
+            if is_emoji {
+                let run = run.trim_end().to_owned(); // the layout drops boundary spaces; mx-1 stands in
+                let key = (run.clone(), size as u32);
+                let cached = self.emoji.borrow_mut().entry(key).or_insert_with(|| blenderui::paint::Image::emoji(&run, (size * 2.0) as u32).map(Arc::new)).clone();
+                if let Some(pic) = cached {
+                    let h = size * 1.25;
+                    let w = h * pic.width as f32 / pic.height.max(1) as f32;
+                    return img().image(pic).h(px(h)).w(px(w)).class("inline-block align-text-bottom mx-1").into_any_element();
+                }
+            }
+            run.into_any_element()
+        }).collect()
+    }
+
+    fn reactions(&self, i: &Item, cx: &mut Context<Self>) -> Option<Div> {
+        if i.reactions.is_empty() { return None; }
+        let room = self.selected.clone()?;
+        let mut row = div().flex().flex_wrap().gap_1().pt_1();
+        for (key, count, mine) in &i.reactions {
+            let (room, item, key2) = (room.clone(), i.id.clone(), key.clone());
+            let mut chip = div().flex().items_center().gap_1().px_2().rounded_full().cursor_pointer().text_size(px(12.0))
+                .bg(rgb(if *mine { 0x1f4a3d } else { SELECTED }))
+                .children(self.text(key, 14.0))
+                .child(count.to_string())
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, _| this.send(Cmd::React(room.clone(), item.clone(), key2.clone()))));
+            if *mine { chip = chip.border_1().border_color(rgb(ACCENT)); }
+            row = row.child(chip);
+        }
+        Some(row)
+    }
+
+    /// An avatar that opens the member's profile in the right panel when clicked.
+    fn member_avatar(&self, m: &Member, size: f32, cx: &mut Context<Self>) -> Div {
+        let m = m.clone();
+        self.avatar(m.avatar.as_ref(), &m.id, &m.name, size).cursor_pointer()
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| { this.panel = Panel::Member(m.clone()); cx.notify(); }))
+    }
+
+    fn right_panel(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let close = |label: &'static str, cx: &mut Context<Self>, to: Panel| button().child(label)
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| { this.panel = to.clone(); cx.notify(); }));
+        let panel = div().flex().flex_col().w(px(260.0)).h_full().border_l_1().border_color(rgb(BORDER));
+        match &self.panel {
+            Panel::None => None,
+            Panel::Member(m) => Some(panel
+                .child(div().flex().items_center().h(px(48.0)).px_3().gap_2().border_b_1().border_color(rgb(BORDER))
+                    .child(close("Back", cx, Panel::Members)).child(div().flex_1()).child(close("Close", cx, Panel::None)))
+                .child(div().flex().flex_col().items_center().gap_2().p_4()
+                    .child(self.avatar(m.avatar.as_ref(), &m.id, &m.name, 96.0))
+                    .child(div().font_weight(FontWeight::SEMIBOLD).text_size(px(16.0)).child(m.name.clone()))
+                    .child(div().text_size(px(12.0)).text_color(rgb(TEXT_SECONDARY)).class("break-all").child(m.id.clone())))),
+            Panel::Members => {
+                let rows: Vec<Div> = self.members.iter().take(self.members_shown).map(|m| {
+                    div().flex().items_center().gap_2().px_3().py_1()
+                        .child(self.member_avatar(m, 32.0, cx))
+                        .child(div().flex().flex_col().flex_1().min_w(px(0.0))
+                            .child(div().truncate().text_size(px(14.0)).child(m.name.clone()))
+                            .child(div().truncate().text_size(px(11.0)).text_color(rgb(TEXT_SECONDARY)).child(m.id.clone())))
+                }).collect();
+                let more = self.members.len() > self.members_shown;
+                Some(panel
+                    .child(div().flex().items_center().h(px(48.0)).px_3().gap_2().border_b_1().border_color(rgb(BORDER))
+                        .child(div().font_weight(FontWeight::SEMIBOLD).flex_1().child(format!("Members ({})", self.members.len())))
+                        .child(close("Close", cx, Panel::None)))
+                    .child(div().id("members").flex().flex_col().flex_1().min_h(px(0.0)).py_1().class("overflow-y-auto").children(rows)
+                        .child(if more { div().px_3().py_2().text_size(px(12.0)).text_color(rgb(TEXT_SECONDARY)).child("Scroll for more…") } else { div() })
+                        // infinite scroll: wheel-down near the end shows the next 50
+                        .on_scroll_wheel(cx.listener(|this, e: &ScrollWheelEvent, window, cx| {
+                            let near_end = window.scroll_state("members").is_none_or(|((_, y), (_, max))| max - y < 300.0);
+                            if e.delta < 0.0 && near_end && this.members_shown < this.members.len() {
+                                this.members_shown += 50;
+                                cx.notify();
+                            }
+                        }))))
+            }
+        }
+    }
+
     /// A Compound avatar: the thumbnail if we have it, else the initial on a decorative colour.
     fn avatar(&self, uri: Option<&OwnedMxcUri>, id: &str, name: &str, size: f32) -> Div {
         let d = div().w(px(size)).h(px(size)).flex_shrink_0().rounded_full().overflow_hidden();
@@ -270,7 +417,7 @@ impl Maser {
     }
 
     fn main(&mut self, cx: &mut Context<Self>) -> Div {
-        let rooms = self.rooms.iter().map(|r| {
+        let rooms: Vec<Div> = self.rooms.iter().map(|r| {
             let id = r.id.clone();
             let sel = self.selected.as_ref() == Some(&r.id);
             let mut row = div().flex().items_center().gap_3().px_3().py_2().rounded_lg().cursor_pointer()
@@ -281,6 +428,11 @@ impl Maser {
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                     this.selected = Some(id.clone());
                     this.items.clear();
+                    this.topic = None;
+                    this.topic_open = false;
+                    this.members.clear();
+                    this.members_shown = 50;
+                    if this.panel != Panel::None { this.panel = Panel::Members; this.send(Cmd::Members(id.clone())); }
                     this.rescroll = true;
                     this.at_start = false;
                     this.paginating = false;
@@ -294,7 +446,7 @@ impl Maser {
                 row = row.child(div().px_2().rounded_full().bg(rgb(ACCENT)).text_color(white()).text_size(px(11.0)).font_weight(FontWeight::SEMIBOLD).child(r.unread.to_string()));
             }
             row
-        });
+        }).collect();
         // Compound groups consecutive messages from one sender within a few minutes, and
         // folds long runs of state changes into one line.
         let system = |text: String| div().px_4().py_1().text_size(px(12.0)).text_color(rgb(TEXT_SECONDARY)).child(text);
@@ -330,16 +482,21 @@ impl Maser {
             let grouped = prev.is_some_and(|(s, t)| s == i.sender_id && i.ts.saturating_sub(t) < 5 * 60_000);
             prev = Some((&i.sender_id, i.ts));
             let body = match html {
-                Some(h) => rich(h),
-                None => div().class("whitespace-pre-wrap break-words").child(body.clone()),
+                Some(h) => self.rich(h),
+                None => div().class("whitespace-pre-wrap break-words").children(self.text(body, 14.0)),
             };
             let body = if i.local { body.text_color(rgb(TEXT_SECONDARY)) } else { body };
+            let body = match self.reactions(i, cx) {
+                Some(r) => div().child(body).child(r),
+                None => body,
+            };
             if grouped {
                 rows.push(div().flex().gap_3().px_4().child(div().w(px(32.0)).flex_shrink_0()).child(body.flex_1().min_w(px(0.0))));
                 continue;
             }
+            let who = Member { id: i.sender_id.clone(), name: i.sender.clone(), avatar: i.avatar.clone() };
             rows.push(div().flex().gap_3().px_4().pt_2()
-                .child(self.avatar(i.avatar.as_ref(), &i.sender_id, &i.sender, 32.0))
+                .child(self.member_avatar(&who, 32.0, cx))
                 .child(div().flex().flex_col().flex_1().min_w(px(0.0))
                     .child(div().flex().items_baseline().gap_2()
                         .child(div().font_weight(FontWeight::SEMIBOLD).text_size(px(14.0)).child(i.sender.clone()))
@@ -349,21 +506,37 @@ impl Maser {
         flush_run(&mut run, &mut rows);
         let items = rows;
         let room = self.selected.as_ref().and_then(|id| self.rooms.iter().find(|r| &r.id == id));
+        let topic = self.topic.as_ref().filter(|(t, _)| !t.trim().is_empty()).map(|(plain, html)| {
+            let body = match html { Some(h) => self.rich(h), None => div().children(self.text(plain, 12.0)) };
+            let mut t = div().text_size(px(12.0)).text_color(rgb(TEXT_SECONDARY)).cursor_pointer().child(body)
+                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| { this.topic_open = !this.topic_open; cx.notify(); }));
+            if !self.topic_open {
+                t = t.max_h(px(3.0 * 14.0)).overflow_hidden(); // 3 lines; click to expand
+            }
+            t
+        });
         let header = match room {
             Some(r) => div().flex().items_center().gap_3()
                 .child(self.avatar(r.avatar.as_ref(), r.id.as_str(), &r.name, 32.0))
-                .child(div().font_weight(FontWeight::SEMIBOLD).text_size(px(16.0)).truncate().child(r.name.clone())),
+                .child(div().flex().flex_col().flex_1().min_w(px(0.0))
+                    .child(div().font_weight(FontWeight::SEMIBOLD).text_size(px(16.0)).truncate().child(r.name.clone()))
+                    .children(topic)),
             None => div().text_color(rgb(TEXT_SECONDARY)).child("Pick a room"),
         };
+        let members_label = room.map_or_else(|| "Members".to_owned(), |r| format!("Members ({})", r.members));
         let sel = self.selected.clone();
         div().flex().size_full()
             .child(div().flex().flex_col().w(px(300.0)).h_full().px_2().py_2().gap_1().border_r_1().border_color(rgb(BORDER)).class("overflow-y-auto").children(rooms))
             .child(div().flex().flex_col().flex_1().h_full().min_w(px(0.0))
-                .child(div().flex().items_center().h(px(48.0)).px_4().gap_3().border_b_1().border_color(rgb(BORDER))
+                .child(div().flex().items_center().min_h(px(48.0)).px_4().py_2().gap_3().border_b_1().border_color(rgb(BORDER))
                     .child(header.flex_1().min_w(px(0.0)))
+                    .child(button().child(members_label).disabled(sel.is_none()).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        if let Some(id) = &this.selected {
+                            this.panel = if this.panel == Panel::None { this.send(Cmd::Members(id.clone())); Panel::Members } else { Panel::None };
+                            cx.notify();
+                        }
+                    })))
                     .child(if self.paginating { div().text_size(px(12.0)).text_color(rgb(TEXT_SECONDARY)).child("Loading…") } else { div() }))
-                // Bottom-anchored (../blenderui): new messages and paginated history never move
-                // what is on screen. Wheel-up near the top loads more.
                 .child(div().id("timeline").flex().flex_col().flex_1().min_h(px(0.0)).py_2().class("overflow-y-auto").children(items)
                     .on_scroll_wheel(cx.listener(|this, e: &ScrollWheelEvent, window, _| {
                         let near_top = window.scroll_state("timeline").is_none_or(|((_, y), _)| y < 400.0);
@@ -376,6 +549,7 @@ impl Maser {
                         .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| if e.keystroke.key == "Return" { this.send_draft(cx) })))
                     .child(button().id("send").child("Send").disabled(sel.is_none())
                         .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.send_draft(cx))))))
+            .children(self.right_panel(cx))
     }
 }
 
@@ -488,6 +662,7 @@ impl Sdk {
                 avatar: r.avatar_url(),
                 unread: r.num_unread_messages(),
                 preview,
+                members: r.joined_members_count(),
                 ts: ts.max(r.recency_stamp().map(u64::from).unwrap_or(0)),
             }
         }).collect();
@@ -501,10 +676,11 @@ impl Sdk {
     fn items(&mut self) -> Vec<Item> {
         use matrix_sdk::ruma::events::room::message::{MessageFormat, MessageType};
         use matrix_sdk_ui::timeline::{AnyOtherStateEventContentChange as S, MembershipChange as M, TimelineItemContent as C, VirtualTimelineItem};
+        let me = self.client.user_id().map(|u| u.to_owned());
         let Some((items, _)) = &self.live else { return vec![] };
         let out: Vec<Item> = items.iter().filter_map(|i| {
             if let Some(VirtualTimelineItem::DateDivider(ts)) = i.as_virtual() {
-                return Some(Item { id: format!("day{}", ts.0), sender_id: String::new(), sender: String::new(), avatar: None, kind: Kind::Day, ts: ts.0.into(), own: false, local: false });
+                return Some(Item { id: format!("day{}", ts.0), sender_id: String::new(), sender: String::new(), avatar: None, kind: Kind::Day, reactions: vec![], ts: ts.0.into(), own: false, local: false });
             }
             let e = i.as_event()?;
             let profile = match e.sender_profile() { TimelineDetails::Ready(p) => Some(p), _ => None };
@@ -566,7 +742,9 @@ impl Sdk {
                 },
                 sender_id: e.sender().to_string(),
                 sender, avatar: profile.and_then(|p| p.avatar_url.clone()),
-                kind, ts: e.timestamp().0.into(), own: e.is_own(), local: e.is_local_echo(),
+                kind,
+                reactions: e.reactions().iter().map(|(k, by)| (k.clone(), by.len(), me.as_ref().is_some_and(|m| by.contains_key(m)))).collect(),
+                ts: e.timestamp().0.into(), own: e.is_own(), local: e.is_local_echo(),
             })
         }).collect();
         for i in &out {
@@ -584,6 +762,19 @@ impl Sdk {
 /// Tiny stand-in for anyhow: every error becomes a string for the status line.
 mod anyhow_lite {
     pub type Result<T> = std::result::Result<T, String>;
+}
+
+/// The room topic as (plain, html): MSC3765 `m.topic` blocks carry a text/html version.
+async fn room_topic(room: &Room) -> Option<(String, Option<String>)> {
+    let plain = room.topic()?;
+    let html = match room.get_state_event_static::<RoomTopicEventContent>().await {
+        Ok(Some(RawSyncOrStrippedState::Sync(raw))) => match raw.deserialize() {
+            Ok(SyncStateEvent::Original(ev)) => ev.content.topic_block.text.find_html().map(str::to_owned),
+            _ => None,
+        },
+        _ => None,
+    };
+    Some((plain, html))
 }
 
 fn save_session(file: &std::path::Path, client: &Client, saved: Saved) {
@@ -698,6 +889,14 @@ async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender, view: Entity<Mase
                     if let Some(tl) = s.timeline(&id).await {
                         let (items, stream) = tl.subscribe().await;
                         s.live = Some((items, Box::pin(stream)));
+                        // Paginated events only get sender names/avatars once the member list is known.
+                        let tl = tl.clone();
+                        tokio::spawn(async move { tl.fetch_members().await });
+                    }
+                    if let Some(room) = s.client.get_room(&id) {
+                        let topic = room_topic(&room).await;
+                        let id2 = id.clone();
+                        ui.send(move |cx| { view.update(cx, |m, cx| { if m.selected.as_ref() == Some(&id2) { m.topic = topic; } cx.notify(); }); });
                     }
                     s.push_items(&ui, view);
                 }
@@ -710,6 +909,21 @@ async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender, view: Entity<Mase
                         if m.selected.as_ref() == Some(&id) { m.paginating = false; m.at_start = at_start; }
                         cx.notify();
                     }); });
+                }
+                Cmd::React(room, item, key) => if let Some(s) = &mut sdk && let Some(tl) = s.timeline(&room).await {
+                    let id = match <&matrix_sdk::ruma::EventId>::try_from(item.as_str()) {
+                        Ok(ev) => TimelineEventItemId::EventId(ev.to_owned()),
+                        Err(_) => TimelineEventItemId::TransactionId(item.into()),
+                    };
+                    let _ = tl.toggle_reaction(&id, &key).await;
+                }
+                Cmd::Members(id) => if let Some(s) = &sdk && let Some(room) = s.client.get_room(&id) {
+                    let members = room.members(RoomMemberships::JOIN).await.unwrap_or_default();
+                    let mut list: Vec<Member> = members.iter().map(|m| Member {
+                        id: m.user_id().to_string(), name: m.name().to_owned(), avatar: m.avatar_url().map(|u| u.to_owned()),
+                    }).collect();
+                    list.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+                    ui.send(move |cx| { view.update(cx, |m, cx| { if m.selected.as_ref() == Some(&id) { m.members = list; } cx.notify(); }); });
                 }
                 Cmd::Logout => {
                     if let Some(s) = sdk.take() {

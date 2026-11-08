@@ -7,9 +7,11 @@ kit, gpui-style Rust API) instead of a web view?
 
 Scope: password or OIDC (MAS) login, room list with avatars/previews/unread
 badges, timeline with avatars, timestamps, sender grouping, rich text
-(`formatted_body` via ruma-html), state events (runs of them folded into one
-line) and date dividers, infinite back-scroll, composer, log out, Dock icon,
-window title with the open room. Layout follows Compound (element-hq/compound: 300 px sidebar,
+(`formatted_body` via ruma-html), colour emoji, reactions (toggle by clicking),
+state events (runs of them folded into one line) and date dividers, infinite
+back-scroll, rich room topic in the header (3 lines, click to expand), members
+right panel (sorted, 50 more per scroll) with member profiles on avatar click,
+composer, log out, Dock icon, window title with the open room. Layout follows Compound (element-hq/compound: 300 px sidebar,
 40/32 px avatars, decorative avatar colours from `useIdColorHash`) on Blender's
 canvas and widgets.
 
@@ -40,6 +42,11 @@ blenderui window (UI thread)  ──Cmd queue──▶  tokio thread: matrix-sdk
   messages and paginated history never move what is on screen. Wheeling up
   near the top paginates; rooms whose recent events are all joins/leaves keep
   paginating until there is a screenful of messages.
+* Emoji: the kit's text engine has one face per run and no colour fonts, so
+  emoji runs are rasterised with Apple Color Emoji through a small
+  `BK_text_emoji_rgba` added to the vendored kit (`Image::emoji` in vendored
+  blenderui) and inlined as images, cached per sequence and size. macOS only
+  for now; elsewhere they fall back to the text font.
 * Avatars: 80 px crop thumbnails via the SDK media API, decoded with the `image`
   crate (png + jpeg only), circle-masked, and handed to blenderui as RGBA
   (`Image::from_rgba`); the view caches them by `mxc://` URI.
@@ -90,6 +97,12 @@ frame is written as a binary PPM (`sips -s format png out.ppm --out out.png`).
   `open`), one-shot loopback listener on 127.0.0.1 for the redirect. Tested
   against laser's Synapse + MAS stack on :8008.
 * `input_type("password")` renders the text unmasked in the kit field.
+* No text selection in the timeline: blenderui's layout engine has no
+  selection model (the kit's own text fields and its virtual chat list do).
+  Needs a selection pass in `../blenderui` (hit-test glyph runs, paint the
+  range, copy to the pasteboard).
+* The members panel renders a growing prefix of the sorted member list rather
+  than a true virtualised window; fine to a few thousand members.
 * Timeline is a plain scrolling div, not the kit's virtual chat list; fine for
   a few hundred items.
 

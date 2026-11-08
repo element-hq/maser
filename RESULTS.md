@@ -19,6 +19,7 @@ macOS arm64, Rust 1.96, matrix-sdk 0.19.1, blenderui 0.5.0
 | stable, + OIDC login (oauth client registration, loopback redirect) + Enter-to-send | 9 042 KB | +99 KB |
 | stable, + avatars (`image` png+jpeg decoders, chrono) and the Compound layout | 9 237 KB | +195 KB |
 | stable, + rich text via ruma-html/html5ever (`matrix-sdk-ui/html`), Dock icon PNG, infinite scroll | 9 787 KB | +550 KB, ~470 KB of it html5ever + ruma-html |
+| stable, + state events, emoji bitmaps, reactions, topics, members panel, profiles | 9 836 KB | +49 KB |
 
 Dynamic deps are all system: libsqlite3, libc++, Security, Cocoa, CoreGraphics.
 For comparison laser's wasm (private SDK, nightly) is 7 226 KB raw.
