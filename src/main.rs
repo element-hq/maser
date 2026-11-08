@@ -516,6 +516,8 @@ impl Maser {
     }
 
     fn timeline(&mut self, ui: &mut egui::Ui) {
+        // A freshly opened room paints at the top until scroll_to_cursor lands next frame: hide it until then.
+        if self.rescroll > 0 { ui.set_invisible(); }
         let mut sa = egui::ScrollArea::vertical().auto_shrink(false).stick_to_bottom(true).id_salt("timeline");
         if let Some(off) = self.set_offset.take() { sa = sa.vertical_scroll_offset(off); }
         let mut first = None;
