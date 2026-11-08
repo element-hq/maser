@@ -1137,10 +1137,16 @@ async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                     let _ = tl.send(RoomMessageEventContent::text_plain(body).into()).await;
                 }
                 Cmd::Paginate(id) => if let Some(s) = &mut sdk && let Some(tl) = s.timeline(&id).await {
-                    let at_start = tl.paginate_backwards(40).await.unwrap_or(true);
+                    // An error is not "reached the start": leave at_start false so a scroll retries.
+                    let res = tl.paginate_backwards(40).await;
+                    if let Err(e) = &res { eprintln!("maser: paginate: {e}"); }
                     ui.send(move |m| {
-                        if m.selected.as_ref() == Some(&id) { m.paginating = false; m.at_start = at_start; }
-                       
+                        if m.selected.as_ref() == Some(&id) {
+                            m.paginating = false; m.at_start = res.as_ref().is_ok_and(|&s| s);
+                            // Everything fetched may have been hidden (no diff, so set_items won't re-check).
+                            // Not after an error, or a dead session would loop on the server.
+                            if res.is_ok() && m.items.iter().filter(|i| matches!(i.kind, Kind::Msg { .. })).count() < 15 { m.paginate(); }
+                        }
                     });
                 }
                 Cmd::React(room, item, key) => if let Some(s) = &mut sdk && let Some(tl) = s.timeline(&room).await {
