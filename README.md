@@ -102,13 +102,24 @@ dependency graph (winit, glutin, glow, accesskit). Smoke test:
 `MASER_OPEN="room name" [MASER_PANEL=members] maser --screenshot out.png --wait 8`
 (captures the real window; there is no headless mode).
 
-Gaps on this branch: links in rich text are styled but not clickable; without
-Inter installed `<b>` falls back to the regular face; emoji-presentation
-sequences (`❤\uFE0F`) are routed to an "emoji" family by hand (`append`)
-because egui ignores the variation selector and would use Inter's text glyph,
-and the platform emoji font can't go first since Apple Color Emoji also claims
-space, digits, # and *; bare `❤` without the selector stays monochrome; the topic collapses to one truncated line; no macOS app-menu Log out; infinite scroll
-corrects the scroll offset one frame after history is prepended.
+Links in rich text and bare URLs (messages and topics) are clickable:
+`Text` records link byte ranges while building the layout job and hit-tests
+the galley on click. Compound icons (`assets/icons`, 48 px rasters of the
+SVGs via rsvg-convert) for members/close/back/send. The open room gets a read
+receipt on every timeline update, so unread badges clear. Timeline scrolling:
+the first rendered event id (plus the paginating spinner) is the "content
+above" key; when it changes and the content height changes, the offset shifts
+by the growth so what is on screen stays put. Scroll animation is off because
+an animated target outlives the frame that set it and fights those shifts.
+`MASER_TRACE=1` prints the per-frame scroll state.
+
+Gaps on this branch: without Inter installed `<b>` falls back to the regular
+face; emoji-presentation sequences (`❤\uFE0F`) are routed to an "emoji" family
+by hand (`append`) because egui ignores the variation selector and would use
+Inter's text glyph, and the platform emoji font can't go first since Apple
+Color Emoji also claims space, digits, # and *; bare `❤` without the selector
+stays monochrome; the topic collapses to one truncated line; no macOS app-menu
+Log out; scroll offset corrections land one frame after history is prepended.
 
 ## Known gaps
 

@@ -111,6 +111,8 @@ const DECORATIVE: [(u32, u32); 6] = [
 /// Timeline items rendered at first / added per scroll-up; member list row height.
 const WINDOW: usize = 100;
 const MEMBER_ROW: f32 = 44.0;
+/// Room header and members-panel header share this height so their hairlines line up.
+const HEADER: f32 = 56.0;
 
 
 fn decorative(id: &str) -> (u32, u32) {
@@ -194,6 +196,7 @@ struct Maser {
     /// Decoded avatar thumbnails from the SDK thread; uploaded as textures on first use.
     avatars: HashMap<OwnedMxcUri, Arc<Image>>,
     textures: HashMap<OwnedMxcUri, egui::TextureHandle>,
+    icons: HashMap<&'static str, egui::TextureHandle>,
     /// The open room's topic: plain text and, when it has one, HTML; expanded or clamped.
     topic: Option<(String, Option<String>)>,
     topic_open: bool,
@@ -206,7 +209,12 @@ struct Maser {
     rescroll: u8,
     /// Content grew at the top (window widened / history paginated): `(height, offset)`
     /// before, so the next frame keeps what was on screen in place.
-    anchor: Option<(f32, f32)>,
+    /// Last frame's (content height, first rendered event id; the day divider above it keeps
+    /// its id across prepends): content that grew above the
+    /// viewport shifts the offset by the growth so what is on screen stays put.
+    last: Option<(f32, Option<String>)>,
+    /// Content height when a widen/paginate was requested; gates another until it grows.
+    anchor: Option<f32>,
     set_offset: Option<f32>,
     /// Back-pagination in flight / the room's start was reached.
     paginating: bool,
@@ -219,8 +227,8 @@ impl Maser {
     fn fresh(tx: UnboundedSender<Cmd>, rx: std::sync::mpsc::Receiver<Box<dyn FnOnce(&mut Maser) + Send>>) -> Maser {
         Maser {
             tx, rx, logged_in: false, status: String::new(), hs: String::new(), user: String::new(), pass: String::new(),
-            rooms: vec![], selected: None, items: vec![], draft: String::new(), avatars: HashMap::new(), textures: HashMap::new(),
-            topic: None, topic_open: false, panel: Panel::None, members: vec![], shown: WINDOW, rescroll: 3, anchor: None,
+            rooms: vec![], selected: None, items: vec![], draft: String::new(), avatars: HashMap::new(), textures: HashMap::new(), icons: HashMap::new(),
+            topic: None, topic_open: false, panel: Panel::None, members: vec![], shown: WINDOW, rescroll: 3, last: None, anchor: None,
             set_offset: None, paginating: false, at_start: false, shot: None,
         }
     }
@@ -299,6 +307,24 @@ impl Maser {
     }
 
     /// Texture for an avatar we have decoded, uploaded on first use.
+    /// A Compound icon (assets/icons, white 48 px rasters of the SVGs) as a button.
+    fn icon_button(&mut self, ui: &mut egui::Ui, name: &'static str, text: Option<String>) -> egui::Response {
+        let tex = self.icons.entry(name).or_insert_with(|| {
+            let png: &[u8] = match name {
+                "close" => include_bytes!("../assets/icons/close.png"),
+                "back" => include_bytes!("../assets/icons/chevron-left.png"),
+                "members" => include_bytes!("../assets/icons/user-profile.png"),
+                _ => include_bytes!("../assets/icons/send-solid.png"),
+            };
+            let img = image::load_from_memory(png).expect("icon").to_rgba8();
+            let img = egui::ColorImage::from_rgba_unmultiplied([img.width() as usize, img.height() as usize], &img);
+            ui.ctx().load_texture(name, img, egui::TextureOptions::LINEAR)
+        });
+        let img = egui::Image::from_texture((tex.id(), Vec2::splat(48.0))).fit_to_exact_size(Vec2::splat(20.0)).tint(ui.visuals().text_color());
+        let b = match text { Some(t) => egui::Button::image_and_text(img, t), None => egui::Button::image(img) };
+        ui.add(b.frame(false))
+    }
+
     fn tex(&mut self, ctx: &egui::Context, uri: Option<&OwnedMxcUri>) -> Option<egui::TextureId> {
         let uri = uri?;
         if let Some(t) = self.textures.get(uri) { return Some(t.id()); }
@@ -334,7 +360,7 @@ impl Maser {
         let Some(room) = self.selected.clone() else { return };
         ui.horizontal_wrapped(|ui| {
             for (key, count, mine) in &i.reactions {
-                let chip = egui::Button::new(plain_job(&format!("{key} {count}"), 12.0, ui.visuals().text_color())).corner_radius(10.0).selected(*mine);
+                let chip = egui::Button::new(Text::plain(&format!("{key} {count}"), 12.0, ui.visuals().text_color()).job).corner_radius(10.0).selected(*mine);
                 if ui.add(chip).clicked() { self.send(Cmd::React(room.clone(), i.id.clone(), key.clone())); }
             }
         });
@@ -346,11 +372,10 @@ impl Maser {
             match self.panel.clone() {
                 Panel::None => {}
                 Panel::Member(m) => {
-                    ui.horizontal(|ui| {
-                        if ui.button("Back").clicked() { self.panel = Panel::Members; }
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| if ui.button("Close").clicked() { self.panel = Panel::None; });
-                    });
-                    ui.separator();
+                    egui::Panel::top("rheader").exact_size(HEADER).show(ui, |ui| ui.horizontal_centered(|ui| {
+                        if self.icon_button(ui, "back", None).clicked() { self.panel = Panel::Members; }
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| if self.icon_button(ui, "close", None).clicked() { self.panel = Panel::None; });
+                    }));
                     ui.vertical_centered(|ui| {
                         ui.add_space(16.0);
                         self.avatar(ui, m.avatar.as_ref(), &m.id, &m.name, 96.0);
@@ -360,11 +385,10 @@ impl Maser {
                     });
                 }
                 Panel::Members => {
-                    ui.horizontal(|ui| {
+                    egui::Panel::top("rheader").exact_size(HEADER).show(ui, |ui| ui.horizontal_centered(|ui| {
                         ui.label(bold(format!("Members ({})", self.members.len())));
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| if ui.button("Close").clicked() { self.panel = Panel::None; });
-                    });
-                    ui.separator();
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| if self.icon_button(ui, "close", None).clicked() { self.panel = Panel::None; });
+                    }));
                     let room = self.selected.clone();
                     // Virtual list: only the visible rows are laid out; they resolve their profile as they appear.
                     egui::ScrollArea::vertical().auto_shrink(false).show_rows(ui, MEMBER_ROW, self.members.len(), |ui, range| {
@@ -391,8 +415,8 @@ impl Maser {
 
     fn main(&mut self, ui: &mut egui::Ui) {
         egui::Panel::left("rooms").default_size(300.0).min_size(200.0).show(ui, |ui| {
-            ui.add_space(4.0);
             egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+                ui.add_space(8.0);
                 let rooms = self.rooms.clone();
                 for r in &rooms {
                     let sel = self.selected.as_ref() == Some(&r.id);
@@ -411,7 +435,7 @@ impl Maser {
                                 ui.vertical(|ui| {
                                     ui.set_max_width(ui.available_width());
                                     ui.add(Label::new(bold(&r.name)).truncate().selectable(false));
-                                    ui.add(Label::new(plain_job(r.preview.as_deref().unwrap_or(""), 12.0, c(TEXT_SECONDARY))).truncate().selectable(false));
+                                    ui.add(Label::new(Text::plain(r.preview.as_deref().unwrap_or(""), 12.0, c(TEXT_SECONDARY)).job).truncate().selectable(false));
                                 });
                             });
                         });
@@ -428,44 +452,44 @@ impl Maser {
         self.right_panel(ui);
         egui::Panel::bottom("composer").show(ui, |ui| {
             ui.add_space(6.0);
-            ui.horizontal(|ui| {
+            ui.horizontal(|ui| ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let enabled = self.selected.is_some();
-                if ui.add_enabled(enabled, egui::Button::new("Send")).clicked() { self.send_draft(); }
-                let edit = ui.add_enabled(enabled, TextEdit::singleline(&mut self.draft).hint_text("Message…").desired_width(f32::INFINITY));
+                ui.add_enabled_ui(enabled, |ui| if self.icon_button(ui, "send", None).clicked() { self.send_draft(); });
+                let edit = ui.add_enabled(enabled, TextEdit::singleline(&mut self.draft).hint_text("Message…").desired_width(ui.available_width()));
                 if edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                     self.send_draft();
                     edit.request_focus();
                 }
-            });
+            }));
             ui.add_space(6.0);
         });
         let room = self.selected.as_ref().and_then(|id| self.rooms.iter().find(|r| &r.id == id)).cloned();
-        egui::Panel::top("header").show(ui, |ui| {
+        let mut header = egui::Panel::top("header");
+        if !self.topic_open { header = header.exact_size(HEADER); }
+        header.show(ui, |ui| {
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 match &room {
                     Some(r) => {
                         self.avatar(ui, r.avatar.as_ref(), r.id.as_str(), &r.name, 32.0);
                         ui.vertical(|ui| {
-                            ui.set_max_width(ui.available_width() - 180.0); // room for the Members button
+                            ui.set_max_width(ui.available_width() - 80.0); // room for the members button
                             ui.label(bold(&r.name).size(16.0));
                             if let Some((plain, html)) = self.topic.clone().filter(|(t, _)| !t.trim().is_empty()) {
-                                let job = match html { Some(h) => rich(&h, 12.0, c(TEXT_SECONDARY)), None => plain_job(&plain, 12.0, c(TEXT_SECONDARY)) };
-                                let label = Label::new(job).sense(Sense::click());
-                                // ponytail: collapsed = one truncated line; click toggles the full topic
-                                let label = if self.topic_open { label } else { label.truncate() };
-                                if ui.add(label).clicked() { self.topic_open = !self.topic_open; }
+                                let text = match html { Some(h) => rich(&h, 12.0, c(TEXT_SECONDARY)), None => Text::plain(&plain, 12.0, c(TEXT_SECONDARY)) };
+                                // ponytail: collapsed = one truncated line; click (not on a link) toggles the full topic
+                                let (resp, opened) = text.show(ui, !self.topic_open, Sense::click());
+                                if resp.clicked() && !opened { self.topic_open = !self.topic_open; }
                             }
                         });
                     }
                     None => { ui.label(RichText::new("Pick a room").color(c(TEXT_SECONDARY))); }
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    let label = room.as_ref().map_or_else(|| "Members".to_owned(), |r| format!("Members ({})", r.members));
-                    if ui.add_enabled(room.is_some(), egui::Button::new(label)).clicked() && let Some(id) = self.selected.clone() {
+                    let count = room.as_ref().map(|r| r.members.to_string());
+                    if self.icon_button(ui, "members", count).clicked() && let Some(id) = self.selected.clone() {
                         self.panel = if self.panel == Panel::None { self.send(Cmd::Members(id)); Panel::Members } else { Panel::None };
                     }
-                    if self.paginating { ui.label(RichText::new("Loading…").size(12.0).color(c(TEXT_SECONDARY))); }
                 });
             });
             ui.add_space(6.0);
@@ -476,9 +500,14 @@ impl Maser {
     fn timeline(&mut self, ui: &mut egui::Ui) {
         let mut sa = egui::ScrollArea::vertical().auto_shrink(false).stick_to_bottom(true).id_salt("timeline");
         if let Some(off) = self.set_offset.take() { sa = sa.vertical_scroll_offset(off); }
+        let mut first = None;
         let out = sa.show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
             let items = self.items[self.items.len().saturating_sub(self.shown)..].to_vec();
+            first = items.iter().find(|i| !matches!(i.kind, Kind::Day)).map(|i| i.id.clone());
+            if self.paginating { ui.vertical_centered(|ui| { ui.add_space(8.0); ui.spinner(); ui.add_space(8.0); }); }
+            // The spinner's height is part of the "content above" key, so its coming and going shifts too.
+            if let Some(f) = &mut first && self.paginating { f.insert(0, '*'); }
             let mut prev: Option<(String, u64)> = None;
             let mut run: Vec<String> = Vec::new();
             let system = |ui: &mut egui::Ui, t: &str| { ui.label(RichText::new(t).size(12.0).color(c(TEXT_SECONDARY))); };
@@ -501,7 +530,7 @@ impl Maser {
                 let grouped = prev.as_ref().is_some_and(|(s, t)| *s == i.sender_id && i.ts.saturating_sub(*t) < 5 * 60_000);
                 prev = Some((i.sender_id.clone(), i.ts));
                 let colour = if i.local { c(TEXT_SECONDARY) } else { ui.visuals().text_color() };
-                let job = match html { Some(h) => rich(h, 14.0, colour), None => plain_job(body, 14.0, colour) };
+                let text = match html { Some(h) => rich(h, 14.0, colour), None => Text::plain(body, 14.0, colour) };
                 if !grouped { ui.add_space(8.0); }
                 ui.horizontal_top(|ui| {
                     if grouped {
@@ -519,9 +548,9 @@ impl Maser {
                         }
                         if let Some((who, what)) = &i.reply {
                             let quote = if who.is_empty() { format!("│ {what}") } else { format!("│ {who}: {what}") };
-                            ui.add(Label::new(plain_job(&quote, 12.0, c(TEXT_SECONDARY))).truncate());
+                            ui.add(Label::new(Text::plain(&quote, 12.0, c(TEXT_SECONDARY)).job).truncate());
                         }
-                        ui.add(Label::new(job).wrap());
+                        text.show(ui, false, Sense::hover());
                         self.reactions(ui, i);
                     });
                 });
@@ -531,21 +560,76 @@ impl Maser {
             if self.rescroll > 0 && !items.is_empty() { self.rescroll -= 1; ui.scroll_to_cursor(Some(Align::BOTTOM)); ui.ctx().request_repaint(); }
         });
         let (off, h) = (out.state.clamped_offset().y, out.content_size.y);
-        // Content grew above the viewport: shift the offset by the growth so nothing jumps
-        // (applied next frame, so there is one frame of lag).
-        if let Some((h0, off0)) = self.anchor && h != h0 { self.set_offset = Some(off0 + (h - h0)); self.anchor = None; }
+        // Items were prepended (first rendered item changed) and the content grew: shift the
+        // offset by the growth so nothing jumps. Applied next frame, so one frame of lag.
+        // Appends leave the offset alone; stick_to_bottom handles the at-bottom case.
+        if let Some((h0, f0)) = self.last.take() && f0.is_some() && first != f0 && h != h0 && self.rescroll == 0 {
+            self.set_offset = Some(off + (h - h0));
+        }
+        if std::env::var_os("MASER_TRACE").is_some() && self.last.as_ref().is_none_or(|l| l.0 != h) {
+            eprintln!("tl: h {:?}->{h} off {off} view {} first {:?} rescroll {} n {} shown {} set {:?}", self.last.as_ref().map(|l| l.0), out.inner_rect.height(), first.as_deref().map(|f| &f[..f.len().min(12)]), self.rescroll, self.items.len(), self.shown, self.set_offset);
+        }
+        self.last = Some((h, first));
+        if self.anchor.is_some_and(|h0| h != h0) { self.anchor = None; }
         // Infinite scroll: near the top of a scrollable timeline, widen the rendered window, then back-paginate.
         if off < 400.0 && h > out.inner_rect.height() && self.rescroll == 0 && self.anchor.is_none() {
-            if self.shown < self.items.len() { self.shown += WINDOW; self.anchor = Some((h, off)); }
-            else if !self.paginating && !self.at_start { self.paginate(); self.anchor = Some((h, off)); }
+            if self.shown < self.items.len() { self.shown += WINDOW; self.anchor = Some(h); }
+            else if !self.paginating && !self.at_start { self.paginate(); self.anchor = Some(h); }
         }
     }
 }
 
-fn plain_job(text: &str, size: f32, colour: Color32) -> LayoutJob {
-    let mut job = LayoutJob::default();
-    append(&mut job, text, &TextFormat { font_id: FontId::proportional(size), color: colour, ..Default::default() });
-    job
+/// Laid-out text plus the byte ranges of its links.
+#[derive(Default)]
+struct Text { job: LayoutJob, links: Vec<(std::ops::Range<usize>, String)> }
+
+impl Text {
+    fn plain(text: &str, size: f32, colour: Color32) -> Text {
+        let mut t = Text::default();
+        t.append(text, &TextFormat { font_id: FontId::proportional(size), color: colour, ..Default::default() });
+        t
+    }
+
+    /// Append, linkifying bare http(s) URLs.
+    fn append(&mut self, text: &str, f: &TextFormat) {
+        let mut rest = text;
+        while let Some(i) = rest.find("http://").into_iter().chain(rest.find("https://")).min() {
+            let end = i + rest[i..].find(char::is_whitespace).unwrap_or(rest.len() - i);
+            let end = i + rest[i..end].trim_end_matches(['.', ',', ';', ':', ')', '!', '?', '>', '"', '\'']).len();
+            append(&mut self.job, &rest[..i], f);
+            self.link(&rest[i..end], &rest[i..end], f);
+            rest = &rest[end..];
+        }
+        append(&mut self.job, rest, f);
+    }
+
+    fn link(&mut self, text: &str, url: &str, f: &TextFormat) {
+        let start = self.job.text.len();
+        append(&mut self.job, text, &link_format(f));
+        self.links.push((start..self.job.text.len(), url.to_owned()));
+    }
+
+    /// Show as a label; clicks on a link open it (returns true), hovering shows a hand.
+    fn show(mut self, ui: &mut egui::Ui, truncate: bool, sense: Sense) -> (egui::Response, bool) {
+        self.job.wrap.max_width = ui.available_width();
+        if truncate { self.job.wrap.max_rows = 1; self.job.wrap.break_anywhere = true; }
+        let galley = ui.fonts_mut(|f| f.layout_job(self.job));
+        let resp = ui.add(Label::new(galley.clone()).sense(sense | Sense::click()));
+        let link = resp.hover_pos().filter(|_| !self.links.is_empty()).and_then(|pos| {
+            let ch = galley.cursor_from_pos(pos - resp.rect.min).index;
+            let byte = galley.text().char_indices().nth(ch.into()).map_or(galley.text().len(), |(b, _)| b);
+            self.links.iter().find(|(r, _)| r.contains(&byte)).map(|(_, u)| u.clone())
+        });
+        if let Some(url) = link {
+            ui.output_mut(|o| o.cursor_icon = egui::CursorIcon::PointingHand);
+            if resp.clicked() { ui.ctx().open_url(egui::OpenUrl::new_tab(url)); return (resp, true); }
+        }
+        (resp, false)
+    }
+}
+
+fn link_format(f: &TextFormat) -> TextFormat {
+    TextFormat { color: c(0x60a5fa), underline: Stroke::new(1.0, c(0x60a5fa)), ..f.clone() }
 }
 
 fn emoji_family() -> egui::FontFamily { egui::FontFamily::Name("emoji".into()) }
@@ -570,21 +654,21 @@ fn append(job: &mut LayoutJob, text: &str, f: &TextFormat) {
 /// allowlist, reply fallback stripped); inline tags map to text formats, block tags to
 /// line breaks. ponytail: no clickable links or images; egui's fonts have no bold face,
 /// so <b> is rendered brighter.
-fn rich(html: &str, size: f32, colour: Color32) -> LayoutJob {
+fn rich(html: &str, size: f32, colour: Color32) -> Text {
     use matrix_sdk::ruma::html::{Html, NodeData, NodeRef};
-    struct W { job: LayoutJob, at_line_start: bool, prefix: String }
+    struct W { t: Text, at_line_start: bool, prefix: String }
     impl W {
         fn text(&mut self, t: &str, f: &TextFormat) {
             for (n, line) in t.split('\n').enumerate() {
                 if n > 0 { self.newline(); }
                 if line.is_empty() { continue; }
-                if self.at_line_start && !self.prefix.is_empty() { self.job.append(&self.prefix, 0.0, f.clone()); }
+                if self.at_line_start && !self.prefix.is_empty() { self.t.job.append(&self.prefix, 0.0, f.clone()); }
                 self.at_line_start = false;
-                append(&mut self.job, line, f);
+                self.t.append(line, f);
             }
         }
         fn newline(&mut self) {
-            if !self.at_line_start { self.job.append("\n", 0.0, TextFormat::default()); self.at_line_start = true; }
+            if !self.at_line_start { self.t.job.append("\n", 0.0, TextFormat::default()); self.at_line_start = true; }
         }
     }
     fn walk(w: &mut W, n: NodeRef, f: &TextFormat, size: f32) {
@@ -601,9 +685,9 @@ fn rich(html: &str, size: f32, colour: Color32) -> LayoutJob {
                     "u" => f.underline = Stroke::new(1.0, f.color),
                     "s" | "del" => f.strikethrough = Stroke::new(1.0, f.color),
                     "code" | "pre" => { f.font_id = FontId::monospace(size); f.background = Color32::from_gray(30); }
-                    "a" => { f.color = c(0x60a5fa); f.underline = Stroke::new(1.0, c(0x60a5fa)); }
+                    "a" => f = link_format(&f),
                     "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => f.font_id = FontId::proportional(size * 1.3),
-                    "br" => { w.job.append("\n", 0.0, TextFormat::default()); w.at_line_start = true; return; }
+                    "br" => { w.t.job.append("\n", 0.0, TextFormat::default()); w.at_line_start = true; return; }
                     "img" => { w.text(&format!("[{}]", attr("alt").or_else(|| attr("title")).unwrap_or_else(|| "image".into())), &f); return; }
                     _ => {}
                 }
@@ -611,8 +695,10 @@ fn rich(html: &str, size: f32, colour: Color32) -> LayoutJob {
                 if block { w.newline(); }
                 let saved = w.prefix.clone();
                 match tag.as_str() { "li" => w.prefix.push_str("• "), "blockquote" => w.prefix.push_str("│ "), _ => {} }
-                if tag == "li" { w.text("", &f); w.job.append("• ", 0.0, f.clone()); w.at_line_start = false; w.prefix = saved.clone(); }
+                if tag == "li" { w.text("", &f); w.t.job.append("• ", 0.0, f.clone()); w.at_line_start = false; w.prefix = saved.clone(); }
+                let start = w.t.job.text.len();
                 for ch in n.children() { walk(w, ch, &f, size); }
+                if tag == "a" && let Some(href) = attr("href") { w.t.links.push((start..w.t.job.text.len(), href)); }
                 w.prefix = saved;
                 if block { w.newline(); }
             }
@@ -621,10 +707,10 @@ fn rich(html: &str, size: f32, colour: Color32) -> LayoutJob {
     }
     let doc = Html::parse(html);
     doc.sanitize();
-    let mut w = W { job: LayoutJob::default(), at_line_start: true, prefix: String::new() };
+    let mut w = W { t: Text::default(), at_line_start: true, prefix: String::new() };
     let base = TextFormat { font_id: FontId::proportional(size), color: colour, ..Default::default() };
     for ch in doc.children() { walk(&mut w, ch, &base, size); }
-    w.job
+    w.t
 }
 
 impl eframe::App for Maser {
@@ -965,8 +1051,11 @@ async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
             Some((uri, img)) = avatar_rx.recv() => {
                 ui.send(move |m| { m.avatars.insert(uri, img); });
             },
-            Some(diffs) = diffs => if let Some(s) = &mut sdk && let Some((items, _, _)) = &mut s.live {
+            Some(diffs) = diffs => if let Some(s) = &mut sdk && let Some((items, _, tl)) = &mut s.live {
                 for d in diffs { d.apply(items); }
+                // The open room is read: a receipt on the newest event (no-op when unchanged).
+                let tl = tl.clone();
+                tokio::spawn(async move { let _ = tl.mark_as_read(matrix_sdk::ruma::api::client::receipt::create_receipt::v3::ReceiptType::Read).await; });
                 s.push_items(&ui);
             },
             Some(cmd) = rx.recv() => match cmd {
@@ -1129,6 +1218,9 @@ fn main() {
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
         let (ui_tx, ui_rx) = std::sync::mpsc::channel();
         install_fonts(&cc.egui_ctx);
+        // Animated scroll targets outlive the frame that set them and fight the offset
+        // corrections the timeline makes when history is prepended.
+        cc.egui_ctx.all_styles_mut(|s| s.scroll_animation = egui::style::ScrollAnimation::none());
         let ui = UiSender { tx: ui_tx, ctx: cc.egui_ctx.clone() };
         let mut app = Maser::fresh(tx, ui_rx);
         app.shot = shot.map(|p| (p, std::time::Instant::now(), wait));
