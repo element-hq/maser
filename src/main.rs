@@ -642,7 +642,9 @@ impl Sdk {
             };
             let Ok(bytes) = media.get_media_content(&req, true).await else { return };
             let Ok(decoded) = image::load_from_memory(&bytes) else { return };
-            let mut rgba = decoded.to_rgba8();
+            // Cover, don't squash: centre-crop to a square (servers don't always honour `crop`).
+            let s = decoded.width().min(decoded.height());
+            let mut rgba = decoded.crop_imm((decoded.width() - s) / 2, (decoded.height() - s) / 2, s, s).to_rgba8();
             // Round it here: the layout engine doesn't clip images to border-radius.
             let (w, h) = (rgba.width() as f32, rgba.height() as f32);
             let (cx, cy, r) = (w / 2.0, h / 2.0, w.min(h) / 2.0);
