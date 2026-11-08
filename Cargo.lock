@@ -1731,9 +1731,11 @@ dependencies = [
  "matrix-sdk-sqlite",
  "matrix-sdk-ui",
  "rustls",
+ "serde",
  "serde_json",
  "tokio",
  "tracing",
+ "url",
 ]
 
 [[package]]

@@ -16,7 +16,9 @@ blenderui = { version = "0.5.0", default-features = false }
 # reqwest is built with `rustls-no-provider`; ring is much smaller than the default aws-lc-rs.
 rustls = { version = "0.23", default-features = false, features = ["ring"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+url = "2"
 futures-util = { version = "0.3", default-features = false }
 tracing = { version = "0.1", features = ["release_max_level_off"] }
 

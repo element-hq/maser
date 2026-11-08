@@ -5,7 +5,7 @@ can a native Matrix client be on matrix-rust-sdk, with
 [blenderui](https://crates.io/crates/blenderui) (Blender's UI toolkit via a C
 kit, gpui-style Rust API) instead of a web view?
 
-Scope: password login, room list, timeline, composer, back-pagination.
+Scope: password or OIDC (MAS) login, room list, timeline, composer, back-pagination.
 
 ## Architecture
 
@@ -62,11 +62,11 @@ frame is written as a binary PPM (`sips -s format png out.ppm --out out.png`).
 
 ## Known gaps
 
-* No Enter-to-send: blenderui 0.5 forwards only change and click events from
-  the kit's text fields to Rust (`widget_event` drops keys and `BK_EV_SUBMIT`).
-  Use the Send button until that is fixed upstream.
-* Password login only; OIDC needs a browser hand-off and a loopback redirect
-  (laser's flow), not started.
+* Enter-to-send relies on the vendored blenderui patch that forwards the kit's
+  `BK_EV_SUBMIT` as a Return key-down (after the change event).
+* OIDC: dynamic registration as a native app, system browser (`$BROWSER` or
+  `open`), one-shot loopback listener on 127.0.0.1 for the redirect. Tested
+  against laser's Synapse + MAS stack on :8008.
 * `input_type("password")` renders the text unmasked in the kit field.
 * Timeline is a plain scrolling div, not the kit's virtual chat list; fine for
   a few hundred items.

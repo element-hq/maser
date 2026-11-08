@@ -13,9 +13,18 @@ use futures_util::{Stream, StreamExt};
 use blenderui::prelude::*;
 use matrix_sdk::{
     Client, Room,
-    authentication::matrix::MatrixSession,
-    ruma::{OwnedRoomId, events::room::message::RoomMessageEventContent},
+    authentication::{
+        matrix::MatrixSession,
+        oauth::{
+            ClientId, ClientRegistrationData, OAuthSession, UserSession,
+            registration::{ApplicationType, ClientMetadata, Localized, OAuthGrantType},
+        },
+    },
+    ruma::{OwnedRoomId, events::room::message::RoomMessageEventContent, serde::Raw},
+    utils::UrlOrQuery,
 };
+use serde::{Deserialize, Serialize};
+use url::Url;
 use matrix_sdk_ui::{
     eyeball_im::{Vector, VectorDiff},
     sync_service::SyncService,
@@ -44,9 +53,19 @@ struct Item {
 
 enum Cmd {
     Login { hs: String, user: String, pass: String },
+    /// OIDC (MAS): open the browser, wait for the loopback redirect.
+    Oidc { hs: String },
     Open(OwnedRoomId),
     Send(OwnedRoomId, String),
     Paginate(OwnedRoomId),
+}
+
+/// What `session.json` holds: homeserver + either auth API's session.
+#[derive(Serialize, Deserialize)]
+#[serde(untagged)]
+enum Saved {
+    Matrix(MatrixSession),
+    OAuth { client_id: String, user: UserSession },
 }
 
 // ---------------------------------------------------------------- view
@@ -77,6 +96,16 @@ impl Maser {
         }
     }
 
+    fn hs(&self) -> String {
+        if self.hs.is_empty() { "matrix.org".into() } else { self.hs.clone() }
+    }
+
+    fn password_login(&mut self, cx: &mut Context<Self>) {
+        self.status = "Logging in…".into();
+        self.send(Cmd::Login { hs: self.hs(), user: self.user.clone(), pass: self.pass.clone() });
+        cx.notify();
+    }
+
     fn login(&mut self, cx: &mut Context<Self>) -> Div {
         let field = |id: &'static str, ph: &'static str, val: &str, pw: bool, set: fn(&mut Maser, String)| {
             let mut i = input().id(id).placeholder(ph).value(val.to_owned()).w_full();
@@ -92,13 +121,15 @@ impl Maser {
             .child(h2().m_0().child("maser"))
             .child(field("hs", "Homeserver (matrix.org)", &self.hs, false, |m, v| m.hs = v))
             .child(field("user", "Username", &self.user, false, |m, v| m.user = v))
-            .child(field("pass", "Password", &self.pass, true, |m, v| m.pass = v))
-            .child(button().id("login").child("Log in").on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                this.status = "Logging in…".into();
-                let hs = if this.hs.is_empty() { "matrix.org".into() } else { this.hs.clone() };
-                this.send(Cmd::Login { hs, user: this.user.clone(), pass: this.pass.clone() });
-                cx.notify();
-            })))
+            .child(field("pass", "Password", &self.pass, true, |m, v| m.pass = v)
+                .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| if e.keystroke.key == "Return" { this.password_login(cx) })))
+            .child(div().flex().gap_2()
+                .child(button().id("login").child("Log in").on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.password_login(cx))))
+                .child(button().id("oidc").child("Log in with browser").on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                    this.status = "Continue in your browser…".into();
+                    this.send(Cmd::Oidc { hs: this.hs() });
+                    cx.notify();
+                }))))
             .child(div().text_size(px(12.0)).child(self.status.clone()))
     }
 
@@ -137,9 +168,9 @@ impl Maser {
                 .child(div().flex().flex_col().flex_1().min_h(px(0.0)).class("overflow-y-auto").children(items))
                 .child(div().flex().gap_2().p_2()
                     .child(input().id("composer").placeholder("Message…").value(self.draft.clone()).flex_1().disabled(sel.is_none())
-                        // ponytail: no Enter-to-send; blenderui 0.5 only forwards change/click from kit text
-                        // fields (BK_EV_SUBMIT and keys are dropped in `widget_event`). Needs an upstream fix.
-                        .on_change(cx.listener(|this, e: &ChangeEvent, _, cx| { this.draft = e.value.clone(); cx.notify(); })))
+                        .on_change(cx.listener(|this, e: &ChangeEvent, _, cx| { this.draft = e.value.clone(); cx.notify(); }))
+                        // Return: ../blenderui forwards the kit's submit (after the change above) as a key-down.
+                        .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| if e.keystroke.key == "Return" { this.send_draft(cx) })))
                     .child(button().id("send").child("Send").disabled(sel.is_none())
                         .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.send_draft(cx))))))
     }
@@ -249,6 +280,41 @@ mod anyhow_lite {
     pub type Result<T> = std::result::Result<T, String>;
 }
 
+fn save_session(file: &std::path::Path, client: &Client, saved: Saved) {
+    if let Ok(bytes) = serde_json::to_vec(&(client.homeserver().to_string(), saved)) {
+        let _ = std::fs::write(file, bytes);
+    }
+}
+
+/// OIDC authorization-code login: register as a native app with a loopback
+/// redirect, open the browser, catch the one redirect request, finish login.
+async fn oidc_login(client: &Client) -> anyhow_lite::Result<()> {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.map_err(|e| e.to_string())?;
+    let redirect = Url::parse(&format!("http://127.0.0.1:{}/", listener.local_addr().map_err(|e| e.to_string())?.port())).map_err(|e| e.to_string())?;
+    let metadata = ClientMetadata {
+        client_name: Some(Localized::new("maser".to_owned(), [])),
+        ..ClientMetadata::new(
+            ApplicationType::Native,
+            vec![OAuthGrantType::AuthorizationCode { redirect_uris: vec![redirect.clone()] }],
+            Localized::new(Url::parse("https://github.com/element-hq/maser").unwrap(), None),
+        )
+    };
+    let registration = ClientRegistrationData { metadata: Raw::new(&metadata).map_err(|e| e.to_string())?, static_registrations: None };
+    let oauth = client.oauth();
+    let data = oauth.login(redirect.clone(), None, Some(registration), None).build().await.map_err(|e| e.to_string())?;
+    eprintln!("maser: opening {}", data.url);
+    let browser = std::env::var("BROWSER").unwrap_or_else(|_| "open".into()); // BROWSER=true for tests
+    let _ = std::process::Command::new(browser).arg(data.url.as_str()).spawn();
+    // One HTTP request: "GET /?code=...&state=... HTTP/1.1".
+    let (mut sock, _) = listener.accept().await.map_err(|e| e.to_string())?;
+    let mut buf = vec![0u8; 8192];
+    let n = tokio::io::AsyncReadExt::read(&mut sock, &mut buf).await.map_err(|e| e.to_string())?;
+    let path = String::from_utf8_lossy(&buf[..n]).split_whitespace().nth(1).unwrap_or("/").to_owned();
+    let _ = tokio::io::AsyncWriteExt::write_all(&mut sock, b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nConnection: close\r\n\r\n<p>Logged in to maser, you can close this tab.</p>").await;
+    let url = redirect.join(&path).map_err(|e| e.to_string())?;
+    oauth.finish_login(UrlOrQuery::Url(url)).await.map_err(|e| e.to_string())
+}
+
 async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender, view: Entity<Maser>) {
     let set = |ui: &UiSender, f: fn(&mut Maser, String), s: String| {
         ui.send(move |cx| { view.update(cx, |m, cx| { f(m, s); cx.notify(); }); });
@@ -259,9 +325,12 @@ async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender, view: Entity<Mase
     // Restore a saved session.
     if let Ok(bytes) = std::fs::read(&session_file) {
         let restored: anyhow_lite::Result<Sdk> = async {
-            let (hs, session): (String, MatrixSession) = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+            let (hs, saved): (String, Saved) = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
             let client = build_client(&hs).await?;
-            client.restore_session(session).await.map_err(|e| e.to_string())?;
+            match saved {
+                Saved::Matrix(s) => client.restore_session(s).await,
+                Saved::OAuth { client_id, user } => client.restore_session(OAuthSession { client_id: ClientId::new(client_id), user }).await,
+            }.map_err(|e| e.to_string())?;
             Sdk::start(client).await
         }.await;
         match restored {
@@ -290,12 +359,25 @@ async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender, view: Entity<Mase
                         let client = build_client(&hs).await?;
                         client.matrix_auth().login_username(&user, &pass).initial_device_display_name("maser").await.map_err(|e| e.to_string())?;
                         if let Some(matrix_sdk::AuthSession::Matrix(s)) = client.session() {
-                            let _ = std::fs::write(&session_file, serde_json::to_vec(&(client.homeserver().to_string(), s)).map_err(|e| e.to_string())?);
+                            save_session(&session_file, &client, Saved::Matrix(s));
                         }
                         Sdk::start(client).await
                     }.await;
                     match r {
                         Ok(s) => { sdk = Some(s); ui.send(move |cx| { view.update(cx, |m, cx| { m.logged_in = true; m.pass.clear(); cx.notify(); }); }); }
+                        Err(e) => set(&ui, |m, s| m.status = s, e),
+                    }
+                }
+                Cmd::Oidc { hs } => {
+                    let r: anyhow_lite::Result<Sdk> = async {
+                        let client = build_client(&hs).await?;
+                        oidc_login(&client).await?;
+                        let s = client.oauth().full_session().ok_or("no session after login")?;
+                        save_session(&session_file, &client, Saved::OAuth { client_id: s.client_id.to_string(), user: s.user });
+                        Sdk::start(client).await
+                    }.await;
+                    match r {
+                        Ok(s) => { sdk = Some(s); ui.send(move |cx| { view.update(cx, |m, cx| { m.logged_in = true; cx.notify(); }); }); }
                         Err(e) => set(&ui, |m, s| m.status = s, e),
                     }
                 }

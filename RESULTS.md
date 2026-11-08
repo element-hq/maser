@@ -16,6 +16,7 @@ macOS arm64, Rust 1.96, matrix-sdk 0.19.1, blenderui 0.5.0
 | + `-DBUI_NO_ICONS` (patched `../blenderui-sys`: Blender's 781 icon SVGs compiled out) + sqlite state/crypto/event-cache stores only (media store in memory) | 8 926 KB | **current stable build**; state+crypto only would be 8 796 KB but loses offline history |
 | + nightly flags as above | 7 850 KB | **smallest so far** |
 | stable, live timeline stream instead of polling (futures-util) | 8 943 KB | +17 KB |
+| stable, + OIDC login (oauth client registration, loopback redirect) + Enter-to-send | 9 042 KB | +99 KB |
 
 Dynamic deps are all system: libsqlite3, libc++, Security, Cocoa, CoreGraphics.
 For comparison laser's wasm (private SDK, nightly) is 7 226 KB raw.
