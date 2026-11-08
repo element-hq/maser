@@ -2690,6 +2690,7 @@ dependencies = [
  "js_int",
  "js_option",
  "ruma-common",
+ "ruma-html",
  "ruma-macros",
  "serde",
  "serde_json",

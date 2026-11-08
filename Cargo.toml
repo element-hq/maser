@@ -8,7 +8,8 @@ publish = false
 # Sibling checkouts (branch `maser`, forked from laser's `laser` branch): ../matrix-rust-sdk, ../ruma.
 matrix-sdk = { path = "../matrix-rust-sdk/crates/matrix-sdk", default-features = false, features = ["e2e-encryption"] }
 matrix-sdk-base = { path = "../matrix-rust-sdk/crates/matrix-sdk-base", default-features = false }
-matrix-sdk-ui = { path = "../matrix-rust-sdk/crates/matrix-sdk-ui", default-features = false }
+# `html`: ruma-html (html5ever) parses + sanitises formatted bodies for rich text.
+matrix-sdk-ui = { path = "../matrix-rust-sdk/crates/matrix-sdk-ui", default-features = false, features = ["html"] }
 # State, crypto and event-cache stores (offline history); media stays in memory until we render
 # any. System libsqlite3 (macOS ships one): the `bundled` feature would compile sqlite in.
 matrix-sdk-sqlite = { path = "../matrix-rust-sdk/crates/matrix-sdk-sqlite", default-features = false, features = ["state-store", "crypto-store", "event-cache-store"] }

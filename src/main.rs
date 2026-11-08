@@ -52,12 +52,22 @@ struct RoomSummary {
 }
 
 #[derive(Clone, PartialEq)]
+enum Kind {
+    /// A message: plain body, and `formatted_body` when it has an HTML one.
+    Msg { body: String, html: Option<String> },
+    /// A state change, as one line ("alice joined the room").
+    State(String),
+    /// The SDK's date divider.
+    Day,
+}
+
+#[derive(Clone, PartialEq)]
 struct Item {
     id: String,
     sender_id: String,
     sender: String,
     avatar: Option<OwnedMxcUri>,
-    body: String,
+    kind: Kind,
     ts: u64,
     own: bool,
     local: bool,
@@ -103,6 +113,55 @@ enum Saved {
     OAuth { client_id: String, user: UserSession },
 }
 
+/// A Matrix HTML body as blenderui elements: ruma-html parses and sanitises it
+/// (spec tag/attribute allowlist, reply fallback stripped); the UA stylesheet
+/// does the rest. Parsed on each render: bodies are short.
+fn rich(html: &str) -> Div {
+    use matrix_sdk::ruma::html::{Html, NodeData, NodeRef};
+    fn node(n: NodeRef) -> Option<AnyElement> {
+        match n.data() {
+            NodeData::Text(t) => Some(t.borrow().to_string().into_any_element()),
+            NodeData::Element(el) => {
+                let attr = |k: &str| el.attrs.borrow().iter().find(|a| &*a.name.local == k).map(|a| a.value.to_string());
+                // Div::new wants a 'static tag: the sanitizer's allowlist, or span.
+                let tag = match &*el.name.local {
+                    "a" => "a", "b" => "b", "strong" => "strong", "i" => "i", "em" => "em", "u" => "u",
+                    "s" => "s", "del" => "del", "code" => "code", "pre" => "pre", "br" => "br", "p" => "p",
+                    "div" => "div", "blockquote" => "blockquote", "ul" => "ul", "ol" => "ol", "li" => "li",
+                    "h1" => "h1", "h2" => "h2", "h3" => "h3", "h4" => "h4", "h5" => "h5", "h6" => "h6",
+                    "sup" => "sup", "sub" => "sub", "hr" => "hr", "table" => "table", "thead" => "thead",
+                    "tbody" => "tbody", "tr" => "tr", "th" => "th", "td" => "td", "caption" => "caption",
+                    "details" => "details", "summary" => "summary",
+                    // ponytail: inline images show their alt text; wire mxc fetching if anyone misses them
+                    "img" => return Some(format!("[{}]", attr("alt").or_else(|| attr("title")).unwrap_or_else(|| "image".into())).into_any_element()),
+                    _ => "span",
+                };
+                let mut d = Div::new(tag);
+                if let Some(href) = attr("href") {
+                    d = d.href(href.clone()).cursor_pointer().on_click(move |_, _, _| { let _ = std::process::Command::new("open").arg(&href).spawn(); });
+                }
+                let style = [attr("data-mx-color").map(|c| format!("color:{c};")), attr("data-mx-bg-color").map(|c| format!("background:{c};"))]
+                    .into_iter().flatten().collect::<String>();
+                if !style.is_empty() {
+                    d = d.attr("style", style);
+                }
+                for c in n.children() {
+                    if let Some(c) = node(c) { d = d.child(c); }
+                }
+                Some(d.into_any_element())
+            }
+            _ => None,
+        }
+    }
+    let doc = Html::parse(html);
+    doc.sanitize();
+    let mut root = div().class("break-words");
+    for c in doc.children() {
+        if let Some(c) = node(c) { root = root.child(c); }
+    }
+    root
+}
+
 // ---------------------------------------------------------------- view
 
 struct Maser {
@@ -118,13 +177,18 @@ struct Maser {
     draft: String,
     /// Decoded avatar thumbnails, filled in by the SDK thread as they arrive.
     avatars: HashMap<OwnedMxcUri, Arc<blenderui::paint::Image>>,
+    /// Re-anchor the timeline to its newest message on the next render (room just opened).
+    rescroll: bool,
+    /// Back-pagination in flight / the room's start was reached.
+    paginating: bool,
+    at_start: bool,
 }
 
 impl Maser {
     fn fresh(tx: UnboundedSender<Cmd>) -> Maser {
         Maser {
             tx, logged_in: false, status: String::new(), hs: String::new(), user: String::new(), pass: String::new(),
-            rooms: vec![], selected: None, items: vec![], draft: String::new(), avatars: HashMap::new(),
+            rooms: vec![], selected: None, items: vec![], draft: String::new(), avatars: HashMap::new(), rescroll: true, paginating: false, at_start: false,
         }
     }
 
@@ -132,9 +196,26 @@ impl Maser {
         let _ = self.tx.send(cmd);
     }
 
+    fn paginate(&mut self) {
+        if let (Some(id), false, false) = (&self.selected, self.paginating, self.at_start) {
+            self.paginating = true;
+            self.send(Cmd::Paginate(id.clone()));
+        }
+    }
+
+    /// New timeline snapshot. Busy rooms' recent events are mostly joins/leaves we don't
+    /// show, so keep paginating until there is a screenful of messages.
+    fn set_items(&mut self, items: Vec<Item>) {
+        self.items = items;
+        if self.items.iter().filter(|i| matches!(i.kind, Kind::Msg { .. })).count() < 15 {
+            self.paginate();
+        }
+    }
+
     fn send_draft(&mut self, cx: &mut Context<Self>) {
         if let (Some(id), false) = (&self.selected, self.draft.trim().is_empty()) {
             let body = std::mem::take(&mut self.draft);
+            self.rescroll = true;
             self.send(Cmd::Send(id.clone(), body));
             cx.notify();
         }
@@ -200,6 +281,9 @@ impl Maser {
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                     this.selected = Some(id.clone());
                     this.items.clear();
+                    this.rescroll = true;
+                    this.at_start = false;
+                    this.paginating = false;
                     this.send(Cmd::Open(id.clone()));
                     cx.notify();
                 }));
@@ -211,24 +295,59 @@ impl Maser {
             }
             row
         });
-        // Compound groups consecutive messages from one sender within a few minutes.
+        // Compound groups consecutive messages from one sender within a few minutes, and
+        // folds long runs of state changes into one line.
+        let system = |text: String| div().px_4().py_1().text_size(px(12.0)).text_color(rgb(TEXT_SECONDARY)).child(text);
         let mut prev: Option<(&str, u64)> = None;
-        let items: Vec<Div> = self.items.iter().map(|i| {
+        let mut rows: Vec<Div> = Vec::new();
+        let mut run: Vec<&Item> = Vec::new(); // pending consecutive state items
+        let flush_run = |run: &mut Vec<&Item>, rows: &mut Vec<Div>| {
+            match run.len() {
+                0 => {}
+                1..=3 => for i in run.iter() { if let Kind::State(t) = &i.kind { rows.push(system(t.clone())); } },
+                n => { if let Kind::State(t) = &run[0].kind { rows.push(system(format!("{t}, and {} more changes", n - 1))); } }
+            }
+            run.clear();
+        };
+        for i in &self.items {
+            if let Kind::State(_) = i.kind {
+                run.push(i);
+                prev = None;
+                continue;
+            }
+            flush_run(&mut run, &mut rows);
+            let Kind::Msg { body, html } = &i.kind else {
+                // Kind::Day
+                use chrono::TimeZone;
+                let day = chrono::Local.timestamp_millis_opt(i.ts as i64).single().map(|t| t.format("%A, %-d %B %Y").to_string()).unwrap_or_default();
+                rows.push(div().flex().items_center().gap_3().px_4().py_2()
+                    .child(div().flex_1().h(px(1.0)).bg(rgb(BORDER)))
+                    .child(div().text_size(px(12.0)).text_color(rgb(TEXT_SECONDARY)).child(day))
+                    .child(div().flex_1().h(px(1.0)).bg(rgb(BORDER))));
+                prev = None;
+                continue;
+            };
             let grouped = prev.is_some_and(|(s, t)| s == i.sender_id && i.ts.saturating_sub(t) < 5 * 60_000);
             prev = Some((&i.sender_id, i.ts));
-            let body = div().class("whitespace-pre-wrap break-words").child(i.body.clone());
+            let body = match html {
+                Some(h) => rich(h),
+                None => div().class("whitespace-pre-wrap break-words").child(body.clone()),
+            };
             let body = if i.local { body.text_color(rgb(TEXT_SECONDARY)) } else { body };
             if grouped {
-                return div().flex().gap_3().px_4().child(div().w(px(32.0)).flex_shrink_0()).child(body.flex_1().min_w(px(0.0)));
+                rows.push(div().flex().gap_3().px_4().child(div().w(px(32.0)).flex_shrink_0()).child(body.flex_1().min_w(px(0.0))));
+                continue;
             }
-            div().flex().gap_3().px_4().pt_2()
+            rows.push(div().flex().gap_3().px_4().pt_2()
                 .child(self.avatar(i.avatar.as_ref(), &i.sender_id, &i.sender, 32.0))
                 .child(div().flex().flex_col().flex_1().min_w(px(0.0))
                     .child(div().flex().items_baseline().gap_2()
                         .child(div().font_weight(FontWeight::SEMIBOLD).text_size(px(14.0)).child(i.sender.clone()))
                         .child(div().text_size(px(11.0)).text_color(rgb(TEXT_SECONDARY)).child(clock(i.ts))))
-                    .child(body))
-        }).collect();
+                    .child(body)));
+        }
+        flush_run(&mut run, &mut rows);
+        let items = rows;
         let room = self.selected.as_ref().and_then(|id| self.rooms.iter().find(|r| &r.id == id));
         let header = match room {
             Some(r) => div().flex().items_center().gap_3()
@@ -242,10 +361,14 @@ impl Maser {
             .child(div().flex().flex_col().flex_1().h_full().min_w(px(0.0))
                 .child(div().flex().items_center().h(px(48.0)).px_4().gap_3().border_b_1().border_color(rgb(BORDER))
                     .child(header.flex_1().min_w(px(0.0)))
-                    .child(button().child("Older").disabled(sel.is_none()).on_click(cx.listener(|this, _: &ClickEvent, _, _| {
-                        if let Some(id) = &this.selected { this.send(Cmd::Paginate(id.clone())); }
-                    }))))
-                .child(div().flex().flex_col().flex_1().min_h(px(0.0)).py_2().class("overflow-y-auto").children(items))
+                    .child(if self.paginating { div().text_size(px(12.0)).text_color(rgb(TEXT_SECONDARY)).child("Loading…") } else { div() }))
+                // Bottom-anchored (../blenderui): new messages and paginated history never move
+                // what is on screen. Wheel-up near the top loads more.
+                .child(div().id("timeline").flex().flex_col().flex_1().min_h(px(0.0)).py_2().class("overflow-y-auto").children(items)
+                    .on_scroll_wheel(cx.listener(|this, e: &ScrollWheelEvent, window, _| {
+                        let near_top = window.scroll_state("timeline").is_none_or(|((_, y), _)| y < 400.0);
+                        if e.delta > 0.0 && near_top { this.paginate(); }
+                    })))
                 .child(div().flex().gap_2().px_4().py_3().border_t_1().border_color(rgb(BORDER))
                     .child(input().id("composer").placeholder("Message…").value(self.draft.clone()).flex_1().disabled(sel.is_none())
                         .on_change(cx.listener(|this, e: &ChangeEvent, _, cx| { this.draft = e.value.clone(); cx.notify(); }))
@@ -257,7 +380,12 @@ impl Maser {
 }
 
 impl Render for Maser {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let room = self.selected.as_ref().and_then(|id| self.rooms.iter().find(|r| &r.id == id));
+        window.set_window_title(&room.map_or_else(|| "maser".to_owned(), |r| format!("{} — maser", r.name)));
+        if std::mem::take(&mut self.rescroll) {
+            window.set_scroll_from_bottom("timeline", 0.0);
+        }
         let page = if self.logged_in { self.main(cx) } else { self.login(cx) };
         html().styled().size_full().child(body().m_0().size_full().child(page))
     }
@@ -371,22 +499,74 @@ impl Sdk {
     }
 
     fn items(&mut self) -> Vec<Item> {
+        use matrix_sdk::ruma::events::room::message::{MessageFormat, MessageType};
+        use matrix_sdk_ui::timeline::{AnyOtherStateEventContentChange as S, MembershipChange as M, TimelineItemContent as C, VirtualTimelineItem};
         let Some((items, _)) = &self.live else { return vec![] };
-        let out: Vec<Item> = items.iter().filter_map(|i| i.as_event()).filter_map(|e| {
-            let body = match e.content().as_message() {
-                Some(m) => m.body().to_owned(),
-                None => e.content().as_unable_to_decrypt().map(|_| "🔒 Unable to decrypt".to_owned())?,
-            };
+        let out: Vec<Item> = items.iter().filter_map(|i| {
+            if let Some(VirtualTimelineItem::DateDivider(ts)) = i.as_virtual() {
+                return Some(Item { id: format!("day{}", ts.0), sender_id: String::new(), sender: String::new(), avatar: None, kind: Kind::Day, ts: ts.0.into(), own: false, local: false });
+            }
+            let e = i.as_event()?;
             let profile = match e.sender_profile() { TimelineDetails::Ready(p) => Some(p), _ => None };
+            let sender = profile.and_then(|p| p.display_name.clone()).unwrap_or_else(|| e.sender().localpart().to_owned());
+            let kind = match e.content() {
+                C::MsgLike(_) => match e.content().as_message() {
+                    Some(m) => {
+                        let formatted = match m.msgtype() {
+                            MessageType::Text(t) => t.formatted.as_ref(),
+                            MessageType::Notice(t) => t.formatted.as_ref(),
+                            MessageType::Emote(t) => t.formatted.as_ref(),
+                            _ => None,
+                        };
+                        Kind::Msg { body: m.body().to_owned(), html: formatted.filter(|f| f.format == MessageFormat::Html).map(|f| f.body.clone()) }
+                    }
+                    None => Kind::Msg { body: e.content().as_unable_to_decrypt().map(|_| "🔒 Unable to decrypt".to_owned())?, html: None },
+                },
+                C::MembershipChange(m) => {
+                    let who = m.display_name().unwrap_or_else(|| m.user_id().localpart().to_owned());
+                    Kind::State(match m.change() {
+                        Some(M::Joined) => format!("{who} joined the room"),
+                        Some(M::Left) => format!("{who} left the room"),
+                        Some(M::Invited) => format!("{sender} invited {who}"),
+                        Some(M::Banned) | Some(M::KickedAndBanned) => format!("{sender} banned {who}"),
+                        Some(M::Unbanned) => format!("{sender} unbanned {who}"),
+                        Some(M::Kicked) => format!("{sender} removed {who}"),
+                        Some(M::InvitationAccepted) => format!("{who} accepted the invitation"),
+                        Some(M::InvitationRejected) => format!("{who} rejected the invitation"),
+                        Some(M::InvitationRevoked) => format!("{sender} withdrew {who}'s invitation"),
+                        Some(M::Knocked) => format!("{who} knocked"),
+                        _ => format!("{who}'s membership changed"),
+                    })
+                }
+                C::ProfileChange(p) => Kind::State(match (p.displayname_change().is_some(), p.avatar_url_change().is_some()) {
+                    (true, _) => format!("{sender} changed their display name"),
+                    (_, true) => format!("{sender} changed their avatar"),
+                    _ => format!("{sender} changed their profile"),
+                }),
+                C::OtherState(o) => Kind::State(match o.content() {
+                    S::RoomCreate(_) => format!("{sender} created the room"),
+                    S::RoomName(_) => format!("{sender} changed the room name"),
+                    S::RoomTopic(_) => format!("{sender} changed the topic"),
+                    S::RoomAvatar(_) => format!("{sender} changed the room avatar"),
+                    S::RoomEncryption(_) => format!("{sender} enabled encryption"),
+                    S::RoomJoinRules(_) => format!("{sender} changed who can join"),
+                    S::RoomHistoryVisibility(_) => format!("{sender} changed history visibility"),
+                    S::RoomPowerLevels(_) => format!("{sender} changed power levels"),
+                    S::RoomCanonicalAlias(_) => format!("{sender} changed the room address"),
+                    S::RoomPinnedEvents(_) => format!("{sender} changed pinned messages"),
+                    S::RoomTombstone(_) => format!("{sender} upgraded the room"),
+                    _ => format!("{sender} changed {}", o.content().event_type()),
+                }),
+                _ => return None,
+            };
             Some(Item {
                 id: match e.identifier() {
                     TimelineEventItemId::EventId(id) => id.to_string(),
                     TimelineEventItemId::TransactionId(id) => id.to_string(),
                 },
                 sender_id: e.sender().to_string(),
-                sender: profile.and_then(|p| p.display_name.clone()).unwrap_or_else(|| e.sender().localpart().to_owned()),
-                avatar: profile.and_then(|p| p.avatar_url.clone()),
-                body, ts: e.timestamp().0.into(), own: e.is_own(), local: e.is_local_echo(),
+                sender, avatar: profile.and_then(|p| p.avatar_url.clone()),
+                kind, ts: e.timestamp().0.into(), own: e.is_own(), local: e.is_local_echo(),
             })
         }).collect();
         for i in &out {
@@ -397,7 +577,7 @@ impl Sdk {
 
     fn push_items(&mut self, ui: &UiSender, view: Entity<Maser>) {
         let items = self.items();
-        ui.send(move |cx| { view.update(cx, |m, cx| { m.items = items; cx.notify(); }); });
+        ui.send(move |cx| { view.update(cx, |m, cx| { m.set_items(items); cx.notify(); }); });
     }
 }
 
@@ -525,7 +705,11 @@ async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender, view: Entity<Mase
                     let _ = tl.send(RoomMessageEventContent::text_plain(body).into()).await;
                 }
                 Cmd::Paginate(id) => if let Some(s) = &mut sdk && let Some(tl) = s.timeline(&id).await {
-                    let _ = tl.paginate_backwards(50).await;
+                    let at_start = tl.paginate_backwards(40).await.unwrap_or(true);
+                    ui.send(move |cx| { view.update(cx, |m, cx| {
+                        if m.selected.as_ref() == Some(&id) { m.paginating = false; m.at_start = at_start; }
+                        cx.notify();
+                    }); });
                 }
                 Cmd::Logout => {
                     if let Some(s) = sdk.take() {
@@ -561,8 +745,17 @@ fn main() {
         let ui = cx.ui_sender();
         let opts = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(Bounds { origin: point(px(0.0), px(0.0)), size: size(px(900.0), px(600.0)) })),
+            titlebar: Some(TitlebarOptions { title: Some("maser".into()), ..Default::default() }),
             ..Default::default()
         };
+        // Dock icon (a bare executable has none). The PNG has black corners: key them out.
+        if let Ok(icon) = image::load_from_memory(include_bytes!("../assets/icon.png")) {
+            let mut rgba = icon.to_rgba8();
+            for p in rgba.pixels_mut() {
+                if p.0[0] < 24 && p.0[1] < 24 && p.0[2] < 24 { p.0[3] = 0; }
+            }
+            cx.set_app_icon(rgba.width(), rgba.height(), &rgba);
+        }
         let menu_tx = tx.clone();
         cx.add_app_menu_item("Log out", "", move |_| { let _ = menu_tx.send(Cmd::Logout); });
         let win = cx.open_window(opts, |_, cx| cx.new(|_| Maser::fresh(tx))).unwrap();
@@ -580,6 +773,7 @@ fn main() {
                     "click" => cx.simulate_click(win.id, a[1].parse().unwrap(), a[2].parse().unwrap()),
                     "type" => cx.simulate_key(win.id, a[1], ""),
                     "key" => cx.simulate_key(win.id, "", a[1]),
+                    "scroll" => { let v = a[1..].join(" "); let v: Vec<&str> = v.split(' ').collect(); cx.simulate_scroll(win.id, v[0].parse().unwrap(), v[1].parse().unwrap(), v[2].parse().unwrap()) }
                     _ => panic!("bad step {step}"),
                 }
                 cx.draw(win.id);

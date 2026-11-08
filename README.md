@@ -6,8 +6,10 @@ can a native Matrix client be on matrix-rust-sdk, with
 kit, gpui-style Rust API) instead of a web view?
 
 Scope: password or OIDC (MAS) login, room list with avatars/previews/unread
-badges, timeline with avatars, timestamps and sender grouping, composer,
-back-pagination. Layout follows Compound (element-hq/compound: 300 px sidebar,
+badges, timeline with avatars, timestamps, sender grouping, rich text
+(`formatted_body` via ruma-html), state events (runs of them folded into one
+line) and date dividers, infinite back-scroll, composer, log out, Dock icon,
+window title with the open room. Layout follows Compound (element-hq/compound: 300 px sidebar,
 40/32 px avatars, decorative avatar colours from `useIdColorHash`) on Blender's
 canvas and widgets.
 
@@ -29,6 +31,15 @@ blenderui window (UI thread)  ──Cmd queue──▶  tokio thread: matrix-sdk
   verification) and `../ruma` (`RUMA_EVENT_ALLOWLIST` compile-time allowlist for
   event-enum deserializers, set in `.cargo/config.toml`; after editing it run
   `cargo clean -p ruma-events`).
+* Rich text: matrix-sdk-ui's `html` feature pulls in ruma-html (html5ever),
+  which parses and sanitises `formatted_body`; the tree is mapped onto
+  blenderui's HTML elements, so the UA stylesheet styles it. Links open in the
+  browser; inline images show their alt text for now.
+* Timeline scrolling: vendored blenderui gained bottom-anchored scroll
+  containers (`Window::set_scroll_from_bottom`, `scroll_state`), so new
+  messages and paginated history never move what is on screen. Wheeling up
+  near the top paginates; rooms whose recent events are all joins/leaves keep
+  paginating until there is a screenful of messages.
 * Avatars: 80 px crop thumbnails via the SDK media API, decoded with the `image`
   crate (png + jpeg only), circle-masked, and handed to blenderui as RGBA
   (`Image::from_rgba`); the view caches them by `mxc://` URI.
