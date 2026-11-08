@@ -91,6 +91,8 @@ enum Cmd {
     Open(OwnedRoomId),
     Send(OwnedRoomId, String),
     Paginate(OwnedRoomId),
+    /// Invalidate the session, wipe the local store, back to the login screen.
+    Logout,
 }
 
 /// What `session.json` holds: homeserver + either auth API's session.
@@ -119,6 +121,13 @@ struct Maser {
 }
 
 impl Maser {
+    fn fresh(tx: UnboundedSender<Cmd>) -> Maser {
+        Maser {
+            tx, logged_in: false, status: String::new(), hs: String::new(), user: String::new(), pass: String::new(),
+            rooms: vec![], selected: None, items: vec![], draft: String::new(), avatars: HashMap::new(),
+        }
+    }
+
     fn send(&self, cmd: Cmd) {
         let _ = self.tx.send(cmd);
     }
@@ -518,6 +527,18 @@ async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender, view: Entity<Mase
                 Cmd::Paginate(id) => if let Some(s) = &mut sdk && let Some(tl) = s.timeline(&id).await {
                     let _ = tl.paginate_backwards(50).await;
                 }
+                Cmd::Logout => {
+                    if let Some(s) = sdk.take() {
+                        let _ = s.client.logout().await;
+                        let _ = s.sync.stop().await;
+                    }
+                    // Stores belong to that user: start the next login clean.
+                    let _ = std::fs::remove_dir_all(data_dir());
+                    ui.send(move |cx| { view.update(cx, |m, cx| {
+                        *m = Maser { tx: m.tx.clone(), status: "Logged out".into(), ..Maser::fresh(m.tx.clone()) };
+                        cx.notify();
+                    }); });
+                }
             },
             _ = tick.tick() => if let Some(s) = &mut sdk {
                 let rooms = s.rooms();
@@ -542,10 +563,9 @@ fn main() {
             window_bounds: Some(WindowBounds::Windowed(Bounds { origin: point(px(0.0), px(0.0)), size: size(px(900.0), px(600.0)) })),
             ..Default::default()
         };
-        let win = cx.open_window(opts, |_, cx| cx.new(|_| Maser {
-            tx, logged_in: false, status: String::new(), hs: String::new(), user: String::new(), pass: String::new(),
-            rooms: vec![], selected: None, items: vec![], draft: String::new(), avatars: HashMap::new(),
-        })).unwrap();
+        let menu_tx = tx.clone();
+        cx.add_app_menu_item("Log out", "", move |_| { let _ = menu_tx.send(Cmd::Logout); });
+        let win = cx.open_window(opts, |_, cx| cx.new(|_| Maser::fresh(tx))).unwrap();
         let view = win.root();
         std::thread::spawn(move || {
             tokio::runtime::Builder::new_multi_thread().enable_all().worker_threads(2).build().unwrap().block_on(backend(rx, ui, view));

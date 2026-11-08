@@ -43,6 +43,10 @@ blenderui window (UI thread)  ──Cmd queue──▶  tokio thread: matrix-sdk
   Blender's 781 icon SVGs). `../blenderui` + `../blenderui-sys` also carry a
   `BK_WHEEL_PIXELS` patch so trackpad scrolling is pixel-precise instead of
   40 px steps; both are candidates to upstream.
+* Log out lives in the macOS application menu ("maser" > Log out) through a
+  small `BK_app_menu_add` added to the vendored kit and `App::add_app_menu_item`
+  in vendored blenderui. It invalidates the session server-side, stops sync and
+  deletes `~/.maser`.
 * TLS: rustls with the `ring` provider (the SDK's default aws-lc-rs is ~350 KB
   bigger); `idna_adapter` pinned to 1.1 so `url` uses unicode-rs, not ICU.
 
