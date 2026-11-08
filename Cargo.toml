@@ -6,10 +6,12 @@ publish = false
 
 [dependencies]
 # Sibling checkouts (branch `maser`, forked from laser's `laser` branch): ../matrix-rust-sdk, ../ruma.
-matrix-sdk = { path = "../matrix-rust-sdk/crates/matrix-sdk", default-features = false, features = ["e2e-encryption", "sqlite", "rustls-aws-lc-rs"] }
+matrix-sdk = { path = "../matrix-rust-sdk/crates/matrix-sdk", default-features = false, features = ["e2e-encryption", "sqlite"] }
 matrix-sdk-ui = { path = "../matrix-rust-sdk/crates/matrix-sdk-ui", default-features = false }
 # System libsqlite3 (macOS ships one): the `bundled` feature would compile sqlite into the binary.
-blenderui = { version = "0.5.0", default-features = false, features = ["freetype"] }
+blenderui = { version = "0.5.0", default-features = false }
+# reqwest is built with `rustls-no-provider`; ring is much smaller than the default aws-lc-rs.
+rustls = { version = "0.23", default-features = false, features = ["ring"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
 serde_json = "1"
 tracing = { version = "0.1", features = ["release_max_level_off"] }
@@ -41,4 +43,9 @@ opt-level = 3
 lto = false
 codegen-units = 16
 panic = "unwind"
+strip = false
+
+# Release with symbols kept, for `cargo bloat --profile bloat`.
+[profile.bloat]
+inherits = "release"
 strip = false

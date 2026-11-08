@@ -305,6 +305,7 @@ async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender, view: Entity<Mase
 }
 
 fn main() {
+    rustls::crypto::ring::default_provider().install_default().expect("rustls provider");
     // `maser --screenshot out.ppm`: render the window off-screen and exit (UI smoke test).
     let shot = std::env::args().skip_while(|a| a != "--screenshot").nth(1);
     let app = if shot.is_some() { Application::headless() } else { Application::new() };
