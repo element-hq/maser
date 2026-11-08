@@ -741,7 +741,7 @@ impl Maser {
         let ql = q.to_lowercase();
         let hits: Vec<(OwnedRoomId, String, Option<String>, Option<OwnedMxcUri>)> = self.rooms.iter()
             .filter(|r| ql.is_empty() || r.name.to_lowercase().contains(&ql) || r.alias.as_ref().is_some_and(|a| a.to_lowercase().contains(&ql)))
-            .take(8).map(|r| (r.id.clone(), r.name.clone(), r.alias.clone(), r.avatar.clone())).collect();
+            .map(|r| (r.id.clone(), r.name.clone(), r.alias.clone(), r.avatar.clone())).collect();
         sel = sel.min(hits.len().saturating_sub(1));
         let (esc, enter, up, down) = ctx.input_mut(|i| (
             i.consume_key(egui::Modifiers::NONE, egui::Key::Escape), i.consume_key(egui::Modifiers::NONE, egui::Key::Enter),
@@ -756,6 +756,7 @@ impl Maser {
                 if edit.changed() { sel = 0; }
                 edit.request_focus();
                 if hits.is_empty() { ui.label(RichText::new("No rooms").color(c(TEXT_SECONDARY))); }
+                egui::ScrollArea::vertical().max_height(8.0 * 40.0).auto_shrink([false, true]).show(ui, |ui| {
                 for (i, (id, name, alias, avatar)) in hits.iter().enumerate() {
                     let bg = ui.painter().add(egui::Shape::Noop);
                     let resp = ui.scope_builder(egui::UiBuilder::new().sense(Sense::click()), |ui| {
@@ -766,10 +767,14 @@ impl Maser {
                             if let Some(a) = alias { ui.add(Label::new(RichText::new(a).size(12.0).color(c(TEXT_SECONDARY))).truncate().selectable(false)); }
                         });
                     }).response;
-                    if resp.hovered() { sel = i; }
+                    if resp.hovered() && ui.input(|i| i.pointer.is_moving()) { sel = i; } // else arrows win
                     if resp.clicked() { pick = Some(id.clone()); keep = false; }
-                    if sel == i { ui.painter().set(bg, egui::Shape::rect_filled(resp.rect.expand(2.0), 6.0, c(SELECTED))); }
+                    if sel == i {
+                        ui.painter().set(bg, egui::Shape::rect_filled(resp.rect.expand(2.0), 6.0, c(SELECTED)));
+                        if up || down { resp.scroll_to_me(None); }
+                    }
                 }
+                });
             });
         // Click outside the window closes it.
         if let Some(w) = win && let Some(p) = ctx.input(|i| i.pointer.interact_pos().filter(|_| i.pointer.any_click())) && !w.response.rect.contains(p) { keep = false; }
@@ -796,6 +801,14 @@ impl eframe::App for Maser {
                 self.switcher = if self.switcher.is_some() { None } else { Some((String::new(), 0)) };
             }
             if self.switcher.is_none() && let Ok(q) = std::env::var("MASER_SWITCHER") { self.switcher = Some((q, 0)); unsafe { std::env::remove_var("MASER_SWITCHER") }; }
+            // Smoke test: MASER_KEYS=down,up,enter injects one key press per frame once the switcher is open.
+            if self.switcher.is_some() && let Ok(keys) = std::env::var("MASER_KEYS") {
+                let (k, rest) = keys.split_once(',').unwrap_or((&keys, ""));
+                let key = match k { "down" => egui::Key::ArrowDown, "up" => egui::Key::ArrowUp, _ => egui::Key::Enter };
+                ctx.input_mut(|i| i.events.push(egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE }));
+                unsafe { if rest.is_empty() { std::env::remove_var("MASER_KEYS") } else { std::env::set_var("MASER_KEYS", rest) } };
+                ctx.request_repaint();
+            }
             self.main(ui);
             self.switcher(ctx);
         } else {

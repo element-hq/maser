@@ -115,8 +115,9 @@ an animated target outlives the frame that set it and fights those shifts.
 `handle_refresh_tokens()` and persists refreshed tokens to `session.json` (MAS
 access tokens expire in minutes; without this, media and sync fail while cached
 rooms still render). Members panel has a live filter over name and id. Cmd/Ctrl-K opens a room
-switcher (name and canonical alias, arrows/Enter/Esc; `MASER_SWITCHER=<query>`
-pre-opens it for smoke tests).
+switcher (name and canonical alias, arrows/Enter/Esc, all hits in a scrolling list;
+`MASER_SWITCHER=<query>` pre-opens it and `MASER_KEYS=down,enter` injects keys for
+smoke tests).
 
 Gaps on this branch: without Inter installed `<b>` falls back to the regular
 face; emoji-presentation sequences (`❤\uFE0F`) are routed to an "emoji" family
