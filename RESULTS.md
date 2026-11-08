@@ -67,3 +67,14 @@ the kit stopped pulling in C++ unwinding via FreeType); nightly has 1 KB.
   pickers, menus, file browser code paths).
 
 | 2026-11-08 | egui branch: eframe 0.37 glow + accesskit + system_fonts, same SDK | 11,630 KB stable | main at the same commit: 10,072 KB |
+
+### egui branch memory (release, local Synapse, room open, 10 s after launch, `footprint`)
+
+| build | footprint | of which |
+|---|---:|---|
+| main (blenderui) | 77 MB | 17 MB IOSurface, 33 MB malloc (CPU raster buffers), 8 MB CG raster |
+| egui (glow) | 91 MB | 42 MB IOSurface (GL swapchain at 2×), 21 MB malloc |
+
+RSS: 162 MB vs 119 MB (shared-cache pages, not meaningful). `vmmap`'s
+"physical footprint" line is unstable for the GL process (90-270 MB between
+runs, counting reclaimable graphics memory); `footprint(1)` is the number above.
