@@ -25,6 +25,7 @@ mod panels;
 mod rtc;
 mod sdk;
 mod text;
+mod video;
 mod timeline;
 
 use {actions::*, backend::*, media::*, rooms::*, sdk::*, text::*, timeline::*};
@@ -302,6 +303,8 @@ enum Cmd {
     Avatar(OwnedMxcUri),
     /// Fetch an original (lightbox): cache key, source.
     Fetch(String, MediaSource),
+    /// Download a video to a temp file for the in-timeline player: media key, source, file name.
+    PlayVideo(String, MediaSource, String),
     /// Download to a temp file and hand it to the OS (videos).
     OpenExternal(MediaSource, String),
     /// Resolve a member row's profile (members scrolled into view).
@@ -412,6 +415,8 @@ struct Maser {
     space: Option<OwnedRoomId>,
     space_filter: String,
     space_open: bool,
+    /// The video playing in the timeline.
+    video: Option<video::Playing>,
     /// The room whose right-click menu is open, and where.
     room_menu: Option<(OwnedRoomId, egui::Pos2)>,
     /// The open room/people dialog, whether its request is under way, and how that failed.

@@ -26,6 +26,10 @@ impl Maser {
                 "plus" => include_bytes!("../assets/icons/plus.png"),
                 "chevron-down" => include_bytes!("../assets/icons/chevron-down.png"),
                 "chevron-right" => include_bytes!("../assets/icons/chevron-right.png"),
+                "play" => include_bytes!("../assets/icons/play-solid.png"),
+                "pause" => include_bytes!("../assets/icons/pause-solid.png"),
+                "volume-on" => include_bytes!("../assets/icons/volume-on-solid.png"),
+                "volume-off" => include_bytes!("../assets/icons/volume-off-solid.png"),
                 "explore" => include_bytes!("../assets/icons/explore.png"),
                 "settings" => include_bytes!("../assets/icons/settings.png"),
                 "user-add" => include_bytes!("../assets/icons/user-add.png"),
@@ -198,6 +202,7 @@ impl Maser {
     pub(crate) fn main(&mut self, ui: &mut egui::Ui) {
         let right = if self.panel == Panel::None { 0.0 } else { self.layout.right.unwrap_or(260.0) };
         let left_max = (ui.available_width() - right - Self::CENTRE_MIN).max(200.0);
+        self.space_panel(ui);
         self.room_list(ui, left_max);
         self.right_panel(ui);
         self.composer(ui);

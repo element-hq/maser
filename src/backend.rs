@@ -219,6 +219,10 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                     if let Some((info, thumb)) = tokio::task::spawn_blocking({ let path = path.clone(); move || thumbnail(&path) }).await.ok().flatten() {
                         cfg.info = Some(matrix_sdk::attachment::AttachmentInfo::Image(info));
                         cfg.thumbnail = Some(thumb);
+                    } else if mime.type_() == mime::VIDEO && let Some((info, thumb)) = tokio::task::spawn_blocking({ let path = path.clone(); move || video_thumbnail(&path) }).await.ok().flatten() {
+                        // Videos: a poster frame as the thumbnail, with size and length.
+                        cfg.info = Some(matrix_sdk::attachment::AttachmentInfo::Video(info));
+                        cfg.thumbnail = Some(thumb);
                     } else {
                         // Any other file: its size, for the card receivers draw.
                         let size = std::fs::metadata(&path).ok().and_then(|m| matrix_sdk::ruma::UInt::try_from(m.len()).ok());
@@ -282,6 +286,20 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                 Cmd::Avatar(uri) => if let Some(s) = &mut sdk { s.fetch_avatar(Some(&uri)); },
                 // ponytail: 4096 cap keeps textures under GPU limits; tile if anyone posts a 10k panorama.
                 Cmd::Fetch(key, source) => if let Some(s) = &mut sdk { s.fetch_media(format!("f:{key}"), source, MediaFormat::File, (4096, 4096)); },
+                Cmd::PlayVideo(key, source, name) => if let Some(s) = &sdk {
+                    let (media, ui) = (s.client.media(), ui.clone());
+                    tokio::spawn(async move {
+                        // One file per video (keyed, so same-named ones do not collide), kept for replays.
+                        let name: String = format!("{:x}-{name}", key.bytes().fold(0u64, |h, b| h.wrapping_mul(31).wrapping_add(b.into()))).chars().filter(|c| !matches!(c, '/' | '\\')).collect();
+                        let path = std::env::temp_dir().join("maser").join(name);
+                        if !path.exists() {
+                            let Ok(bytes) = media.get_media_content(&MediaRequestParameters { source, format: MediaFormat::File }, true).await else { return ui.send(|m| m.video = None) };
+                            let _ = std::fs::create_dir_all(path.parent().unwrap());
+                            if std::fs::write(&path, bytes).is_err() { return ui.send(|m| m.video = None); }
+                        }
+                        ui.send(move |m| m.video_ready(key, path));
+                    });
+                },
                 Cmd::OpenExternal(source, name) => if let Some(s) = &sdk {
                     let media = s.client.media();
                     tokio::spawn(async move {
