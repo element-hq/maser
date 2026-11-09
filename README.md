@@ -117,7 +117,12 @@ egui's kinetic scroll physics (coasting and rubber band) are off: a programmatic
 the previous frame's bounds (a prepend shift, or the content rewrapping when a panel or the
 window is resized) was read as overscroll, sprung back and left a velocity that coasted for
 half a second (the "drift" after loading a timeline, and the bounce while resizing).
-`MASER_TRACE=1` prints the per-frame scroll state. The client is built with
+egui also lays the content out with the previous frame's offset and only sticks to the bottom
+and clamps afterwards, so any frame whose content or viewport height changes (resize, rewrap, a
+page landing) would paint once with a stale offset: the timeline compares the painted offset
+with the final one and discards such a pass too (`max_passes` is 3: pad, prepend and stale
+offset can each need one). Snapshots from the SDK thread are only drained on a frame's first
+pass. `MASER_TRACE=1` prints the per-frame scroll state. The client is built with
 `handle_refresh_tokens()` and persists refreshed tokens to `session.json` (MAS
 access tokens expire in minutes; without this, media and sync fail while cached
 rooms still render). The last open room is remembered in `~/.maser/last_room` and reopened on launch.

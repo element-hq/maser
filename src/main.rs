@@ -716,21 +716,34 @@ impl Maser {
             flush(ui, &mut run);
             // Room just opened: jump to the newest message once there is content.
             if self.rescroll > 0 && !items.is_empty() { self.rescroll -= 1; ui.scroll_to_cursor(Some(Align::BOTTOM)); ui.ctx().request_repaint(); }
+            ui.min_rect().min.y
         });
         let (off, h) = (out.state.clamped_offset().y, out.content_size.y);
+        // egui lays the content out with last frame's offset and only sticks to the bottom and
+        // clamps afterwards, so a frame whose content or viewport height changed (resize, rewrap)
+        // paints with a stale offset. Re-run it with the final one.
+        let painted = out.inner_rect.min.y - out.inner;
         // Short timelines sit at the bottom: pad the top by the shortfall (re-run the frame when it changes).
         let pad = (out.inner_rect.height() - (h - self.pad)).max(0.0);
-        if (pad - self.pad).abs() > 0.5 { self.pad = pad; ui.ctx().request_discard("timeline pad"); }
+        let pad_delta = pad - self.pad;
+        if pad_delta.abs() > 0.5 { self.pad = pad; ui.ctx().request_discard("timeline pad"); }
         // Items were prepended (first rendered item changed) and the content grew: shift the
         // offset by the growth so nothing jumps (the frame is discarded and re-run with it).
         // Appends leave the offset alone; stick_to_bottom handles the at-bottom case.
         if let Some((h0, f0)) = self.last.take() && f0.is_some() && first != f0 && h != h0 && self.rescroll == 0 {
-            self.set_offset = Some(off + (h - h0));
+            // The pad shrinks in the same frame the content grows: count both, or the offset
+            // overshoots the bottom and egui paints one pass with blank space under the content.
+            // From the painted offset, not the final one: when stuck to the bottom egui has
+            // already moved that to the new end, and adding the growth again overshoots.
+            self.set_offset = Some(painted + (h - h0) + pad_delta);
             // Re-run this frame with the corrected offset so the uncorrected layout is never shown.
             ui.ctx().request_discard("timeline prepend");
+        } else if (painted - off).abs() > 0.5 && self.rescroll == 0 {
+            self.set_offset = Some(off);
+            ui.ctx().request_discard("timeline stale offset");
         }
         if std::env::var_os("MASER_TRACE").is_some() && (self.last.as_ref().is_none_or(|l| l.0 != h) || off != self.last_off) {
-            eprintln!("tl: t {:.3} pass {} h {:?}->{h} off {off} view {} first {:?} rescroll {} n {} shown {} set {:?}", ui.input(|i| i.time), ui.ctx().current_pass_index(), self.last.as_ref().map(|l| l.0), out.inner_rect.height(), first.as_deref().map(|f| &f[..f.len().min(12)]), self.rescroll, self.items.len(), self.shown, self.set_offset);
+            eprintln!("tl: t {:.3} pass {} h {:?}->{h} off {off} painted {painted} view {} first {:?} rescroll {} n {} shown {} set {:?}", ui.input(|i| i.time), ui.ctx().current_pass_index(), self.last.as_ref().map(|l| l.0), out.inner_rect.height(), first.as_deref().map(|f| &f[..f.len().min(12)]), self.rescroll, self.items.len(), self.shown, self.set_offset);
         }
         self.last = Some((h, first)); self.last_off = off;
         if self.anchor.is_some_and(|h0| h != h0) { self.anchor = None; }
@@ -930,7 +943,8 @@ impl eframe::App for Maser {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         let ctx = &ctx;
-        while let Ok(f) = self.rx.try_recv() { f(self); }
+        // Only on the first pass: a snapshot landing between passes would need yet another re-run.
+        if ui.ctx().current_pass_index() == 0 { while let Ok(f) = self.rx.try_recv() { f(self); } }
         let room = self.selected.as_ref().and_then(|id| self.rooms.iter().find(|r| &r.id == id));
         ctx.send_viewport_cmd(egui::ViewportCommand::Title(room.map_or_else(|| "maser".to_owned(), |r| format!("{} — maser", r.name))));
         if self.logged_in {
@@ -1558,6 +1572,8 @@ fn main() {
         install_fonts(&cc.egui_ctx);
         // Animated scroll targets outlive the frame that set them and fight the offset
         // corrections the timeline makes when history is prepended.
+        // Pad, prepend and stale-offset corrections can each need a re-run of the same frame.
+        cc.egui_ctx.options_mut(|o| o.max_passes = std::num::NonZeroUsize::new(3).unwrap());
         cc.egui_ctx.all_styles_mut(|s| {
             s.scroll_animation = egui::style::ScrollAnimation::none();
             // No kinetic coasting or rubber band: a programmatic offset past the previous frame's
