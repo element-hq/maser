@@ -121,6 +121,26 @@ a marker and a LIVE/ENDED badge; clicking opens a pannable map lightbox that re-
 frame, so a live share keeps moving. A stop `beacon_info` only applies if its fields match the
 start's (the SDK matches by sender and content). Hook step `map` opens the lightbox on the newest
 location item. walkers costs about 285 KB; the beacon event types are in the ruma allowlist.
+Calling (`src/rtc.rs`): MatrixRTC voice calls over the cascading SFU, csfu (csfu
+@ 049f6f4, sibling checkout `../csfu`), with matrix-rust-rtc (`../matrix-rust-rtc`) as the
+signalling library: memberships, media keys over to-device, and its call engine. No WebRTC: csfu
+is WebTransport pub/sub with SFrame (AES-GCM, keyed per sender and track) and Opus. maser
+implements the engine's `MediaTransport`/`OwnFocusTransport`/`TransportConnection`, track handles
+and `FrameKeyRing` for csfu: one session per call with the SFU in `MASER_SFU` (default
+`127.0.0.1:4433`, run `csfu-server --bind 127.0.0.1:4433 --self-host 127.0.0.1:4433`; `localhost` resolves to ::1 here), which our
+membership publishes as `{"type":"cascading_sfu","service_url":..}`. Peers' tracks cascade through
+our SFU from the one their membership names. A peer is subscribable once its key has arrived:
+addresses are `HKDF(key, rtc_backend_identity, label)`, so one reconcile loop joins the key ring
+and the membership list, watches each peer's root for its track list, and subscribes `m.audio`.
+Audio is cpal (default devices, resampled to 48 kHz mono, 20 ms Opus frames two to a payload,
+peers mixed with a 40 ms jitter floor). Memberships use the pre-sticky room-state format
+(`org.matrix.msc3401.call.member`): the MSC4354 sticky format needs `msc4354_enabled` on Synapse,
+which the test server lacks. matrix-rust-rtc carries three local commits: no LiveKit token
+override (needs a newer ruma), `JoinTransport::Custom` to publish an untyped transport, and the
+room-state dialect offering a non-LiveKit focus verbatim. Calls need an encrypted room (keys are
+only exchanged there) and a key sender whose device is cross-signed (the core's default). Audio
+only, no key-rotation aliasing, no reconnect beyond the engine's, no active-speaker levels. Hook
+steps `call`, `mute`, `hangup`.
 Key backup: the client is built with `BackupDownloadStrategy::AfterDecryptionFailure` (the SDK
 default is `Manual`, under which recovery restores the backup key but no event ever asks the
 backup for anything). Each undecryptable event then triggers one key download; the event cache's

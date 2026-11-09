@@ -1,4 +1,6 @@
 #![recursion_limit = "256"]
+// No console window beside the GUI on Windows (eprintln output is then dropped).
+#![cfg_attr(windows, windows_subsystem = "windows")]
 //! maser: how small can a desktop Matrix client be on matrix-rust-sdk + egui?
 //!
 //! One tokio thread owns the SDK; the UI thread owns the window. They talk
@@ -8,6 +10,8 @@
 //! native scrollbars, colour emoji and accessibility.
 
 use std::{collections::{HashMap, HashSet}, pin::Pin, sync::Arc, time::Duration};
+
+mod rtc;
 
 use futures_util::{Stream, StreamExt};
 
@@ -234,6 +238,10 @@ enum Cmd {
     /// Smoke hook: first device of an account sets up cross-signing (UIA password) and recovery,
     /// printing the recovery key on stderr.
     Bootstrap(String),
+    /// Join the room's voice call (needs an encrypted room and an SFU, `MASER_SFU`).
+    Call(OwnedRoomId),
+    Hangup,
+    Mute(bool),
 }
 
 type Flow = Arc<std::sync::Mutex<(Option<VerificationRequest>, Option<SasVerification>)>>;
@@ -344,6 +352,8 @@ struct Maser {
     /// `--screenshot path`: capture after `shot_wait` seconds and exit (smoke test).
     shot: Option<(String, std::time::Instant, f64)>,
     shot_n: u32,
+    /// The voice call we are in (or that just ended, until dismissed).
+    call: Option<rtc::CallState>,
 }
 
 impl Maser {
@@ -351,7 +361,7 @@ impl Maser {
         Maser {
             tx, rx, logged_in: false, restoring: data_dir().join("session.json").exists(),
             restore_room: std::fs::read_to_string(data_dir().join("last_room")).ok().and_then(|s| s.trim().parse().ok()), layout: Persisted::default(), seen: Persisted::default(), layout_dirty: None, probed: None, verified: None, verify: Verify::Idle, recovery_key: String::new(), verify_later: false, hairline: 0.0, hs: std::env::var("MASER_HS").unwrap_or_default(), status: String::new(), user: String::new(), pass: String::new(),
-            rooms: vec![], selected: None, items: vec![], draft: String::new(), images: HashMap::new(), textures: HashMap::new(), lightbox: None, tiles: None, map_mem: walkers::MapMemory::default(), inject_scroll: None, pad: 0.0, icons: HashMap::new(), member_filter: String::new(), switcher: None,
+            rooms: vec![], selected: None, items: vec![], draft: String::new(), images: HashMap::new(), textures: HashMap::new(), lightbox: None, tiles: None, map_mem: walkers::MapMemory::default(), inject_scroll: None, pad: 0.0, icons: HashMap::new(), member_filter: String::new(), switcher: None, call: None,
             topic: None, topic_open: false, panel: Panel::None, members: vec![], shown: WINDOW, rescroll: 0, last: None, anchor: None,
             set_offset: None, last_off: 0.0, paginating: false, at_start: false, shot: None, shot_n: 0,
         }
@@ -506,6 +516,30 @@ impl Maser {
         ui.painter().hline(ui.clip_rect().x_range(), y, ui.visuals().widgets.noninteractive.bg_stroke);
         ui.add_space(y - inner.bottom());
         y
+    }
+
+    fn call(&mut self, id: OwnedRoomId) {
+        self.call = Some(rtc::CallState { status: "Joining…".into(), ..Default::default() });
+        self.send(Cmd::Call(id));
+    }
+
+    /// The call strip under the room header: status, who is in, mute and hang up.
+    fn call_bar(&mut self, ui: &mut egui::Ui) {
+        let Some(call) = self.call.clone() else { return };
+        egui::Panel::top("call").frame(egui::Frame::NONE.inner_margin(8).fill(c(0x26282d))).show_separator_line(false).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(bold(&call.status));
+                if !call.participants.is_empty() { ui.label(RichText::new(call.participants.join(", ")).color(c(TEXT_SECONDARY))); }
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if call.ended {
+                        if self.icon_button(ui, "close").clicked() { self.call = None; }
+                    } else {
+                        if ui.button("Hang up").clicked() { self.send(Cmd::Hangup); self.call = None; }
+                        if ui.button(if call.muted { "Unmute" } else { "Mute" }).clicked() { self.send(Cmd::Mute(!call.muted)); if let Some(c) = &mut self.call { c.muted = !call.muted; } }
+                    }
+                });
+            });
+        });
     }
 
     fn tex(&mut self, ctx: &egui::Context, key: &str) -> Option<(egui::TextureId, Vec2)> {
@@ -783,8 +817,10 @@ impl Maser {
                     if self.icon_button(ui, "members").clicked() && let Some(id) = self.selected.clone() {
                         self.panel = if self.panel == Panel::None { self.send(Cmd::Members(id)); Panel::Members } else { Panel::None };
                     }
+                    if room.is_some() && self.call.as_ref().is_none_or(|c| c.ended) && ui.button("Call").clicked() && let Some(id) = self.selected.clone() { self.call(id); }
                 });
         }));
+        self.call_bar(ui);
         egui::CentralPanel::default().show(ui, |ui| self.timeline(ui));
     }
 
@@ -1214,12 +1250,15 @@ impl eframe::App for Maser {
             if self.rescroll == 0 && (!self.items.is_empty() || (self.selected.is_none() && self.restore_room.is_none())) && let Ok(keys) = std::env::var("MASER_KEYS") {
                 ctx.request_repaint(); // steps are per frame; an idle app paints none
                 let (k, rest) = keys.trim().split_once(' ').unwrap_or((keys.trim(), ""));
-                if std::env::var_os("MASER_TRACE").is_some() && !k.starts_with("wait") && !(k.starts_with("sas") && !matches!(self.verify, Verify::Emoji(_))) { eprintln!("hook: t {:.3} {k}", t()); }
+                if std::env::var_os("MASER_TRACE").is_some() && !k.starts_with("wait") && !k.starts_with("until") && !(k.starts_with("sas") && !matches!(self.verify, Verify::Emoji(_))) { eprintln!("hook: t {:.3} {k}", t()); }
                 let m = egui::Modifiers::NONE;
                 let mut next = rest.to_owned();
                 // (Nothing here may take another context lock while inside `input_mut`.)
                 match k.split_once(':') {
                     Some(("wait", n)) => if let Some(n) = n.parse::<u32>().ok().filter(|n| *n > 1) { next = format!("wait:{} {rest}", n - 1); },
+                    // sleep:<secs> pauses by the clock (wait counts frames, which run at any rate).
+                    Some(("sleep", secs)) => next = format!("until:{} {rest}", t() + secs.parse::<f64>().unwrap_or(0.0)),
+                    Some(("until", d)) => if t() < d.parse().unwrap_or(0.0) { next = keys.trim().to_owned(); ctx.request_repaint_after(Duration::from_millis(50)); },
                     Some(("wheel", d)) => self.inject_scroll = d.parse().ok(),
                     Some(("open", n)) => if let Some(r) = self.rooms.iter().find(|r| r.name.starts_with(n)) { let id = r.id.clone(); self.open(id); },
                     // Verification hooks: recover:<key with _ for spaces>, verify, sas:yes|no, bootstrap:<password>.
@@ -1228,6 +1267,9 @@ impl eframe::App for Maser {
                     Some(("sas", yn)) => if matches!(self.verify, Verify::Emoji(_)) { self.send(Cmd::Sas(yn == "yes")); } else { next = keys.trim().to_owned(); },
                     Some(("bootstrap", pw)) => self.send(Cmd::Bootstrap(pw.to_owned())),
                     Some(("say", text)) => { self.draft = text.replace('_', " "); self.send_draft(); },
+                    None if k == "call" => if let Some(id) = self.selected.clone() { self.call(id); },
+                    None if k == "hangup" => self.send(Cmd::Hangup),
+                    None if k == "mute" => { let m = !self.call.as_ref().is_some_and(|c| c.muted); if let Some(c) = &mut self.call { c.muted = m; } self.send(Cmd::Mute(m)); },
                     None if k == "map" => if let Some(i) = self.items.iter().rev().find(|i| matches!(&i.kind, Kind::Msg { loc: Some(_), .. })) { self.lightbox = Some(Lightbox::Map(i.id.clone())); },
                     // Right panel width, as a separator drag would set it: the timeline rewraps.
                     Some(("right", w)) => if let Some(mut st) = egui::PanelState::load(ctx, ui.scope_id().with("right")) && let Ok(w) = w.parse::<f32>() {
@@ -1332,6 +1374,7 @@ struct Sdk {
     avatar_tx: UnboundedSender<(String, Arc<Image>)>,
     /// The verification in progress (request, and SAS once started), for the modal's buttons.
     sas: Flow,
+    call: Option<rtc::Call>,
 }
 
 impl Sdk {
@@ -1369,7 +1412,7 @@ impl Sdk {
         } });
         let sync = SyncService::builder(client.clone()).build().await.map_err(|e| e.to_string())?;
         sync.start().await;
-        Ok(Sdk { client, sync, timelines: HashMap::new(), live: None, last_rooms: vec![], fetched: HashSet::new(), profiled: HashSet::new(), replies_fetched: HashSet::new(), avatar_tx, sas })
+        Ok(Sdk { client, sync, timelines: HashMap::new(), live: None, last_rooms: vec![], fetched: HashSet::new(), profiled: HashSet::new(), replies_fetched: HashSet::new(), avatar_tx, sas, call: None })
     }
 
     /// Fetch + decode an avatar thumbnail once; the UI gets it through `avatar_tx`.
@@ -1635,8 +1678,10 @@ async fn oidc_login(client: &Client) -> anyhow_lite::Result<()> {
     let oauth = client.oauth();
     let data = oauth.login(redirect.clone(), None, Some(registration), None).build().await.map_err(|e| e.to_string())?;
     eprintln!("maser: opening {}", data.url);
-    let browser = std::env::var("BROWSER").unwrap_or_else(|_| "open".into()); // BROWSER=true for tests
-    let _ = std::process::Command::new(browser).arg(data.url.as_str()).spawn();
+    match std::env::var("BROWSER") { // BROWSER=true for tests
+        Ok(browser) => { let _ = std::process::Command::new(browser).arg(data.url.as_str()).spawn(); }
+        Err(_) => open_external(data.url.as_str()),
+    }
     // One HTTP request: "GET /?code=...&state=... HTTP/1.1".
     let (mut sock, _) = listener.accept().await.map_err(|e| e.to_string())?;
     let mut buf = vec![0u8; 8192];
@@ -1645,6 +1690,15 @@ async fn oidc_login(client: &Client) -> anyhow_lite::Result<()> {
     let _ = tokio::io::AsyncWriteExt::write_all(&mut sock, b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nConnection: close\r\n\r\n<p>Logged in to maser, you can close this tab.</p>").await;
     let url = redirect.join(&path).map_err(|e| e.to_string())?;
     oauth.finish_login(UrlOrQuery::Url(url)).await.map_err(|e| e.to_string())
+}
+
+/// Hand a URL or file path to the platform's default handler (browser, viewer).
+fn open_external(target: &str) {
+    // Windows: rundll32 rather than `cmd /C start`, whose parser mangles `&` in query strings.
+    let (cmd, args): (&str, &[&str]) = if cfg!(target_os = "macos") { ("open", &[]) }
+        else if cfg!(windows) { ("rundll32", &["url.dll,FileProtocolHandler"]) }
+        else { ("xdg-open", &[]) };
+    let _ = std::process::Command::new(cmd).args(args).arg(target).spawn();
 }
 
 /// Drive one verification request to its end, mirroring it into the modal. The side that did
@@ -1776,6 +1830,18 @@ async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                         Err(e) => set(&ui, |m, s| m.status = s, e),
                     }
                 }
+                Cmd::Call(id) => if let Some(s) = &mut sdk {
+                    let encrypted = match s.client.get_room(&id) { Some(r) => r.latest_encryption_state().await.map(|e| e.is_encrypted()).unwrap_or(false), None => false };
+                    if !encrypted {
+                        ui.send(|m| m.call = Some(rtc::CallState { status: "Calls need an encrypted room".into(), ended: true, ..Default::default() }));
+                    } else {
+                        let sfu = std::env::var("MASER_SFU").unwrap_or_else(|_| "127.0.0.1:4433".into());
+                        let ui2 = ui.clone();
+                        s.call = Some(rtc::start(s.client.clone(), id.to_string(), sfu, Arc::new(move |state| ui2.send(move |m| m.call = Some(state)))));
+                    }
+                }
+                Cmd::Hangup => if let Some(s) = &mut sdk { s.call = None; },
+                Cmd::Mute(muted) => if let Some(c) = sdk.as_ref().and_then(|s| s.call.as_ref()) { c.set_muted(muted); },
                 Cmd::Open(id) => if let Some(s) = &mut sdk {
                     // Sliding sync sends one event per room until the room is subscribed to.
                     s.sync.room_list_service().set_room_subscriptions(&[&id]).await;
@@ -1855,8 +1921,7 @@ async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                         let path = std::env::temp_dir().join("maser").join(name);
                         let _ = std::fs::create_dir_all(path.parent().unwrap());
                         if std::fs::write(&path, bytes).is_ok() {
-                            let opener = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
-                            let _ = std::process::Command::new(opener).arg(&path).spawn();
+                            open_external(&path.to_string_lossy());
                         }
                     });
                 },
@@ -1972,8 +2037,9 @@ fn bold(text: impl Into<String>) -> RichText { RichText::new(text).family(bold_f
 /// Light, with "bold" then aliasing the proportional chain.
 fn install_fonts(ctx: &egui::Context) {
     use egui::epaint::text::{FontInsert, FontPriority, InsertFontFamily, FontData};
-    let home = std::env::var("HOME").unwrap_or_default();
-    let dirs = [format!("{home}/Library/Fonts"), "/Library/Fonts".into(), format!("{home}/.local/share/fonts"), "/usr/share/fonts/truetype/inter".into(), "/usr/share/fonts/TTF".into()];
+    let home = std::env::home_dir().unwrap_or_default().to_string_lossy().into_owned();
+    let dirs = [format!("{home}/Library/Fonts"), "/Library/Fonts".into(), format!("{home}/.local/share/fonts"), "/usr/share/fonts/truetype/inter".into(), "/usr/share/fonts/TTF".into(),
+        format!("{home}/AppData/Local/Microsoft/Windows/Fonts"), "C:/Windows/Fonts".into()];
     let find = |names: &[&str]| dirs.iter().flat_map(|d| names.iter().map(move |n| format!("{d}/{n}"))).find_map(|p| std::fs::read(p).ok());
     let mut defs = egui::FontDefinitions::default();
     let bold = find(&["Inter_700Bold.ttf", "Inter-Bold.ttf", "Inter-Bold.otf"]);

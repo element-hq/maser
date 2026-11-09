@@ -67,6 +67,7 @@ the kit stopped pulling in C++ unwinding via FreeType); nightly has 1 KB.
   pickers, menus, file browser code paths).
 
 | 2026-11-08 | egui branch: eframe 0.37 glow + accesskit + system_fonts, same SDK | 11,630 KB stable | main at the same commit: 10,072 KB |
+| 2026-11-09 | egui + walkers (locations, +285 KB) + MatrixRTC voice calls (matrix-rust-rtc, csfu-client, wtransport/quinn, libopus, cpal) | 14,250 KB | calling costs about 2.3 MB; matrix-rtc's matrix-sdk pin patched to no default features (aws-lc-rs, sqlite would have added more) |
 
 ### egui branch memory (release, local Synapse, room open, 10 s after launch, `footprint`)
 
