@@ -54,6 +54,10 @@ futures-core = "0.3"
 cpal = "0.15"
 # matrix-rust-rtc logs through `log`; MASER_TRACE prints its warnings.
 log = "0.4"
+# VP8 via the system libvpx (`brew install libvpx`); `generate` runs bindgen (no pregenerated bindings for 1.17).
+env-libvpx-sys = { version = "5", features = ["generate"] }
+# Camera capture (AVFoundation on macOS).
+nokhwa = { version = "0.10", default-features = false, features = ["input-avfoundation"] }
 
 # Mirror the SDK workspace's patches so the dependency graph resolves identically.
 [patch."https://github.com/ruma/ruma"]

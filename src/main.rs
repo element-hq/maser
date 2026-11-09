@@ -242,6 +242,8 @@ enum Cmd {
     Call(OwnedRoomId),
     Hangup,
     Mute(bool),
+    /// Camera off (true) or on.
+    Video(bool),
 }
 
 type Flow = Arc<std::sync::Mutex<(Option<VerificationRequest>, Option<SasVerification>)>>;
@@ -352,8 +354,11 @@ struct Maser {
     /// `--screenshot path`: capture after `shot_wait` seconds and exit (smoke test).
     shot: Option<(String, std::time::Instant, f64)>,
     shot_n: u32,
-    /// The voice call we are in (or that just ended, until dismissed).
+    /// The call we are in (or that just ended, until dismissed).
     call: Option<rtc::CallState>,
+    /// Latest video frame per tile ("you" = our preview, else member id) and its texture.
+    call_frames: HashMap<String, Arc<egui::ColorImage>>,
+    call_tex: HashMap<String, (egui::TextureHandle, usize)>,
 }
 
 impl Maser {
@@ -361,7 +366,7 @@ impl Maser {
         Maser {
             tx, rx, logged_in: false, restoring: data_dir().join("session.json").exists(),
             restore_room: std::fs::read_to_string(data_dir().join("last_room")).ok().and_then(|s| s.trim().parse().ok()), layout: Persisted::default(), seen: Persisted::default(), layout_dirty: None, probed: None, verified: None, verify: Verify::Idle, recovery_key: String::new(), verify_later: false, hairline: 0.0, hs: std::env::var("MASER_HS").unwrap_or_default(), status: String::new(), user: String::new(), pass: String::new(),
-            rooms: vec![], selected: None, items: vec![], draft: String::new(), images: HashMap::new(), textures: HashMap::new(), lightbox: None, tiles: None, map_mem: walkers::MapMemory::default(), inject_scroll: None, pad: 0.0, icons: HashMap::new(), member_filter: String::new(), switcher: None, call: None,
+            rooms: vec![], selected: None, items: vec![], draft: String::new(), images: HashMap::new(), textures: HashMap::new(), lightbox: None, tiles: None, map_mem: walkers::MapMemory::default(), inject_scroll: None, pad: 0.0, icons: HashMap::new(), member_filter: String::new(), switcher: None, call: None, call_frames: HashMap::new(), call_tex: HashMap::new(),
             topic: None, topic_open: false, panel: Panel::None, members: vec![], shown: WINDOW, rescroll: 0, last: None, anchor: None,
             set_offset: None, last_off: 0.0, paginating: false, at_start: false, shot: None, shot_n: 0,
         }
@@ -493,6 +498,7 @@ impl Maser {
                 "close" => include_bytes!("../assets/icons/close.png"),
                 "back" => include_bytes!("../assets/icons/chevron-left.png"),
                 "members" => include_bytes!("../assets/icons/user-profile.png"),
+                "video-call" => include_bytes!("../assets/icons/video-call.png"),
                 _ => include_bytes!("../assets/icons/send-solid.png"),
             };
             let img = image::load_from_memory(png).expect("icon").to_rgba8();
@@ -523,10 +529,11 @@ impl Maser {
         self.send(Cmd::Call(id));
     }
 
-    /// The call strip under the room header: status, who is in, mute and hang up.
+    /// The call strip under the room header: status, who is in, video tiles, mute and hang up.
     fn call_bar(&mut self, ui: &mut egui::Ui) {
-        let Some(call) = self.call.clone() else { return };
-        egui::Panel::top("call").frame(egui::Frame::NONE.inner_margin(8).fill(c(0x26282d))).show_separator_line(false).show(ui, |ui| {
+        let Some(call) = self.call.clone() else { self.call_frames.clear(); self.call_tex.clear(); return };
+        // Resizable at its bottom edge; the tiles fill whatever height it has.
+        let panel = egui::Panel::top("call").resizable(true).default_size(320.0).min_size(60.0).frame(egui::Frame::NONE.inner_margin(8).fill(c(0x26282d))).show_separator_line(false).show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label(bold(&call.status));
                 if !call.participants.is_empty() { ui.label(RichText::new(call.participants.join(", ")).color(c(TEXT_SECONDARY))); }
@@ -536,10 +543,50 @@ impl Maser {
                     } else {
                         if ui.button("Hang up").clicked() { self.send(Cmd::Hangup); self.call = None; }
                         if ui.button(if call.muted { "Unmute" } else { "Mute" }).clicked() { self.send(Cmd::Mute(!call.muted)); if let Some(c) = &mut self.call { c.muted = !call.muted; } }
+                        if ui.button(if call.video_muted { "Video on" } else { "Video off" }).clicked() { self.send(Cmd::Video(!call.video_muted)); if let Some(c) = &mut self.call { c.video_muted = !call.video_muted; } }
                     }
                 });
             });
+            // The panel is as tall as its content, so claim the height it was given (its default,
+            // or where the handle was dragged to) whether or not tiles fill it yet.
+            let fill = |ui: &mut egui::Ui| { ui.allocate_space(ui.available_size()); };
+            if call.ended || self.call_frames.is_empty() { return fill(ui) }
+            // Tiles: our preview first, then peers, in the grid whose tiles come out widest for the
+            // space (every column count tried, aspect kept); textures re-upload when a frame landed.
+            let mut ids: Vec<String> = self.call_frames.keys().cloned().collect();
+            ids.sort_by_key(|id| (id != "you", id.clone()));
+            let (n, gap, label_h) = (ids.len(), 8.0, 16.0);
+            let aspect = { let s = self.call_frames[&ids[0]].size; s[0] as f32 / s[1].max(1) as f32 };
+            let avail = ui.available_size();
+            let (mut cols, mut tw) = (1, 0.0f32);
+            for cands in 1..=n {
+                let rows = n.div_ceil(cands) as f32;
+                let w = ((avail.x - gap * (cands - 1) as f32) / cands as f32).min((avail.y - (label_h + gap) * rows) / rows * aspect);
+                if w > tw { (cols, tw) = (cands, w); }
+            }
+            let th = tw / aspect;
+            let grid_w = cols as f32 * tw + gap * (cols - 1) as f32;
+            for row in ids.chunks(cols) {
+                ui.horizontal(|ui| {
+                    ui.add_space(((avail.x - grid_w) / 2.0).max(0.0));
+                    for id in row {
+                        let img = self.call_frames[id].clone();
+                        let stamp = Arc::as_ptr(&img) as usize;
+                        let tex = self.call_tex.entry(id.clone()).or_insert_with(|| (ui.ctx().load_texture(format!("call:{id}"), (*img).clone(), egui::TextureOptions::LINEAR), stamp));
+                        if tex.1 != stamp { tex.0.set((*img).clone(), egui::TextureOptions::LINEAR); tex.1 = stamp; }
+                        ui.vertical(|ui| {
+                            ui.set_width(tw);
+                            ui.add(egui::Image::from_texture((tex.0.id(), Vec2::new(tw, th))).corner_radius(6.0));
+                            ui.add(Label::new(RichText::new(if id == "you" { "you" } else { id.rsplit_once(':').map_or(id.as_str(), |(u, _)| u) }).size(11.0).color(c(TEXT_SECONDARY))).truncate());
+                        });
+                    }
+                });
+            }
+            ui.ctx().request_repaint_after(Duration::from_millis(66)); // frames arrive off the UI thread
+            fill(ui);
         });
+        // The timeline now starts under the call panel: the stuck day pill straddles that edge.
+        self.hairline = panel.response.rect.bottom();
     }
 
     fn tex(&mut self, ctx: &egui::Context, key: &str) -> Option<(egui::TextureId, Vec2)> {
@@ -817,7 +864,7 @@ impl Maser {
                     if self.icon_button(ui, "members").clicked() && let Some(id) = self.selected.clone() {
                         self.panel = if self.panel == Panel::None { self.send(Cmd::Members(id)); Panel::Members } else { Panel::None };
                     }
-                    if room.is_some() && self.call.as_ref().is_none_or(|c| c.ended) && ui.button("Call").clicked() && let Some(id) = self.selected.clone() { self.call(id); }
+                    if room.is_some() && self.call.as_ref().is_none_or(|c| c.ended) && self.icon_button(ui, "video-call").clicked() && let Some(id) = self.selected.clone() { self.call(id); }
                 });
         }));
         self.call_bar(ui);
@@ -1269,6 +1316,7 @@ impl eframe::App for Maser {
                     Some(("say", text)) => { self.draft = text.replace('_', " "); self.send_draft(); },
                     None if k == "call" => if let Some(id) = self.selected.clone() { self.call(id); },
                     None if k == "hangup" => self.send(Cmd::Hangup),
+                    None if k == "video" => { let m = !self.call.as_ref().is_some_and(|c| c.video_muted); if let Some(c) = &mut self.call { c.video_muted = m; } self.send(Cmd::Video(m)); },
                     None if k == "mute" => { let m = !self.call.as_ref().is_some_and(|c| c.muted); if let Some(c) = &mut self.call { c.muted = m; } self.send(Cmd::Mute(m)); },
                     None if k == "map" => if let Some(i) = self.items.iter().rev().find(|i| matches!(&i.kind, Kind::Msg { loc: Some(_), .. })) { self.lightbox = Some(Lightbox::Map(i.id.clone())); },
                     // Right panel width, as a separator drag would set it: the timeline rewraps.
@@ -1837,11 +1885,16 @@ async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                     } else {
                         let sfu = std::env::var("MASER_SFU").unwrap_or_else(|_| "127.0.0.1:4433".into());
                         let ui2 = ui.clone();
-                        s.call = Some(rtc::start(s.client.clone(), id.to_string(), sfu, Arc::new(move |state| ui2.send(move |m| m.call = Some(state)))));
+                        s.call = Some(rtc::start(s.client.clone(), id.to_string(), sfu, Arc::new(move |up| match up {
+                            rtc::Up::State(state) => ui2.send(move |m| { if state.ended { m.call_frames.clear(); } m.call = Some(state); }),
+                            rtc::Up::Frame(id, Some(img)) => ui2.send(move |m| { m.call_frames.insert(id, img); }),
+                            rtc::Up::Frame(id, None) => ui2.send(move |m| { m.call_frames.remove(&id); }),
+                        })));
                     }
                 }
                 Cmd::Hangup => if let Some(s) = &mut sdk { s.call = None; },
                 Cmd::Mute(muted) => if let Some(c) = sdk.as_ref().and_then(|s| s.call.as_ref()) { c.set_muted(muted); },
+                Cmd::Video(muted) => if let Some(c) = sdk.as_ref().and_then(|s| s.call.as_ref()) { c.set_video_muted(muted); },
                 Cmd::Open(id) => if let Some(s) = &mut sdk {
                     // Sliding sync sends one event per room until the room is subscribed to.
                     s.sync.room_list_service().set_room_subscriptions(&[&id]).await;

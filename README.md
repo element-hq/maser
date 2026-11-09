@@ -133,14 +133,21 @@ our SFU from the one their membership names. A peer is subscribable once its key
 addresses are `HKDF(key, rtc_backend_identity, label)`, so one reconcile loop joins the key ring
 and the membership list, watches each peer's root for its track list, and subscribes `m.audio`.
 Audio is cpal (default devices, resampled to 48 kHz mono, 20 ms Opus frames two to a payload,
-peers mixed with a 40 ms jitter floor). Memberships use the pre-sticky room-state format
+peers mixed with a 120 ms jitter floor). Video is VP8 through the system libvpx (`brew install
+libvpx`; `env-libvpx-sys` with `generate`, so bindgen runs at build time), one 640x360 layer at
+15 fps on the `m.video` track with csfu's payload framing, sequence reordering and keyframe
+requests on the way in; the camera is nokhwa (AVFoundation, downscaled by an integer factor),
+`MASER_TONE` substitutes a moving test card. Tiles sit under the call strip; "Video off" mutes
+the track (peers see the flag). The SFU link is WebTransport, falling back to the server's
+WebSocket endpoint on the same port when QUIC cannot connect within 5 s (`MASER_FORCE_WS=1`
+forces it); csfu-client carries a local commit for the WebSocket client link. Memberships use the pre-sticky room-state format
 (`org.matrix.msc3401.call.member`): the MSC4354 sticky format needs `msc4354_enabled` on Synapse,
 which the test server lacks. matrix-rust-rtc carries three local commits: no LiveKit token
 override (needs a newer ruma), `JoinTransport::Custom` to publish an untyped transport, and the
 room-state dialect offering a non-LiveKit focus verbatim. Calls need an encrypted room (keys are
-only exchanged there) and a key sender whose device is cross-signed (the core's default). Audio
-only, no key-rotation aliasing, no reconnect beyond the engine's, no active-speaker levels. Hook
-steps `call`, `mute`, `hangup`.
+only exchanged there) and a key sender whose device is cross-signed (the core's default). No
+simulcast, screen share or key-rotation aliasing, no reconnect beyond the engine's, no
+active-speaker levels. Hook steps `call`, `mute`, `video`, `hangup`, `sleep:<secs>`.
 Key backup: the client is built with `BackupDownloadStrategy::AfterDecryptionFailure` (the SDK
 default is `Manual`, under which recovery restores the backup key but no event ever asks the
 backup for anything). Each undecryptable event then triggers one key download; the event cache's
