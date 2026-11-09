@@ -36,6 +36,21 @@ futures-util = { version = "0.3", default-features = false }
 walkers = { version = "0.65", default-features = false }
 tracing = { version = "0.1", features = ["release_max_level_off"] }
 
+# MatrixRTC calling. Signalling: matrix-rust-rtc (../matrix-rust-rtc, local commits: no LiveKit
+# token override, JoinTransport::Custom); it pins matrix-sdk by git rev, patched below onto the
+# E2EE and Opus (`codecs` links the system libopus: `brew install opus`).
+matrix-rtc-core = { path = "../matrix-rust-rtc/crates/matrix-rtc-core" }
+matrix-rtc-call = { path = "../matrix-rust-rtc/crates/matrix-rtc-call" }
+matrix-rtc-matrix-sdk = { path = "../matrix-rust-rtc/crates/matrix-rtc-matrix-sdk" }
+matrix-rtc-transport = { path = "../matrix-rust-rtc/crates/matrix-rtc-transport" }
+matrix-rtc-call-sdk = { path = "../matrix-rust-rtc/crates/matrix-rtc-call-sdk", default-features = false }
+async-trait = "0.1"
+futures-core = "0.3"
+# Microphone capture and playback.
+cpal = "0.15"
+# matrix-rust-rtc logs through `log`; MASER_TRACE prints its warnings.
+log = "0.4"
+
 # Mirror the SDK workspace's patches so the dependency graph resolves identically.
 [patch."https://github.com/ruma/ruma"]
 ruma = { path = "../ruma/crates/ruma" }
@@ -45,6 +60,12 @@ ruma-client-api = { path = "../ruma/crates/ruma-client-api" }
 ruma-html = { path = "../ruma/crates/ruma-html" }
 ruma-identifiers-validation = { path = "../ruma/crates/ruma-identifiers-validation" }
 ruma-macros = { path = "../ruma/crates/ruma-macros" }
+
+# matrix-rust-rtc names matrix-sdk by git rev; resolve it to the sibling checkout.
+[patch."https://github.com/matrix-org/matrix-rust-sdk"]
+matrix-sdk = { path = "../matrix-rust-sdk/crates/matrix-sdk" }
+matrix-sdk-base = { path = "../matrix-rust-sdk/crates/matrix-sdk-base" }
+matrix-sdk-ui = { path = "../matrix-rust-sdk/crates/matrix-sdk-ui" }
 
 [patch.crates-io]
 const_panic = { git = "https://github.com/jplatte/const_panic", rev = "e0b317a9a7bde2d48a7d15b6a60d70e4a41d3b5f" }
