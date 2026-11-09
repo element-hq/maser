@@ -1,4 +1,9 @@
 [env]
+# libvpx (VP8 for calls) linked statically from the vendored archive + headers, not a system lib.
+VPX_LIB_DIR = { value = "vendor/libvpx-1.17.0-macos-arm64/lib", relative = true }
+VPX_INCLUDE_DIR = { value = "vendor/libvpx-1.17.0-macos-arm64/include", relative = true }
+VPX_VERSION = "1.17.0"
+VPX_STATIC = "1"
 # Event types that get a real deserializer in ruma's Any*Event enums (see
 # ../ruma branch `laser`, ruma-macros). Everything else becomes `_Custom`.
 # Proc macros don't track env changes: after editing, `cargo clean -p ruma-events`.
