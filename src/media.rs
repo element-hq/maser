@@ -1,0 +1,251 @@
+//! Images, video thumbnails, maps, avatars and the lightbox.
+
+use super::*;
+
+/// "geo:lat,lon;u=35" -> (lat, lon).
+pub(crate) fn geo(uri: &str) -> Option<(f64, f64)> {
+    let (lat, lon) = uri.strip_prefix("geo:")?.split(';').next()?.split_once(',')?;
+    Some((lat.trim().parse().ok()?, lon.trim().parse().ok()?))
+}
+
+/// One tile source for every map; tiles are cached on disk per OSM's policy.
+pub(crate) fn tiles(ctx: &egui::Context) -> walkers::HttpTiles {
+    let opts = walkers::HttpOptions { cache: Some(data_dir().join("tiles")), user_agent: Some(walkers::HeaderValue::from_static("maser/0.1 (https://github.com/element-hq/maser)")), ..Default::default() };
+    walkers::HttpTiles::with_options(walkers::sources::OpenStreetMap, opts, ctx.clone())
+}
+
+/// A marker at `at`: accent for a static or live point, grey once a share has ended.
+/// Decode a local image with its EXIF orientation applied (phone photos are stored rotated).
+pub(crate) fn load_image(path: &std::path::Path) -> Option<image::DynamicImage> {
+    use image::ImageDecoder;
+    let mut dec = image::ImageReader::open(path).ok()?.with_guessed_format().ok()?.into_decoder().ok()?;
+    let o = dec.orientation().ok();
+    let mut img = image::DynamicImage::from_decoder(dec).ok()?;
+    if let Some(o) = o { img.apply_orientation(o); }
+    Some(img)
+}
+
+/// Image info plus a JPEG thumbnail and blurhash for an outgoing image; None if it isn't a decodable image.
+pub(crate) fn thumbnail(path: &std::path::Path) -> Option<(matrix_sdk::attachment::BaseImageInfo, matrix_sdk::attachment::Thumbnail)> {
+    use matrix_sdk::attachment::{BaseImageInfo, Thumbnail};
+    let img = load_image(path)?;
+    let size = std::fs::metadata(path).ok().map(|m| m.len());
+    let (w, h) = (img.width(), img.height());
+    let t = if w > 800 || h > 800 { img.thumbnail(800, 800) } else { img };
+    let rgba = t.to_rgba8();
+    let blurhash = blurhash::encode(4, 3, rgba.width(), rgba.height(), &rgba).ok();
+    let mut data = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::ImageRgba8(rgba).to_rgb8().write_to(&mut data, image::ImageFormat::Jpeg).ok()?;
+    let data = data.into_inner();
+    let u = |n: u64| matrix_sdk::ruma::UInt::try_from(n).ok();
+    Some((BaseImageInfo { height: u(h.into()), width: u(w.into()), size: size.and_then(u), blurhash, is_animated: None },
+        Thumbnail { size: u(data.len() as u64)?, height: u(t.height().into())?, width: u(t.width().into())?, data, content_type: mime::IMAGE_JPEG }))
+}
+
+pub(crate) fn pin(p: &egui::Painter, at: egui::Pos2, live: Option<bool>) {
+    let fill = if live == Some(false) { c(TEXT_SECONDARY) } else { c(ACCENT) };
+    p.circle(at, 9.0, fill, Stroke::new(2.0, Color32::WHITE));
+    p.circle_filled(at, 3.0, Color32::WHITE);
+}
+
+/// OSM's attribution, bottom-right of a map.
+pub(crate) fn credit(p: &egui::Painter, rect: Rect) {
+    let galley = p.layout_no_wrap("© OpenStreetMap".to_owned(), FontId::proportional(9.0), Color32::from_gray(60));
+    let r = Rect::from_min_max(rect.right_bottom() - galley.size() - Vec2::new(6.0, 2.0), rect.right_bottom());
+    p.rect_filled(r, 0.0, Color32::from_white_alpha(200));
+    p.galley(r.min + Vec2::new(3.0, 1.0), galley, Color32::PLACEHOLDER);
+}
+
+impl Maser {
+    /// Preview a file before sending: decodes images for the thumbnail (synchronously; local files).
+    pub(crate) fn upload(&mut self, _id: OwnedRoomId, path: std::path::PathBuf) {
+        // ponytail: decodes on the UI thread; move to a task if huge files stall a frame.
+        if let Some(img) = load_image(&path) {
+            let rgba = img.thumbnail(512, 512).to_rgba8();
+            self.images.insert(format!("u:{}", path.display()), Arc::new(Image::from_rgba_unmultiplied([rgba.width() as usize, rgba.height() as usize], &rgba)));
+        }
+        self.lightbox = Some(Lightbox::Upload(path, String::new()));
+    }
+
+    /// Open the location picker at a fallback point; it jumps to the device's fix when one arrives.
+    pub(crate) fn pick(&mut self, lat: f64, lon: f64) {
+        let geo = self.geo.get_or_insert_with(geo::Geo::start);
+        let (lat, lon) = geo.get().unwrap_or((lat, lon));
+        self.map_mem = walkers::MapMemory::default();
+        let _ = self.map_mem.set_zoom(15.0);
+        self.lightbox = Some(Lightbox::Pick(lat, lon));
+    }
+
+    pub(crate) fn send_upload(&mut self) {
+        if let (Some(id), Some(Lightbox::Upload(path, caption))) = (self.selected.clone(), self.lightbox.take()) {
+            self.rescroll = 3;
+            self.send(Cmd::Attach(id, path, caption));
+        }
+    }
+
+    pub(crate) fn tex(&mut self, ctx: &egui::Context, key: &str) -> Option<(egui::TextureId, Vec2)> {
+        if let Some(t) = self.textures.get(key) { return Some((t.id(), t.size_vec2())); }
+        let img = self.images.get(key)?.clone();
+        let t = ctx.load_texture(key, (*img).clone(), egui::TextureOptions::LINEAR);
+        let out = (t.id(), t.size_vec2());
+        self.textures.insert(key.to_owned(), t);
+        Some(out)
+    }
+
+    /// Open the viewer on an original, fetching it if needed.
+    pub(crate) fn open_lightbox(&mut self, key: &str, source: MediaSource) {
+        self.lightbox = Some(Lightbox::Image(key.to_owned()));
+        if !self.images.contains_key(&format!("f:{key}")) { self.send(Cmd::Fetch(key.to_owned(), source)); }
+    }
+
+    /// Thumbnail (or blurhash, or grey) fitted into 800x600 and the column; click opens the viewer.
+    pub(crate) fn media(&mut self, ui: &mut egui::Ui, m: &Media) {
+        let (w, h) = if m.w > 0 && m.h > 0 { (m.w as f32, m.h as f32) } else { (800.0, 600.0) };
+        let s = (800.0 / w).min(600.0 / h).min(ui.available_width() / w).min(1.0);
+        let (rect, resp) = ui.allocate_exact_size(Vec2::new(w * s, h * s), Sense::click());
+        let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+        let thumb = self.tex(ui.ctx(), &format!("t:{}", m.key));
+        let tex = thumb.or_else(|| {
+            let hash = m.blurhash.as_ref()?;
+            let key = format!("b:{hash}");
+            if !self.images.contains_key(&key) {
+                let px = blurhash::decode(hash, 32, 32, 1.0).ok()?;
+                self.images.insert(key.clone(), Arc::new(Image::from_rgba_unmultiplied([32, 32], &px)));
+            }
+            self.tex(ui.ctx(), &key)
+        });
+        match tex {
+            // The thumbnail keeps its own aspect inside the box (info can be wrong or missing).
+            Some((t, size)) if thumb.is_some() => { let k = (rect.width() / size.x).min(rect.height() / size.y); ui.painter().image(t, Rect::from_center_size(rect.center(), size * k), uv, Color32::WHITE); }
+            Some((t, _)) => { ui.painter().image(t, rect, uv, Color32::WHITE); }
+            None => { ui.painter().rect_filled(rect, 4.0, Color32::from_white_alpha(16)); }
+        }
+        if m.video {
+            ui.painter().circle_filled(rect.center(), 24.0, Color32::from_black_alpha(160));
+            ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, "▶", FontId::proportional(22.0), Color32::WHITE);
+        }
+        if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+            if m.video { self.send(Cmd::OpenExternal(m.source.clone(), m.name.clone())); } else { self.open_lightbox(&m.key, m.source.clone()); }
+        }
+    }
+
+    /// A fixed, non-interactive map around the point with a marker and a live/ended badge; click
+    /// opens the map lightbox on this item (which re-reads the item, so live updates show).
+    pub(crate) fn map_thumb(&mut self, ui: &mut egui::Ui, l: &Loc, id: &str) {
+        let size = Vec2::new(ui.available_width().min(320.0), 180.0);
+        let pos = walkers::lat_lon(l.lat, l.lon);
+        let tiles = self.tiles.get_or_insert_with(|| tiles(ui.ctx()));
+        let mut mem = walkers::MapMemory::default();
+        let _ = mem.set_zoom(15.0);
+        let clicked = ui.allocate_ui(size, |ui| {
+            walkers::Map::new(Some(tiles), &mut mem, pos).zoom_gesture(false).panning(false).double_click_to_zoom(false).double_click_to_zoom_out(false).show(ui, |ui, r, proj, _| {
+                let p = ui.painter();
+                pin(p, proj.project(pos).to_pos2(), l.live);
+                credit(p, r.rect);
+                if let Some(live) = l.live {
+                    let (text, fill) = if live { ("LIVE", c(ACCENT)) } else { ("ENDED", c(TEXT_SECONDARY)) };
+                    let galley = p.layout_no_wrap(text.to_owned(), FontId::new(10.0, bold_family()), Color32::WHITE);
+                    let b = Rect::from_min_size(r.rect.min + Vec2::splat(8.0), galley.size() + Vec2::new(10.0, 4.0));
+                    p.rect_filled(b, 4.0, fill);
+                    p.galley(b.min + Vec2::new(5.0, 2.0), galley, Color32::PLACEHOLDER);
+                }
+                if r.hovered() { ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
+                r.clicked()
+            }).inner
+        }).inner;
+        if clicked {
+            self.map_mem = walkers::MapMemory::default();
+            let _ = self.map_mem.set_zoom(15.0);
+            self.lightbox = Some(Lightbox::Map(id.to_owned()));
+        }
+    }
+
+    /// Full-window viewer: the original if loaded, else the thumbnail plus a spinner. Esc or click closes.
+    pub(crate) fn lightbox(&mut self, ctx: &egui::Context) {
+        // Picker: follow the device fix until the user drags the map (then it is detached).
+        if let Some(Lightbox::Pick(lat, lon)) = &mut self.lightbox && self.map_mem.detached().is_none() {
+            if let Some((a, o)) = self.geo.as_ref().and_then(|g| g.get()) { (*lat, *lon) = (a, o); } else { ctx.request_repaint_after(Duration::from_millis(500)); }
+        }
+        let Some(lb) = self.lightbox.clone() else { return };
+        // Image: the original if loaded, else the thumbnail plus a spinner. Map: a pannable map
+        // that follows the point, so a live share keeps moving while it is open.
+        let (full, tex, loc) = match &lb {
+            Lightbox::Image(key) => { let full = self.tex(ctx, &format!("f:{key}")); (full, full.or_else(|| self.tex(ctx, &format!("t:{key}"))), None) }
+            Lightbox::Map(id) => (None, None, self.items.iter().find(|i| i.id == *id).and_then(|i| if let Kind::Msg { loc, .. } = &i.kind { loc.clone() } else { None })),
+            Lightbox::Pick(lat, lon) => (None, None, Some(Loc { lat: *lat, lon: *lon, live: None })),
+            Lightbox::Upload(path, _) => (None, self.tex(ctx, &format!("u:{}", path.display())), None),
+        };
+        let pick = matches!(lb, Lightbox::Pick(..));
+        let screen = ctx.content_rect();
+        let clicked = egui::Area::new(egui::Id::new("lightbox")).order(egui::Order::Foreground).fixed_pos(screen.min).show(ctx, |ui| {
+            let (rect, resp) = ui.allocate_exact_size(screen.size(), Sense::click());
+            ui.painter().rect_filled(rect, 0.0, Color32::from_black_alpha(235));
+            let inner = rect.shrink(24.0);
+            // Upload: the preview sits above a caption row with Cancel / Send.
+            let upload = matches!(lb, Lightbox::Upload(..));
+            let inner = if upload || pick { Rect::from_min_max(inner.min, pos2(inner.max.x, inner.max.y - 56.0)) } else { inner };
+            if let Some((t, size)) = tex {
+                let s = (inner.width() / size.x).min(inner.height() / size.y).min(if full.is_some() || upload { f32::INFINITY } else { 1.0 });
+                let r = egui::Rect::from_center_size(inner.center(), size * s);
+                ui.painter().image(t, r, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::WHITE);
+            }
+            if let Some(l) = &loc {
+                let pos = walkers::lat_lon(l.lat, l.lon);
+                let tiles = self.tiles.get_or_insert_with(|| tiles(ui.ctx()));
+                ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
+                    walkers::Map::new(Some(tiles), &mut self.map_mem, pos).show(ui, |ui, r, proj, _| {
+                        // Picking: the pin sits at the centre and the map moves under it.
+                        pin(ui.painter(), if pick { r.rect.center() } else { proj.project(pos).to_pos2() }, l.live);
+                        credit(ui.painter(), r.rect);
+                    });
+                });
+                if pick {
+                    let b = ui.put(Rect::from_center_size(pos2(inner.center().x, inner.max.y + 28.0), Vec2::new(180.0, 32.0)), egui::Button::new(RichText::new("Share this location").color(Color32::WHITE)).fill(c(ACCENT)));
+                    if b.clicked() && let Some(id) = self.selected.clone() {
+                        let at = self.map_mem.detached().unwrap_or(pos);
+                        self.send(Cmd::Location(id, at.y(), at.x()));
+                        self.lightbox = None;
+                    }
+                }
+            } else if matches!(lb, Lightbox::Image(_)) && full.is_none() { ui.put(egui::Rect::from_center_size(inner.center(), Vec2::splat(32.0)), egui::Spinner::new()); }
+            if let Lightbox::Upload(path, _) = &lb {
+                let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                if tex.is_none() { ui.put(Rect::from_center_size(inner.center(), Vec2::new(inner.width(), 24.0)), Label::new(RichText::new(&name).color(Color32::WHITE).size(16.0))); }
+                let row = Rect::from_min_max(pos2(inner.min.x, inner.max.y + 12.0), pos2(inner.max.x, inner.max.y + 44.0));
+                let mut send = false;
+                let mut caption = if let Some(Lightbox::Upload(_, c)) = &self.lightbox { c.clone() } else { String::new() };
+                ui.scope_builder(egui::UiBuilder::new().max_rect(row), |ui| ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    send |= ui.add(egui::Button::new(RichText::new("Send").color(Color32::WHITE)).fill(c(ACCENT))).clicked();
+                    if ui.button("Cancel").clicked() { self.lightbox = None; }
+                    let edit = ui.add(TextEdit::singleline(&mut caption).margin(egui::Margin::symmetric(8, 6)).hint_text(format!("Caption for {name}…")).desired_width(ui.available_width()));
+                    if !edit.has_focus() && !send && ui.ctx().memory(|m| m.focused().is_none()) { edit.request_focus(); }
+                    send |= edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                }));
+                if let Some(Lightbox::Upload(_, c)) = &mut self.lightbox { *c = caption; }
+                if send { self.send_upload(); }
+            }
+            resp.clicked()
+        }).inner;
+        if clicked || ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) { self.lightbox = None; }
+    }
+
+    /// A Compound avatar: the thumbnail if we have it, else the initial on a decorative colour.
+    pub(crate) fn avatar(&mut self, ui: &mut egui::Ui, uri: Option<&OwnedMxcUri>, id: &str, name: &str, size: f32) -> egui::Response {
+        let (rect, resp) = ui.allocate_exact_size(Vec2::splat(size), Sense::click());
+        if let Some((tex, _)) = uri.and_then(|u| self.tex(ui.ctx(), u.as_str())) {
+            ui.painter().image(tex, rect, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::WHITE);
+        } else {
+            let (bg, fg) = decorative(id);
+            ui.painter().circle_filled(rect.center(), size / 2.0, c(bg));
+            let initial = name.trim_start_matches(['@', '#', '!']).chars().next().map(|ch| ch.to_uppercase().to_string()).unwrap_or_default();
+            ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, initial, FontId::proportional(size * 0.4), c(fg));
+        }
+        resp
+    }
+
+    pub(crate) fn member_avatar(&mut self, ui: &mut egui::Ui, m: &Member, size: f32) {
+        if self.avatar(ui, m.avatar.as_ref(), &m.id, &m.name, size).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+            self.panel = Panel::Member(m.clone());
+        }
+    }
+}

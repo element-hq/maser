@@ -1,0 +1,291 @@
+//! The SDK thread's loop: commands from the UI, timeline diffs, the room-list poll.
+
+use super::*;
+
+pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
+    let set = |ui: &UiSender, f: fn(&mut Maser, String), s: String| {
+        ui.send(move |m| { f(m, s); });
+    };
+    let session_file = data_dir().join("session.json");
+    let mut sdk: Option<Sdk> = None;
+    let (avatar_tx, mut avatar_rx) = tokio::sync::mpsc::unbounded_channel();
+
+    // Restore a saved session.
+    if let Ok(bytes) = std::fs::read(&session_file) {
+        let restored: anyhow_lite::Result<Sdk> = async {
+            let (hs, saved): (String, Saved) = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+            let client = build_client(&hs).await?;
+            match saved {
+                Saved::Matrix(s) => client.restore_session(s).await,
+                Saved::OAuth { client_id, user } => client.restore_session(OAuthSession { client_id: ClientId::new(client_id), user }).await,
+            }.map_err(|e| e.to_string())?;
+            Sdk::start(client, avatar_tx.clone(), ui.clone()).await
+        }.await;
+        match restored {
+            Ok(s) => { sdk = Some(s); ui.send(move |m| { m.logged_in = true; }); }
+            Err(e) => set(&ui, |m, s| { m.status = s; m.restoring = false; }, format!("Restore failed: {e}")),
+        }
+    }
+
+    // The timeline is live (Timeline::subscribe diffs); the room list is a 1 s poll + diff.
+    let mut tick = tokio::time::interval(Duration::from_secs(1));
+    loop {
+        let diffs = async {
+            match sdk.as_mut().and_then(|s| s.live.as_mut()) {
+                Some((_, stream, _)) => stream.next().await,
+                None => std::future::pending().await,
+            }
+        };
+        tokio::select! {
+            Some((key, img)) = avatar_rx.recv() => {
+                ui.send(move |m| { m.images.insert(key, img); });
+            },
+            Some(diffs) = diffs => if let Some(s) = &mut sdk && let Some((items, _, tl)) = &mut s.live {
+                if std::env::var_os("MASER_TRACE").is_some() { eprintln!("diffs: t {:.3} {}", t(), diffs.iter().map(|d| match d { VectorDiff::PushBack { .. } => "push".to_owned(), VectorDiff::Set { index, .. } => format!("set {index}"), VectorDiff::Remove { index } => format!("remove {index}"), VectorDiff::Insert { index, .. } => format!("insert {index}"), VectorDiff::Reset { values } => format!("reset {}", values.len()), VectorDiff::PushFront { .. } => "pushfront".into(), VectorDiff::Clear => "clear".into(), VectorDiff::Append { values } => format!("append {}", values.len()), _ => "other".into() }).collect::<Vec<_>>().join(" ")); }
+                for d in diffs { d.apply(items); }
+                if std::env::var_os("MASER_TRACE").is_some() { eprintln!("items: {}", items.iter().filter_map(|i| i.as_event()).map(|e| format!("{}{}", if e.is_local_echo() { "L:" } else { "" }, format!("{:?}", e.identifier()))).collect::<Vec<_>>().join(" ")); }
+                // The open room is read: a receipt on the newest event (no-op when unchanged).
+                let tl = tl.clone();
+                tokio::spawn(async move { let _ = tl.mark_as_read(matrix_sdk::ruma::api::client::receipt::create_receipt::v3::ReceiptType::Read).await; });
+                s.push_items(&ui);
+            },
+            Some(cmd) = rx.recv() => match cmd {
+                Cmd::Login { hs, user, pass } => {
+                    let r: anyhow_lite::Result<Sdk> = async {
+                        let client = build_client(&hs).await?;
+                        client.matrix_auth().login_username(&user, &pass).initial_device_display_name("maser").await.map_err(|e| e.to_string())?;
+                        if let Some(matrix_sdk::AuthSession::Matrix(s)) = client.session() {
+                            save_session(&session_file, &client, Saved::Matrix(s));
+                        }
+                        Sdk::start(client, avatar_tx.clone(), ui.clone()).await
+                    }.await;
+                    match r {
+                        Ok(s) => { sdk = Some(s); ui.send(move |m| { m.logged_in = true; m.pass.clear(); }); }
+                        Err(e) => set(&ui, |m, s| m.status = s, e),
+                    }
+                }
+                Cmd::Probe { hs } => {
+                    // A throwaway in-memory client: just the auth metadata discovery.
+                    let oidc = match Client::builder().server_name_or_homeserver_url(&hs).build().await {
+                        Ok(c) => c.oauth().server_metadata().await.is_ok(),
+                        Err(_) => false,
+                    };
+                    ui.send(move |m| if m.probed.as_ref().is_some_and(|(h, _)| *h == hs) { m.probed = Some((hs, oidc)); });
+                }
+                Cmd::Oidc { hs } => {
+                    let r: anyhow_lite::Result<Sdk> = async {
+                        let client = build_client(&hs).await?;
+                        oidc_login(&client).await?;
+                        let s = client.oauth().full_session().ok_or("no session after login")?;
+                        save_session(&session_file, &client, Saved::OAuth { client_id: s.client_id.to_string(), user: s.user });
+                        Sdk::start(client, avatar_tx.clone(), ui.clone()).await
+                    }.await;
+                    match r {
+                        Ok(s) => { sdk = Some(s); ui.send(move |m| { m.logged_in = true; }); }
+                        Err(e) => set(&ui, |m, s| m.status = s, e),
+                    }
+                }
+                Cmd::Call(id) => if let Some(s) = &mut sdk {
+                    let encrypted = match s.client.get_room(&id) {
+                        Some(r) => {
+                            let cached = r.latest_encryption_state().await.map(|e| e.is_encrypted()).unwrap_or(false);
+                            if std::env::var_os("MASER_TRACE").is_some() { eprintln!("call: t {:.3} encryption_state {:?}", t(), r.encryption_state()); }
+                            // The cached state only refetches while Unknown, so a room another client just
+                            // encrypted can still read NotEncrypted: ask the server for the state event.
+                            cached || {
+                                use matrix_sdk::ruma::{api::client::state::get_state_event_for_key, events::StateEventType};
+                                s.client.send(get_state_event_for_key::v3::Request::new(id.clone(), StateEventType::RoomEncryption, String::new())).await.is_ok()
+                            }
+                        }
+                        None => false,
+                    };
+                    if !encrypted {
+                        ui.send(|m| m.call = Some(rtc::CallState { status: "Calls need an encrypted room".into(), ended: true, ..Default::default() }));
+                    } else {
+                        let sfu = std::env::var("MASER_SFU").unwrap_or_else(|_| "cirrus.arasphere.net:4480".into());
+                        let ui2 = ui.clone();
+                        s.call = Some(rtc::start(s.client.clone(), id.to_string(), sfu, Arc::new(move |up| match up {
+                            rtc::Up::State(state) => ui2.send(move |m| { if state.ended { m.call_frames.clear(); } m.call = Some(state); }),
+                            rtc::Up::Frame(id, Some(img)) => ui2.send(move |m| { m.call_frames.insert(id, img); }),
+                            rtc::Up::Frame(id, None) => ui2.send(move |m| { m.call_frames.remove(&id); }),
+                        })));
+                    }
+                }
+                Cmd::Hangup => if let Some(s) = &mut sdk { s.call = None; },
+                Cmd::Quit(ack) => {
+                    if let Some(c) = sdk.as_mut().and_then(|s| s.call.take()) { c.hangup().await; }
+                    let _ = ack.send(());
+                }
+                Cmd::Mute(muted) => if let Some(c) = sdk.as_ref().and_then(|s| s.call.as_ref()) { c.set_muted(muted); },
+                Cmd::Video(muted) => if let Some(c) = sdk.as_ref().and_then(|s| s.call.as_ref()) { c.set_video_muted(muted); },
+                Cmd::Tile(member, w, h) => if let Some(c) = sdk.as_ref().and_then(|s| s.call.as_ref()) { c.set_tile(member, w, h); },
+                Cmd::Open(id) => if let Some(s) = &mut sdk {
+                    // Sliding sync sends one event per room until the room is subscribed to.
+                    s.sync.room_list_service().set_room_subscriptions(&[&id]).await;
+                    s.live = None;
+                    if let Some(tl) = s.timeline(&id).await {
+                        let (items, stream) = tl.subscribe().await;
+                        if std::env::var_os("MASER_TRACE").is_some() {
+                            for it in items.iter() { if let Some(e) = it.as_event() { eprintln!("item: t {:.3} {:?} {:?} utd {}", t(), e.event_id(), e.timestamp(), e.content().as_unable_to_decrypt().is_some()); } }
+                        }
+                        s.live = Some((items, Box::pin(stream), tl.clone()));
+                        // Paginated events only get sender names/avatars once the member list is known.
+                        let tl = tl.clone();
+                        tokio::spawn(async move { tl.fetch_members().await });
+                    }
+                    if let Some(room) = s.client.get_room(&id) {
+                        let topic = room_topic(&room).await;
+                        let id2 = id.clone();
+                        ui.send(move |m| { if m.selected.as_ref() == Some(&id2) { m.topic = topic; } });
+                    }
+                    s.push_items(&ui);
+                }
+                Cmd::Send(id, body) => if let Some(s) = &mut sdk && let Some(tl) = s.timeline(&id).await {
+                    let content = match body.strip_prefix("/me ") { Some(e) => RoomMessageEventContent::emote_plain(e), None => RoomMessageEventContent::text_plain(body) };
+                    let _ = tl.send(content.into()).await;
+                }
+                Cmd::Attach(id, path, caption) => if let Some(s) = &mut sdk && let Some(tl) = s.timeline(&id).await {
+                    let mime = mime_guess2::from_path(&path).first_or_octet_stream();
+                    let mut cfg = matrix_sdk_ui::timeline::AttachmentConfig::default();
+                    if !caption.trim().is_empty() { cfg.caption = Some(matrix_sdk::ruma::events::room::message::TextMessageEventContent::plain(caption)); }
+                    // Images: a JPEG thumbnail (<= 800 px) and a blurhash of it, both from a blocking decode.
+                    if let Some((info, thumb)) = tokio::task::spawn_blocking({ let path = path.clone(); move || thumbnail(&path) }).await.ok().flatten() {
+                        cfg.info = Some(matrix_sdk::attachment::AttachmentInfo::Image(info));
+                        cfg.thumbnail = Some(thumb);
+                    }
+                    // Off the loop: reading and storing the file can take a while for a big photo.
+                    let tl = tl.clone();
+                    tokio::spawn(async move { let _ = tl.send_attachment(path, mime, cfg).use_send_queue().await; });
+                }
+                Cmd::Location(id, lat, lon) => if let Some(s) = &mut sdk && let Some(tl) = s.timeline(&id).await {
+                    use matrix_sdk::ruma::events::room::message::{LocationMessageEventContent, MessageType};
+                    let geo = format!("geo:{lat:.6},{lon:.6}");
+                    let _ = tl.send(RoomMessageEventContent::new(MessageType::Location(LocationMessageEventContent::new(geo.clone(), geo))).into()).await;
+                }
+                Cmd::Paginate(id) => if let Some(s) = &mut sdk && let Some(tl) = s.timeline(&id).await {
+                    // Off the loop: a slow page must not hold up diffs and sends (no local echoes).
+                    let ui = ui.clone();
+                    tokio::spawn(async move {
+                    // An error is not "reached the start": leave at_start false so a scroll retries.
+                    let res = tl.paginate_backwards(40).await;
+                    if let Err(e) = &res { eprintln!("maser: paginate: {e}"); }
+                    ui.send(move |m| {
+                        if m.selected.as_ref() == Some(&id) {
+                            m.paginating = false; m.at_start = res.as_ref().is_ok_and(|&s| s);
+                            // A page of hidden events changes nothing on screen; let the scroll trigger
+                            // ask again. Not after an error, or a dead session would loop on the server.
+                            if res.is_ok() { m.anchor = None; }
+                        }
+                    });
+                    });
+                }
+                Cmd::React(room, item, key) => if let Some(s) = &mut sdk && let Some(tl) = s.timeline(&room).await {
+                    let id = match <&matrix_sdk::ruma::EventId>::try_from(item.as_str()) {
+                        Ok(ev) => TimelineEventItemId::EventId(ev.to_owned()),
+                        Err(_) => TimelineEventItemId::TransactionId(item.into()),
+                    };
+                    let _ = tl.toggle_reaction(&id, &key).await;
+                }
+                // Member list: ids only (one cheap store query); rows resolve their profile
+                // as they scroll into view. Sorted by id since names aren't known yet.
+                Cmd::Members(id) => if let Some(s) = &mut sdk {
+                    s.profiled.clear();
+                    let mut ids = s.client.state_store().get_user_ids(&id, RoomMemberships::JOIN).await.unwrap_or_default();
+                    ids.sort();
+                    let list: Vec<Member> = ids.into_iter().map(|u| Member { name: u.localpart().to_owned(), id: u.to_string(), avatar: None, resolved: false }).collect();
+                    ui.send(move |m| { if m.selected.as_ref() == Some(&id) { m.members = list; } });
+                }
+                Cmd::Profile(room, uid) => if let Some(s) = &mut sdk && s.profiled.insert(uid.clone()) && let Some(r) = s.client.get_room(&room) {
+                    let (name, avatar) = match r.get_member_no_sync(&uid).await {
+                        Ok(Some(m)) => (m.name().to_owned(), m.avatar_url().map(|u| u.to_owned())),
+                        _ => (uid.localpart().to_owned(), None),
+                    };
+                    s.fetch_avatar(avatar.as_ref());
+                    let id = uid.to_string();
+                    ui.send(move |m| {
+                        if m.selected.as_ref() != Some(&room) { return; }
+                        let resolved = Member { id: id.clone(), name, avatar, resolved: true };
+                        if let Ok(i) = m.members.binary_search_by(|x| x.id.cmp(&id)) { m.members[i] = resolved.clone(); }
+                        if matches!(&m.panel, Panel::Member(p) if p.id == id) { m.panel = Panel::Member(resolved); }
+                       
+                    });
+                }
+                Cmd::Avatar(uri) => if let Some(s) = &mut sdk { s.fetch_avatar(Some(&uri)); },
+                // ponytail: 4096 cap keeps textures under GPU limits; tile if anyone posts a 10k panorama.
+                Cmd::Fetch(key, source) => if let Some(s) = &mut sdk { s.fetch_media(format!("f:{key}"), source, MediaFormat::File, (4096, 4096)); },
+                Cmd::OpenExternal(source, name) => if let Some(s) = &sdk {
+                    let media = s.client.media();
+                    tokio::spawn(async move {
+                        let Ok(bytes) = media.get_media_content(&MediaRequestParameters { source, format: MediaFormat::File }, true).await else { return };
+                        let name: String = name.chars().filter(|c| !matches!(c, '/' | '\\')).collect();
+                        let path = std::env::temp_dir().join("maser").join(name);
+                        let _ = std::fs::create_dir_all(path.parent().unwrap());
+                        if std::fs::write(&path, bytes).is_ok() {
+                            open_external(&path.to_string_lossy());
+                        }
+                    });
+                },
+                Cmd::Recover(key) => if let Some(s) = &sdk {
+                    let (enc, ui) = (s.client.encryption(), ui.clone());
+                    tokio::spawn(async move {
+                        let v = match enc.recovery().recover(&key).await { Ok(()) => Verify::Done, Err(e) => Verify::Failed(format!("Recovery failed: {e}")) };
+                        ui.send(move |m| m.verify = v);
+                    });
+                },
+                Cmd::Verify => if let Some(s) = &sdk {
+                    let (client, ui, slot) = (s.client.clone(), ui.clone(), s.sas.clone());
+                    tokio::spawn(async move {
+                        let r: anyhow_lite::Result<VerificationRequest> = async {
+                            let me = client.user_id().ok_or("not logged in")?;
+                            let id = client.encryption().get_user_identity(me).await.map_err(|e| e.to_string())?.ok_or("This account has no cross-signing identity to verify against.")?;
+                            id.request_verification().await.map_err(|e| e.to_string())
+                        }.await;
+                        if std::env::var_os("MASER_TRACE").is_some() { eprintln!("verify: t {:.3} request {}", t(), match &r { Ok(r) => r.flow_id().to_owned(), Err(e) => e.clone() }); }
+                        match r { Ok(req) => verify_flow(req, ui, slot).await, Err(e) => ui.send(move |m| m.verify = Verify::Failed(e)) }
+                    });
+                },
+                Cmd::Sas(ok) => if let Some(s) = &sdk && let Some(sas) = s.sas.lock().unwrap().1.clone() {
+                    tokio::spawn(async move { let r = if ok { sas.confirm().await } else { sas.mismatch().await }; if std::env::var_os("MASER_TRACE").is_some() { eprintln!("verify: t {:.3} sas confirm {ok} -> {:?}", t(), r.err()); } });
+                },
+                Cmd::VerifyCancel => if let Some(s) = &sdk {
+                    let (req, sas) = std::mem::take(&mut *s.sas.lock().unwrap());
+                    tokio::spawn(async move { if let Some(sas) = sas { let _ = sas.cancel().await; } else if let Some(req) = req { let _ = req.cancel().await; } });
+                },
+                Cmd::Bootstrap(pw) => if let Some(s) = &sdk {
+                    let r: anyhow_lite::Result<String> = async {
+                        let enc = s.client.encryption();
+                        let user = s.client.user_id().ok_or("not logged in")?.to_owned();
+                        if let Err(e) = enc.bootstrap_cross_signing(None).await {
+                            let resp = e.as_uiaa_response().ok_or_else(|| e.to_string())?;
+                            let mut auth = uiaa::Password::new(user.into(), pw);
+                            auth.session = resp.session.clone();
+                            enc.bootstrap_cross_signing(Some(uiaa::AuthData::Password(auth))).await.map_err(|e| e.to_string())?;
+                        }
+                        enc.recovery().enable().await.map_err(|e| e.to_string())
+                    }.await;
+                    match r { Ok(key) => eprintln!("maser: recovery key {key}"), Err(e) => eprintln!("maser: bootstrap failed: {e}") }
+                },
+                Cmd::Logout => {
+                    if let Some(s) = sdk.take() {
+                        let _ = s.client.logout().await;
+                        let _ = s.sync.stop().await;
+                    }
+                    // Stores belong to that user: start the next login clean.
+                    let _ = std::fs::remove_dir_all(data_dir());
+                    ui.send(move |m| {
+                        let (tx, rx) = (m.tx.clone(), std::mem::replace(&mut m.rx, std::sync::mpsc::channel().1));
+                        *m = Maser { status: "Logged out".into(), ..Maser::fresh(tx, rx) };
+                       
+                    });
+                }
+            },
+            _ = tick.tick() => if let Some(s) = &mut sdk {
+                let rooms = s.rooms();
+                if rooms != s.last_rooms {
+                    s.last_rooms = rooms.clone();
+                    ui.send(move |m| { m.rooms = rooms; });
+                }
+            },
+        }
+    }
+}

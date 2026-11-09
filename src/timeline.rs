@@ -1,0 +1,210 @@
+//! The message timeline: rows, day pills and scroll anchoring.
+
+use super::*;
+
+/// Local calendar day (days from CE) of a timestamp and its separator label; the year only
+/// outside the current one.
+pub(crate) fn day_of(ts: u64) -> (i32, String) {
+    use chrono::{Datelike, TimeZone};
+    let Some(t) = chrono::Local.timestamp_millis_opt(ts as i64).single() else { return (0, String::new()) };
+    let label = if t.year() == chrono::Local::now().year() { t.format("%A, %-d %B") } else { t.format("%A, %-d %B %Y") };
+    (t.num_days_from_ce(), label.to_string())
+}
+
+pub(crate) const DAY_PILL: f32 = 24.0;
+
+/// Left margin of every timeline row: its hh:mm, shown while the row is hovered, always on the
+/// newest item.
+pub(crate) const GUTTER: f32 = 44.0;
+/// Element Web's group layout (EventTileView.module.css): body-md text on a 22 px line with
+/// 1 px above and 3 px below, so single lines pitch at 26 px and wrapped ones at 22 px.
+pub(crate) const BODY: f32 = 15.0;
+pub(crate) const LINE: f32 = 22.0;
+pub(crate) const LINE_PAD: (f32, f32) = (1.0, 3.0);
+
+/// `y`: centre of the row's first line; shown while the pointer is on that line's tile.
+pub(crate) fn stamp(ui: &egui::Ui, row: Rect, y: f32, ts: u64, always: bool) {
+    let full = Rect::from_min_max(pos2(ui.max_rect().left(), row.top()), pos2(ui.max_rect().right(), row.bottom()));
+    if always || ui.rect_contains_pointer(full) {
+        ui.painter().text(pos2(row.left(), y), egui::Align2::LEFT_CENTER, clock(ts), FontId::proportional(11.0), c(TEXT_DISABLED));
+    }
+}
+
+/// An in-flow day pill: a full-width band (so the stuck copy can take its place), 8 px margins.
+pub(crate) fn day_pill(ui: &mut egui::Ui, label: &str) -> Rect {
+    ui.add_space(8.0);
+    let (band, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), DAY_PILL), Sense::hover());
+    paint_day_pill(ui.painter(), band, label, 1.0);
+    ui.add_space(8.0);
+    band
+}
+
+pub(crate) fn paint_day_pill(p: &egui::Painter, band: Rect, label: &str, alpha: f32) {
+    let galley = p.layout_no_wrap(label.to_owned(), FontId::new(11.0, bold_family()), c(TEXT_SECONDARY).gamma_multiply(alpha));
+    let pill = Rect::from_center_size(band.center(), Vec2::new(galley.size().x + 24.0, DAY_PILL));
+    p.rect_filled(pill, DAY_PILL / 2.0, c(0x26282d).gamma_multiply(alpha)); // compound bg-subtle-secondary
+    p.galley(pill.center() - galley.size() / 2.0, galley, Color32::PLACEHOLDER);
+}
+
+impl Maser {
+    pub(crate) fn reactions(&mut self, ui: &mut egui::Ui, i: &Item) {
+        if i.reactions.is_empty() { return; }
+        let Some(room) = self.selected.clone() else { return };
+        ui.add_space(4.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.y = 4.0;
+            for (key, count, mine) in &i.reactions {
+                let chip = egui::Button::new(Text::plain(&format!("{key} {count}"), 12.0, ui.visuals().text_color()).job).corner_radius(10.0).selected(*mine);
+                if ui.add(chip).clicked() { self.send(Cmd::React(room.clone(), i.id.clone(), key.clone())); }
+            }
+        });
+        ui.add_space(4.0);
+    }
+
+    pub(crate) fn timeline(&mut self, ui: &mut egui::Ui) {
+        // A freshly opened room paints at the top until scroll_to_cursor lands next frame: hide it until then.
+        if self.rescroll > 0 { ui.set_invisible(); }
+        let mut sa = egui::ScrollArea::vertical().auto_shrink(false).stick_to_bottom(true).id_salt("timeline");
+        if let Some(off) = self.set_offset.take() { sa = sa.vertical_scroll_offset(off); }
+        let mut first = None;
+        let mut pills: Vec<(Rect, String)> = Vec::new();
+        let out = sa.show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            if let Some(d) = self.inject_scroll.take() { ui.scroll_with_delta(Vec2::new(0.0, d)); }
+            if self.pad > 0.0 { ui.add_space(self.pad); }
+            let items = self.items[self.items.len().saturating_sub(self.shown)..].to_vec();
+            first = items.first().map(|i| i.id.clone());
+            let mut prev: Option<(String, u64)> = None;
+            let mut run: Vec<(String, u64, bool)> = Vec::new();
+            let last_id = items.last().map(|i| i.id.clone());
+            let system = |ui: &mut egui::Ui, t: &str, ts: u64, last: bool| {
+                ui.add_space(LINE_PAD.0);
+                let row = ui.horizontal(|ui| { ui.add_space(GUTTER); ui.label(RichText::new(t).size(13.0).line_height(Some(LINE)).color(c(TEXT_SECONDARY))); }).response.rect;
+                ui.add_space(LINE_PAD.1);
+                stamp(ui, row, row.center().y, ts, last);
+            };
+            let flush = |ui: &mut egui::Ui, run: &mut Vec<(String, u64, bool)>| {
+                match run.len() { 0 => {}, 1..=3 => for (t, ts, last) in run.iter() { system(ui, t, *ts, *last) }, n => system(ui, &format!("{}, and {} more changes", run[0].0, n - 1), run[0].1, run[n - 1].2) }
+                run.clear();
+            };
+            // Day pills (laser's rule): above the first item of each day, and above the very first
+            // only once the room start is loaded, so a partial load doesn't begin with one.
+            let mut last_day: Option<i32> = None;
+            for i in &items {
+                let (d, label) = day_of(i.ts);
+                if last_day.is_some_and(|l| l != d) || (last_day.is_none() && self.at_start) {
+                    flush(ui, &mut run);
+                    pills.push((day_pill(ui, &label), label));
+                    prev = None;
+                }
+                last_day = Some(d);
+                let last = last_id.as_ref() == Some(&i.id);
+                if let Kind::State(t) = &i.kind { run.push((t.clone(), i.ts, last)); prev = None; continue; }
+                flush(ui, &mut run);
+                let Kind::Msg { body, html, media, loc, emote } = &i.kind else { continue };
+                let grouped = prev.as_ref().is_some_and(|(s, t)| *s == i.sender_id && i.ts.saturating_sub(*t) < 5 * 60_000);
+                prev = Some((i.sender_id.clone(), i.ts));
+                let colour = if i.local { c(TEXT_SECONDARY) } else { ui.visuals().text_color() };
+                let lead = if *emote { format!("* {} ", i.sender) } else { String::new() };
+                let text = if !*emote && media.is_none() && loc.is_none() && emoji_only(body) { Text::plain(body, 2.0 * BODY, colour) }
+                    else { match html { Some(h) => rich(h, &lead, BODY, colour), None => Text::plain(&format!("{lead}{body}"), BODY, colour) }.leading(LINE) };
+                // Element Web's group layout: 18 px above a new sender's name, the avatar 4 px higher.
+                if !grouped { ui.add_space(14.0); }
+                let row = ui.horizontal_top(|ui| {
+                    ui.add_space(GUTTER);
+                    if grouped {
+                        ui.add_space(32.0 + ui.spacing().item_spacing.x);
+                    } else {
+                        let who = Member { id: i.sender_id.clone(), name: i.sender.clone(), avatar: i.avatar.clone(), resolved: true };
+                        self.member_avatar(ui, &who, 32.0);
+                    }
+                    ui.vertical(|ui| {
+                        if !grouped {
+                            ui.add_space(4.0);
+                            if !*emote { ui.label(bold(&i.sender).size(BODY).line_height(Some(20.0)).color(c(decorative(&i.sender_id).1))); }
+                        }
+                        ui.add_space(LINE_PAD.0);
+                        if let Some((who, what)) = &i.reply {
+                            let quote = if who.is_empty() { format!("│ {what}") } else { format!("│ {who}: {what}") };
+                            ui.add(Label::new(Text::plain(&quote, 12.0, c(TEXT_SECONDARY)).job).truncate());
+                            ui.add_space(8.0);
+                        }
+                        match (media, loc) {
+                            (Some(m), _) => {
+                                self.media(ui, m);
+                                if let Some(cap) = &m.caption { ui.add_space(4.0); Text::plain(cap, BODY, colour).leading(LINE).show(ui, false, Sense::hover()); }
+                            }
+                            (None, Some(l)) => {
+                                self.map_thumb(ui, l, &i.id);
+                                if !body.is_empty() { ui.add_space(4.0); text.show(ui, false, Sense::hover()); }
+                            }
+                            (None, None) => { text.show(ui, false, Sense::hover()); }
+                        }
+                        ui.add_space(LINE_PAD.1);
+                        self.reactions(ui, i);
+                    });
+                }).response.rect;
+                // Level with the first line: the name (4 + 20/2) or, grouped, the body (1 + 22/2).
+                stamp(ui, row, row.top() + if grouped { LINE_PAD.0 + LINE / 2.0 } else { 14.0 }, i.ts, last);
+            }
+            flush(ui, &mut run);
+            // Room just opened: jump to the newest message once there is content.
+            if self.rescroll > 0 && !items.is_empty() { self.rescroll -= 1; ui.scroll_to_cursor(Some(Align::BOTTOM)); ui.ctx().request_repaint(); }
+            ui.min_rect().min.y
+        });
+        let (off, h) = (out.state.clamped_offset().y, out.content_size.y);
+        // The newest pill scrolled past stays stuck straddling the header hairline (laser's sticky
+        // day), fading out as the next in-flow pill comes within a pill height of it. Above the
+        // viewport the in-flow pill is clipped, so the overlay follows it up until it holds.
+        let view = out.inner_rect;
+        let hold = self.hairline - DAY_PILL / 2.0;
+        if let Some((r, label)) = pills.iter().filter(|(r, _)| r.top() <= view.top() + 1.0).last() {
+            let y = r.top().max(hold);
+            let next = pills.iter().find(|(r, _)| r.top() > view.top() + 1.0);
+            let visible = !next.is_some_and(|(r, _)| r.top() - y < DAY_PILL);
+            let a = ui.ctx().animate_bool_with_time(egui::Id::new("stuck day"), visible, 0.25);
+            if a > 0.0 {
+                let band = Rect::from_min_size(pos2(view.left(), y), Vec2::new(view.width(), DAY_PILL));
+                // `Painter::with_clip_rect` intersects with the panel's clip; the layer painter doesn't.
+                paint_day_pill(&ui.ctx().layer_painter(ui.layer_id()).with_clip_rect(view.with_min_y(hold - 1.0)), band, label, a);
+            }
+        }
+        // Overlay, not a layout item: in the content it would change the height and the first-item
+        // key every time pagination starts or stops, each needing another pass to re-anchor.
+        if self.paginating { egui::Spinner::new().paint_at(ui, Rect::from_center_size(pos2(out.inner_rect.center().x, out.inner_rect.top() + 20.0), Vec2::splat(20.0))); }
+        // egui lays the content out with last frame's offset and only sticks to the bottom and
+        // clamps afterwards, so a frame whose content or viewport height changed (resize, rewrap)
+        // paints with a stale offset. Re-run it with the final one.
+        let painted = out.inner_rect.min.y - out.inner;
+        // Short timelines sit at the bottom: pad the top by the shortfall (re-run the frame when it changes).
+        let pad = (out.inner_rect.height() - (h - self.pad)).max(0.0);
+        let pad_delta = pad - self.pad;
+        if pad_delta.abs() > 0.5 { self.pad = pad; ui.ctx().request_discard("timeline pad"); }
+        // Items were prepended (first rendered item changed) and the content grew: shift the
+        // offset by the growth so nothing jumps (the frame is discarded and re-run with it).
+        // Appends leave the offset alone; stick_to_bottom handles the at-bottom case.
+        if let Some((h0, f0)) = self.last.take() && f0.is_some() && first != f0 && h != h0 && self.rescroll == 0 {
+            // The pad shrinks in the same frame the content grows: count both, or the offset
+            // overshoots the bottom and egui paints one pass with blank space under the content.
+            // From the painted offset, not the final one: when stuck to the bottom egui has
+            // already moved that to the new end, and adding the growth again overshoots.
+            self.set_offset = Some(painted + (h - h0) + pad_delta);
+            // Re-run this frame with the corrected offset so the uncorrected layout is never shown.
+            ui.ctx().request_discard("timeline prepend");
+        } else if (painted - off).abs() > 0.5 && self.rescroll == 0 {
+            self.set_offset = Some(off);
+            ui.ctx().request_discard("timeline stale offset");
+        }
+        if std::env::var_os("MASER_TRACE").is_some() && (self.last.as_ref().is_none_or(|l| l.0 != h) || off != self.last_off) {
+            eprintln!("tl: t {:.3} pass {} h {:?}->{h} off {off} painted {painted} pad {} view {} first {:?} rescroll {} n {} shown {} set {:?}", ui.input(|i| i.time), ui.ctx().current_pass_index(), self.last.as_ref().map(|l| l.0), self.pad, out.inner_rect.height(), first.as_deref().map(|f| &f[..f.len().min(12)]), self.rescroll, self.items.len(), self.shown, self.set_offset);
+        }
+        self.last = Some((h, first)); self.last_off = off;
+        if self.anchor.is_some_and(|h0| h != h0) { self.anchor = None; }
+        // Infinite scroll: near the top (or the content doesn't fill the view), widen the rendered
+        // window, then back-paginate. `anchor` holds it until the content grows or a page completes.
+        if off < 400.0 && self.rescroll == 0 && self.anchor.is_none() {
+            if self.shown < self.items.len() { self.shown += WINDOW; self.anchor = Some(h); }
+            else if !self.paginating && !self.at_start { self.paginate(); self.anchor = Some(h); }
+        }
+    }
+}
