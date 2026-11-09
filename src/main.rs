@@ -249,6 +249,8 @@ struct Maser {
     verify: Verify,
     recovery_key: String,
     verify_later: bool,
+    /// y of the room header's hairline; the stuck day pill straddles it.
+    hairline: f32,
     /// A saved session is being restored: show nothing rather than flash the login form.
     restoring: bool,
     /// Room to reopen once the room list arrives (`~/.maser/last_room`).
@@ -310,7 +312,7 @@ impl Maser {
     fn fresh(tx: UnboundedSender<Cmd>, rx: std::sync::mpsc::Receiver<Box<dyn FnOnce(&mut Maser) + Send>>) -> Maser {
         Maser {
             tx, rx, logged_in: false, restoring: data_dir().join("session.json").exists(),
-            restore_room: std::fs::read_to_string(data_dir().join("last_room")).ok().and_then(|s| s.trim().parse().ok()), layout: Persisted::default(), seen: Persisted::default(), layout_dirty: None, probed: None, verified: None, verify: Verify::Idle, recovery_key: String::new(), verify_later: false, hs: std::env::var("MASER_HS").unwrap_or_default(), status: String::new(), user: String::new(), pass: String::new(),
+            restore_room: std::fs::read_to_string(data_dir().join("last_room")).ok().and_then(|s| s.trim().parse().ok()), layout: Persisted::default(), seen: Persisted::default(), layout_dirty: None, probed: None, verified: None, verify: Verify::Idle, recovery_key: String::new(), verify_later: false, hairline: 0.0, hs: std::env::var("MASER_HS").unwrap_or_default(), status: String::new(), user: String::new(), pass: String::new(),
             rooms: vec![], selected: None, items: vec![], draft: String::new(), images: HashMap::new(), textures: HashMap::new(), lightbox: None, inject_scroll: None, pad: 0.0, icons: HashMap::new(), member_filter: String::new(), switcher: None,
             topic: None, topic_open: false, panel: Panel::None, members: vec![], shown: WINDOW, rescroll: 0, last: None, anchor: None,
             set_offset: None, last_off: 0.0, paginating: false, at_start: false, shot: None, shot_n: 0,
@@ -458,13 +460,14 @@ impl Maser {
 
     /// A header row of at least HEADER height from the panel's top, with a full-width hairline
     /// under it. Both the room header and the members header use it, so the lines coincide.
-    fn header(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
+    fn header(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) -> f32 {
         let top = ui.clip_rect().top();
         let h = HEADER - (ui.cursor().top() - top) - 8.0;
         let inner = ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), h), Layout::left_to_right(Align::Center), add).response.rect;
         let y = inner.bottom().max(top + HEADER - 1.0);
         ui.painter().hline(ui.clip_rect().x_range(), y, ui.visuals().widgets.noninteractive.bg_stroke);
         ui.add_space(y - inner.bottom());
+        y
     }
 
     fn tex(&mut self, ctx: &egui::Context, key: &str) -> Option<(egui::TextureId, Vec2)> {
@@ -676,7 +679,7 @@ impl Maser {
             ui.add_space(6.0);
         });
         let room = self.selected.as_ref().and_then(|id| self.rooms.iter().find(|r| &r.id == id)).cloned();
-        egui::Panel::top("header").frame(egui::Frame::NONE.inner_margin(8).fill(ui.visuals().panel_fill)).show_separator_line(false).show(ui, |ui| Self::header(ui, |ui| {
+        egui::Panel::top("header").frame(egui::Frame::NONE.inner_margin(8).fill(ui.visuals().panel_fill)).show_separator_line(false).show(ui, |ui| self.hairline = Self::header(ui, |ui| {
                 match &room {
                     Some(r) => {
                         self.avatar(ui, r.avatar.as_ref(), r.id.as_str(), &r.name, 32.0);
@@ -720,10 +723,14 @@ impl Maser {
             let items = self.items[self.items.len().saturating_sub(self.shown)..].to_vec();
             first = items.first().map(|i| i.id.clone());
             let mut prev: Option<(String, u64)> = None;
-            let mut run: Vec<String> = Vec::new();
-            let system = |ui: &mut egui::Ui, t: &str| { ui.label(RichText::new(t).size(12.0).color(c(TEXT_SECONDARY))); };
-            let flush = |ui: &mut egui::Ui, run: &mut Vec<String>| {
-                match run.len() { 0 => {}, 1..=3 => for t in run.iter() { system(ui, t) }, n => system(ui, &format!("{}, and {} more changes", run[0], n - 1)) }
+            let mut run: Vec<(String, u64, bool)> = Vec::new();
+            let last_id = items.last().map(|i| i.id.clone());
+            let system = |ui: &mut egui::Ui, t: &str, ts: u64, last: bool| {
+                let row = ui.horizontal(|ui| { ui.add_space(GUTTER); ui.label(RichText::new(t).size(12.0).color(c(TEXT_SECONDARY))); }).response.rect;
+                stamp(ui, row, ts, last);
+            };
+            let flush = |ui: &mut egui::Ui, run: &mut Vec<(String, u64, bool)>| {
+                match run.len() { 0 => {}, 1..=3 => for (t, ts, last) in run.iter() { system(ui, t, *ts, *last) }, n => system(ui, &format!("{}, and {} more changes", run[0].0, n - 1), run[0].1, run[n - 1].2) }
                 run.clear();
             };
             // Day pills (laser's rule): above the first item of each day, and above the very first
@@ -737,7 +744,8 @@ impl Maser {
                     prev = None;
                 }
                 last_day = Some(d);
-                if let Kind::State(t) = &i.kind { run.push(t.clone()); prev = None; continue; }
+                let last = last_id.as_ref() == Some(&i.id);
+                if let Kind::State(t) = &i.kind { run.push((t.clone(), i.ts, last)); prev = None; continue; }
                 flush(ui, &mut run);
                 let Kind::Msg { body, html, media } = &i.kind else { continue };
                 let grouped = prev.as_ref().is_some_and(|(s, t)| *s == i.sender_id && i.ts.saturating_sub(*t) < 5 * 60_000);
@@ -745,7 +753,8 @@ impl Maser {
                 let colour = if i.local { c(TEXT_SECONDARY) } else { ui.visuals().text_color() };
                 let text = match html { Some(h) => rich(h, 14.0, colour), None => Text::plain(body, 14.0, colour) };
                 if !grouped { ui.add_space(8.0); }
-                ui.horizontal_top(|ui| {
+                let row = ui.horizontal_top(|ui| {
+                    ui.add_space(GUTTER);
                     if grouped {
                         ui.add_space(32.0 + ui.spacing().item_spacing.x);
                     } else {
@@ -754,10 +763,7 @@ impl Maser {
                     }
                     ui.vertical(|ui| {
                         if !grouped {
-                            ui.horizontal(|ui| {
-                                ui.label(bold(&i.sender).size(14.0));
-                                ui.label(RichText::new(clock(i.ts)).size(11.0).color(c(TEXT_SECONDARY)));
-                            });
+                            ui.label(bold(&i.sender).size(14.0));
                         }
                         if let Some((who, what)) = &i.reply {
                             let quote = if who.is_empty() { format!("│ {what}") } else { format!("│ {who}: {what}") };
@@ -772,7 +778,8 @@ impl Maser {
                         }
                         self.reactions(ui, i);
                     });
-                });
+                }).response.rect;
+                stamp(ui, row, i.ts, last);
             }
             flush(ui, &mut run);
             // Room just opened: jump to the newest message once there is content.
@@ -780,14 +787,21 @@ impl Maser {
             ui.min_rect().min.y
         });
         let (off, h) = (out.state.clamped_offset().y, out.content_size.y);
-        // The newest pill scrolled past stays stuck at the top (laser's sticky day), fading out as
-        // the next in-flow pill comes within a pill height of it.
+        // The newest pill scrolled past stays stuck straddling the header hairline (laser's sticky
+        // day), fading out as the next in-flow pill comes within a pill height of it. Above the
+        // viewport the in-flow pill is clipped, so the overlay follows it up until it holds.
         let view = out.inner_rect;
-        if let Some((_, label)) = pills.iter().filter(|(r, _)| r.top() <= view.top() + 1.0).last() {
+        let hold = self.hairline - DAY_PILL / 2.0;
+        if let Some((r, label)) = pills.iter().filter(|(r, _)| r.top() <= view.top() + 1.0).last() {
+            let y = r.top().max(hold);
             let next = pills.iter().find(|(r, _)| r.top() > view.top() + 1.0);
-            let visible = !next.is_some_and(|(r, _)| r.top() - view.top() < DAY_PILL);
+            let visible = !next.is_some_and(|(r, _)| r.top() - y < DAY_PILL);
             let a = ui.ctx().animate_bool_with_time(egui::Id::new("stuck day"), visible, 0.25);
-            if a > 0.0 { paint_day_pill(ui.painter(), Rect::from_min_size(view.min, Vec2::new(view.width(), DAY_PILL)), label, a); }
+            if a > 0.0 {
+                let band = Rect::from_min_size(pos2(view.left(), y), Vec2::new(view.width(), DAY_PILL));
+                // `Painter::with_clip_rect` intersects with the panel's clip; the layer painter doesn't.
+                paint_day_pill(&ui.ctx().layer_painter(ui.layer_id()).with_clip_rect(view.with_min_y(hold - 1.0)), band, label, a);
+            }
         }
         // Overlay, not a layout item: in the content it would change the height and the first-item
         // key every time pagination starts or stops, each needing another pass to re-anchor.
@@ -1819,6 +1833,17 @@ fn day_of(ts: u64) -> (i32, String) {
 
 const DAY_PILL: f32 = 24.0;
 
+/// Left margin of every timeline row: its hh:mm, shown while the row is hovered, always on the
+/// newest item.
+const GUTTER: f32 = 44.0;
+
+fn stamp(ui: &egui::Ui, row: Rect, ts: u64, always: bool) {
+    let full = Rect::from_min_max(pos2(ui.max_rect().left(), row.top()), pos2(ui.max_rect().right(), row.bottom()));
+    if always || ui.rect_contains_pointer(full) {
+        ui.painter().text(pos2(row.left(), row.top() + 2.0), egui::Align2::LEFT_TOP, clock(ts), FontId::proportional(11.0), c(TEXT_SECONDARY));
+    }
+}
+
 /// An in-flow day pill: a full-width band (so the stuck copy can take its place), 8 px margins.
 fn day_pill(ui: &mut egui::Ui, label: &str) -> Rect {
     ui.add_space(8.0);
@@ -1882,6 +1907,9 @@ fn main() {
     };
     viewport = viewport.with_min_inner_size([200.0 + Maser::CENTRE_MIN + 160.0, 300.0]);
     if let Some(icon) = icon { viewport = viewport.with_icon(icon); }
+    // Test runs: macOS stops painting an occluded window, which would stall the frame-driven hook
+    // steps and the screenshot, so keep it on top.
+    if shot.is_some() { viewport = viewport.with_always_on_top(); }
     let opts = eframe::NativeOptions { viewport, ..Default::default() };
     eframe::run_native("maser", opts, Box::new(move |cc| {
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel();

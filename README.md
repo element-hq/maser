@@ -107,8 +107,13 @@ events in the allowlist. Not covered: an account with no cross-signing identity 
 Day separators follow laser: a pill (11 px, compound subtle background, year only outside the
 current one) above the first item of each local day, computed from timestamps rather than the
 SDK's date dividers, and none above a partial load's first item until the room start is loaded.
-The newest pill scrolled past is repainted stuck at the top of the viewport and fades over 250 ms
-as the next in-flow pill comes within a pill height of it.
+The newest pill scrolled past is repainted stuck straddling the header hairline (via the layer
+painter, since a panel painter's clip can't be widened) and fades over 250 ms as the next in-flow
+pill comes within a pill height of it.
+Every timeline row has a 44 px left gutter carrying its hh:mm, painted while the pointer is over
+the row and always on the newest item; the name line no longer carries a time.
+Test runs (`--screenshot`) keep the window always on top: macOS stops painting an occluded window,
+which stalls the frame-driven hook steps and the screenshot.
 Key backup: the client is built with `BackupDownloadStrategy::AfterDecryptionFailure` (the SDK
 default is `Manual`, under which recovery restores the backup key but no event ever asks the
 backup for anything). Each undecryptable event then triggers one key download; the event cache's
