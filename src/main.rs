@@ -71,6 +71,28 @@ enum Panel {
     Member(Member),
 }
 
+/// `~/.maser/layout`: window rect, panel widths and the right panel's contents, so a relaunch
+/// draws the same skeleton before the SDK has anything to put in it.
+#[derive(Clone, PartialEq, Default, Serialize, Deserialize)]
+struct Persisted {
+    win: Option<[f32; 4]>,
+    left: Option<f32>,
+    right: Option<f32>,
+    /// `members` or `member:<user id>`.
+    panel: Option<String>,
+}
+
+impl Persisted {
+    fn load() -> Persisted { std::fs::read(data_dir().join("layout")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default() }
+    fn panel(&self) -> Panel {
+        match self.panel.as_deref() {
+            Some("members") => Panel::Members,
+            Some(p) if let Some(id) = p.strip_prefix("member:") => Panel::Member(Member { id: id.to_owned(), name: id.to_owned(), avatar: None, resolved: false }),
+            _ => Panel::None,
+        }
+    }
+}
+
 #[derive(Clone, PartialEq)]
 enum Kind {
     /// A message: plain body, `formatted_body` when it has an HTML one, and an image/video.
@@ -200,6 +222,9 @@ struct Maser {
     restoring: bool,
     /// Room to reopen once the room list arrives (`~/.maser/last_room`).
     restore_room: Option<OwnedRoomId>,
+    layout: Persisted,
+    /// Layout changed and not yet written (written once it has been still for half a second).
+    layout_dirty: Option<std::time::Instant>,
     status: String,
     hs: String,
     user: String,
@@ -237,6 +262,7 @@ struct Maser {
     /// its id across prepends): content that grew above the
     /// viewport shifts the offset by the growth so what is on screen stays put.
     last: Option<(f32, Option<String>)>,
+    last_off: f32,
     /// Content height when a widen/paginate was requested; gates another until it grows.
     anchor: Option<f32>,
     set_offset: Option<f32>,
@@ -252,10 +278,10 @@ impl Maser {
     fn fresh(tx: UnboundedSender<Cmd>, rx: std::sync::mpsc::Receiver<Box<dyn FnOnce(&mut Maser) + Send>>) -> Maser {
         Maser {
             tx, rx, logged_in: false, restoring: data_dir().join("session.json").exists(),
-            restore_room: std::fs::read_to_string(data_dir().join("last_room")).ok().and_then(|s| s.trim().parse().ok()), status: String::new(), hs: String::new(), user: String::new(), pass: String::new(),
+            restore_room: std::fs::read_to_string(data_dir().join("last_room")).ok().and_then(|s| s.trim().parse().ok()), layout: Persisted::default(), layout_dirty: None, status: String::new(), hs: String::new(), user: String::new(), pass: String::new(),
             rooms: vec![], selected: None, items: vec![], draft: String::new(), images: HashMap::new(), textures: HashMap::new(), lightbox: None, inject_scroll: None, pad: 0.0, icons: HashMap::new(), member_filter: String::new(), switcher: None,
             topic: None, topic_open: false, panel: Panel::None, members: vec![], shown: WINDOW, rescroll: 3, last: None, anchor: None,
-            set_offset: None, paginating: false, at_start: false, shot: None, shot_n: 0,
+            set_offset: None, last_off: 0.0, paginating: false, at_start: false, shot: None, shot_n: 0,
         }
     }
 
@@ -277,6 +303,26 @@ impl Maser {
         self.items = items;
         if self.items.iter().filter(|i| matches!(i.kind, Kind::Msg { .. })).count() < 15 {
             self.paginate();
+        }
+    }
+
+    /// Write `~/.maser/layout` when the window or panels change (after they have been still for 0.5 s).
+    fn persist(&mut self, ctx: &egui::Context) {
+        let mut now = self.layout.clone();
+        // Outer position (what `with_position` takes) and inner size (what `with_inner_size` takes).
+        now.win = ctx.input(|i| i.viewport().outer_rect.zip(i.viewport().inner_rect)).map(|(o, r)| [o.min.x, o.min.y, r.width(), r.height()]).or(now.win);
+        now.panel = match &self.panel { Panel::None => None, Panel::Members => Some("members".into()), Panel::Member(m) => Some(format!("member:{}", m.id)) };
+        if now != self.layout {
+            if std::env::var_os("MASER_TRACE").is_some() { eprintln!("layout: {:?} {:?} -> {:?}", ctx.input(|i| i.viewport().outer_rect), ctx.input(|i| i.viewport().inner_rect), now.win); }
+            self.layout = now; self.layout_dirty = Some(std::time::Instant::now());
+        }
+        if let Some(t) = self.layout_dirty {
+            if t.elapsed().as_millis() > 500 {
+                self.layout_dirty = None;
+                if let Ok(json) = serde_json::to_vec(&self.layout) { let _ = std::fs::write(data_dir().join("layout"), json); }
+            } else {
+                ctx.request_repaint_after(Duration::from_millis(550));
+            }
         }
     }
 
@@ -466,7 +512,7 @@ impl Maser {
 
     fn right_panel(&mut self, ui: &mut egui::Ui) {
         if self.panel == Panel::None { return; }
-        egui::Panel::right("right").default_size(260.0).min_size(160.0).show(ui, |ui| {
+        let right = egui::Panel::right("right").default_size(self.layout.right.unwrap_or(260.0)).min_size(160.0).show(ui, |ui| {
             match self.panel.clone() {
                 Panel::None => {}
                 Panel::Member(m) => {
@@ -516,11 +562,12 @@ impl Maser {
                     });
                 }
             }
-        });
+        }).response.rect.width();
+        self.layout.right = Some(right);
     }
 
     fn main(&mut self, ui: &mut egui::Ui) {
-        egui::Panel::left("rooms").default_size(300.0).min_size(200.0).show(ui, |ui| {
+        let left = egui::Panel::left("rooms").default_size(self.layout.left.unwrap_or(300.0)).min_size(200.0).show(ui, |ui| {
             egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
                 ui.add_space(8.0);
                 let rooms = self.rooms.clone();
@@ -554,7 +601,8 @@ impl Maser {
                     ui.add_space(8.0);
                 }
             });
-        });
+        }).response.rect.width();
+        self.layout.left = Some(left);
         self.right_panel(ui);
         egui::Panel::bottom("composer").show(ui, |ui| {
             ui.add_space(6.0);
@@ -585,6 +633,7 @@ impl Maser {
                             }
                         });
                     }
+                    None if self.restoring || self.restore_room.is_some() => {}
                     None => { ui.label(RichText::new("Pick a room").color(c(TEXT_SECONDARY))); }
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -680,10 +729,10 @@ impl Maser {
             // Re-run this frame with the corrected offset so the uncorrected layout is never shown.
             ui.ctx().request_discard("timeline prepend");
         }
-        if std::env::var_os("MASER_TRACE").is_some() && self.last.as_ref().is_none_or(|l| l.0 != h) {
-            eprintln!("tl: pass {} h {:?}->{h} off {off} view {} first {:?} rescroll {} n {} shown {} set {:?}", ui.ctx().current_pass_index(), self.last.as_ref().map(|l| l.0), out.inner_rect.height(), first.as_deref().map(|f| &f[..f.len().min(12)]), self.rescroll, self.items.len(), self.shown, self.set_offset);
+        if std::env::var_os("MASER_TRACE").is_some() && (self.last.as_ref().is_none_or(|l| l.0 != h) || off != self.last_off) {
+            eprintln!("tl: t {:.3} pass {} h {:?}->{h} off {off} view {} first {:?} rescroll {} n {} shown {} set {:?}", ui.input(|i| i.time), ui.ctx().current_pass_index(), self.last.as_ref().map(|l| l.0), out.inner_rect.height(), first.as_deref().map(|f| &f[..f.len().min(12)]), self.rescroll, self.items.len(), self.shown, self.set_offset);
         }
-        self.last = Some((h, first));
+        self.last = Some((h, first)); self.last_off = off;
         if self.anchor.is_some_and(|h0| h != h0) { self.anchor = None; }
         // Infinite scroll: near the top (or the content doesn't fill the view), widen the rendered
         // window, then back-paginate. `anchor` holds it until the content grows or a page completes.
@@ -892,7 +941,15 @@ impl eframe::App for Maser {
                 if std::env::var("MASER_PANEL").is_ok() { self.panel = Panel::Members; self.send(Cmd::Members(id)); }
             }
             // Relaunch lands in the room that was open last.
-            if self.selected.is_none() && let Some(id) = self.restore_room.clone() && self.rooms.iter().any(|r| r.id == id) { self.open(id); }
+            if self.selected.is_none() && let Some(id) = self.restore_room.clone() && self.rooms.iter().any(|r| r.id == id) {
+                let saved = self.panel.clone();
+                self.open(id.clone());
+                // `open` resets a profile to the member list; the saved one comes back and resolves.
+                if let Panel::Member(m) = saved {
+                    if let Ok(uid) = m.id.parse::<OwnedUserId>() { self.send(Cmd::Profile(id, uid)); }
+                    self.panel = Panel::Member(m);
+                }
+            }
             if !self.rooms.is_empty() { self.restore_room = None; }
             if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::K)) {
                 self.switcher = if self.switcher.is_some() { None } else { Some((String::new(), 0)) };
@@ -904,15 +961,21 @@ impl eframe::App for Maser {
                 let (k, rest) = keys.trim().split_once(' ').unwrap_or((keys.trim(), ""));
                 let m = egui::Modifiers::NONE;
                 let mut next = rest.to_owned();
-                ctx.input_mut(|i| match k.split_once(':') {
+                // (Nothing here may take another context lock while inside `input_mut`.)
+                match k.split_once(':') {
                     Some(("wait", n)) => if let Some(n) = n.parse::<u32>().ok().filter(|n| *n > 1) { next = format!("wait:{} {rest}", n - 1); },
                     Some(("wheel", d)) => self.inject_scroll = d.parse().ok(),
+                    // Right panel width, as a separator drag would set it: the timeline rewraps.
+                    Some(("right", w)) => if let Some(mut st) = egui::PanelState::load(ctx, ui.scope_id().with("right")) && let Ok(w) = w.parse::<f32>() {
+                        st.outer_rect.min.x = st.outer_rect.max.x - w;
+                        ctx.data_mut(|d| d.insert_persisted(ui.scope_id().with("right"), st));
+                    },
                     Some(("size", wh)) => if let Some((w, h)) = wh.split_once(',') { ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(Vec2::new(w.parse().unwrap_or(900.0), h.parse().unwrap_or(600.0)))); },
                     _ => {
                         let key = match k { "down" => egui::Key::ArrowDown, "up" => egui::Key::ArrowUp, "esc" => egui::Key::Escape, _ => egui::Key::Enter };
-                        i.events.push(egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: m });
+                        ctx.input_mut(|i| i.events.push(egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: m }));
                     }
-                });
+                }
                 unsafe { if next.trim().is_empty() { std::env::remove_var("MASER_KEYS") } else { std::env::set_var("MASER_KEYS", next.trim()) } };
                 ctx.request_repaint();
             }
@@ -920,10 +983,11 @@ impl eframe::App for Maser {
             self.lightbox(ctx);
             self.switcher(ctx);
         } else if self.restoring {
-            egui::CentralPanel::default().show(ui, |_| {});
+            self.main(ui); // empty skeleton in the saved layout
         } else {
             egui::CentralPanel::default().show(ui, |ui| self.login(ui));
         }
+        self.persist(ctx);
         if let Some((path, t0, wait)) = &self.shot {
             if t0.elapsed().as_secs_f64() > *wait {
                 // MASER_SHOTS=n: a series `path.1.png … path.n.png` 100 ms apart, then exit.
@@ -1480,7 +1544,12 @@ fn main() {
         for p in rgba.pixels_mut() { if p.0[0] < 24 && p.0[1] < 24 && p.0[2] < 24 { p.0[3] = 0; } }
         egui::IconData { width: rgba.width(), height: rgba.height(), rgba: rgba.into_raw() }
     });
-    let mut viewport = egui::ViewportBuilder::default().with_inner_size([900.0, 600.0]).with_title("maser");
+    let saved = Persisted::load();
+    let mut viewport = egui::ViewportBuilder::default().with_title("maser");
+    viewport = match saved.win {
+        Some([x, y, w, h]) if w > 100.0 && h > 100.0 => viewport.with_position([x, y]).with_inner_size([w, h]),
+        _ => viewport.with_inner_size([900.0, 600.0]),
+    };
     if let Some(icon) = icon { viewport = viewport.with_icon(icon); }
     let opts = eframe::NativeOptions { viewport, ..Default::default() };
     eframe::run_native("maser", opts, Box::new(move |cc| {
@@ -1489,9 +1558,18 @@ fn main() {
         install_fonts(&cc.egui_ctx);
         // Animated scroll targets outlive the frame that set them and fight the offset
         // corrections the timeline makes when history is prepended.
-        cc.egui_ctx.all_styles_mut(|s| s.scroll_animation = egui::style::ScrollAnimation::none());
+        cc.egui_ctx.all_styles_mut(|s| {
+            s.scroll_animation = egui::style::ScrollAnimation::none();
+            // No kinetic coasting or rubber band: a programmatic offset past the previous frame's
+            // bounds (prepend shift, window shrink) would otherwise be treated as overscroll and
+            // spring back, leaving a velocity that coasts for half a second (the "drift").
+            s.spacing.scroll.kinetic = egui::style::KineticScrollStyle { decay_time: 0.0, rubber_band: false, ..Default::default() };
+        });
         let ui = UiSender { tx: ui_tx, ctx: cc.egui_ctx.clone() };
+        let saved = saved.clone();
         let mut app = Maser::fresh(tx, ui_rx);
+        app.panel = saved.panel();
+        app.layout = saved;
         app.shot = shot.map(|p| (p, std::time::Instant::now(), wait));
         std::thread::spawn(move || {
             tokio::runtime::Builder::new_multi_thread().enable_all().worker_threads(2).build().unwrap().block_on(backend(rx, ui));

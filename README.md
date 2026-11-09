@@ -113,12 +113,18 @@ by the growth and the frame is discarded and re-run (`request_discard`) so the
 uncorrected layout is never painted. A timeline shorter than the viewport is
 padded at the top (same discard trick) so it sits at the bottom and grows upward. Scroll animation is off because
 an animated target outlives the frame that set it and fights those shifts.
+egui's kinetic scroll physics (coasting and rubber band) are off: a programmatic offset past
+the previous frame's bounds (a prepend shift, or the content rewrapping when a panel or the
+window is resized) was read as overscroll, sprung back and left a velocity that coasted for
+half a second (the "drift" after loading a timeline, and the bounce while resizing).
 `MASER_TRACE=1` prints the per-frame scroll state. The client is built with
 `handle_refresh_tokens()` and persists refreshed tokens to `session.json` (MAS
 access tokens expire in minutes; without this, media and sync fail while cached
-rooms still render). The last open room is remembered in `~/.maser/last_room` and reopened on launch;
-while a saved session restores the window stays blank instead of flashing the
-login form. Members panel has a live filter over name and id. Images and videos render as
+rooms still render). The last open room is remembered in `~/.maser/last_room` and reopened on launch.
+`~/.maser/layout` (JSON, written half a second after it last changed) holds the window
+position and inner size, both panel widths and the right panel's contents (`members` or
+`member:<id>`, which resolves once the room opens); while a saved session restores, the
+app draws that layout empty instead of a blank window or the login form. Members panel has a live filter over name and id. Images and videos render as
 thumbnails (server-scaled to fit 800x600, or the sender's thumbnail for encrypted
 media) with their caption; a blurhash (`xyz.amorgan.blurhash`, decoded at 32x32)
 shows until the thumbnail lands. Tapping an image, or the avatar in member info,
@@ -128,7 +134,8 @@ hands it to the OS player (`open` / `xdg-open`): no in-app video decoding. All
 media goes through the SDK's sqlite media store, so avatars, thumbnails and
 originals come back offline and are fetched once (default SDK retention policy).
 `MASER_SHOTS=n` with `--screenshot` writes a series 100 ms apart; the input hook
-also takes `size:<w>,<h>`. Cmd/Ctrl-K opens a room
+also takes `right:<w>` (right panel width, as a separator drag would set it) and
+`size:<w>,<h>` (window inner size). Cmd/Ctrl-K opens a room
 switcher (name and canonical alias, arrows/Enter/Esc, all hits in a scrolling list;
 `MASER_SWITCHER=<query>` pre-opens it and `MASER_KEYS="down enter"` injects input for
 smoke tests: keys, `wait:<frames>`, `wheel:<px>`).
