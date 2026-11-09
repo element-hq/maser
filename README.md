@@ -109,7 +109,9 @@ SVGs via rsvg-convert) for members/close/back/send. The open room gets a read
 receipt on every timeline update, so unread badges clear. Timeline scrolling:
 the first rendered event id (plus the paginating spinner) is the "content
 above" key; when it changes and the content height changes, the offset shifts
-by the growth so what is on screen stays put. Scroll animation is off because
+by the growth and the frame is discarded and re-run (`request_discard`) so the
+uncorrected layout is never painted. A timeline shorter than the viewport is
+padded at the top (same discard trick) so it sits at the bottom and grows upward. Scroll animation is off because
 an animated target outlives the frame that set it and fights those shifts.
 `MASER_TRACE=1` prints the per-frame scroll state. The client is built with
 `handle_refresh_tokens()` and persists refreshed tokens to `session.json` (MAS
@@ -123,7 +125,7 @@ downloads; Esc or click closes). Tapping a video downloads it to the temp dir an
 hands it to the OS player (`open` / `xdg-open`): no in-app video decoding. Cmd/Ctrl-K opens a room
 switcher (name and canonical alias, arrows/Enter/Esc, all hits in a scrolling list;
 `MASER_SWITCHER=<query>` pre-opens it and `MASER_KEYS="down enter"` injects input for
-smoke tests: keys, `wait:<frames>`, `wheel:<px>`, `click:<x>,<y>`).
+smoke tests: keys, `wait:<frames>`, `wheel:<px>`).
 
 Gaps on this branch: without Inter installed `<b>` falls back to the regular
 face; emoji-presentation sequences (`❤\uFE0F`) are routed to an "emoji" family
@@ -131,7 +133,7 @@ by hand (`append`) because egui ignores the variation selector and would use
 Inter's text glyph, and the platform emoji font can't go first since Apple
 Color Emoji also claims space, digits, # and *; bare `❤` without the selector
 stays monochrome; only png/jpeg media decode (no gif/webp); the topic collapses to one truncated line; no macOS app-menu
-Log out; scroll offset corrections land one frame after history is prepended.
+Log out.
 
 ## Known gaps
 

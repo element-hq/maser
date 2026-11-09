@@ -207,6 +207,10 @@ struct Maser {
     /// Decoded images (avatars, thumbnails, originals, blurhashes) by cache key; uploaded as textures on first use.
     images: HashMap<String, Arc<Image>>,
     textures: HashMap<String, egui::TextureHandle>,
+    /// Top padding that bottom-aligns a timeline shorter than the viewport.
+    pad: f32,
+    /// Smoke hook: scroll the timeline by this many logical px this frame.
+    inject_scroll: Option<f32>,
     /// Full-screen media viewer: cache key of the original (thumbnail shows until it lands).
     lightbox: Option<String>,
     icons: HashMap<&'static str, egui::TextureHandle>,
@@ -243,7 +247,7 @@ impl Maser {
     fn fresh(tx: UnboundedSender<Cmd>, rx: std::sync::mpsc::Receiver<Box<dyn FnOnce(&mut Maser) + Send>>) -> Maser {
         Maser {
             tx, rx, logged_in: false, status: String::new(), hs: String::new(), user: String::new(), pass: String::new(),
-            rooms: vec![], selected: None, items: vec![], draft: String::new(), images: HashMap::new(), textures: HashMap::new(), lightbox: None, icons: HashMap::new(), member_filter: String::new(), switcher: None,
+            rooms: vec![], selected: None, items: vec![], draft: String::new(), images: HashMap::new(), textures: HashMap::new(), lightbox: None, inject_scroll: None, pad: 0.0, icons: HashMap::new(), member_filter: String::new(), switcher: None,
             topic: None, topic_open: false, panel: Panel::None, members: vec![], shown: WINDOW, rescroll: 3, last: None, anchor: None,
             set_offset: None, paginating: false, at_start: false, shot: None,
         }
@@ -281,6 +285,7 @@ impl Maser {
         self.shown = WINDOW;
         if self.panel != Panel::None { self.panel = Panel::Members; self.send(Cmd::Members(id.clone())); }
         self.rescroll = 3;
+        self.pad = 0.0;
         self.at_start = false;
         self.paginating = false;
         self.send(Cmd::Open(id));
@@ -592,6 +597,8 @@ impl Maser {
         let mut first = None;
         let out = sa.show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
+            if let Some(d) = self.inject_scroll.take() { ui.scroll_with_delta(Vec2::new(0.0, d)); }
+            if self.pad > 0.0 { ui.add_space(self.pad); }
             let items = self.items[self.items.len().saturating_sub(self.shown)..].to_vec();
             first = items.iter().find(|i| !matches!(i.kind, Kind::Day)).map(|i| i.id.clone());
             if self.paginating { ui.vertical_centered(|ui| { ui.add_space(8.0); ui.spinner(); ui.add_space(8.0); }); }
@@ -655,14 +662,19 @@ impl Maser {
             if self.rescroll > 0 && !items.is_empty() { self.rescroll -= 1; ui.scroll_to_cursor(Some(Align::BOTTOM)); ui.ctx().request_repaint(); }
         });
         let (off, h) = (out.state.clamped_offset().y, out.content_size.y);
+        // Short timelines sit at the bottom: pad the top by the shortfall (re-run the frame when it changes).
+        let pad = (out.inner_rect.height() - (h - self.pad)).max(0.0);
+        if (pad - self.pad).abs() > 0.5 { self.pad = pad; ui.ctx().request_discard("timeline pad"); }
         // Items were prepended (first rendered item changed) and the content grew: shift the
-        // offset by the growth so nothing jumps. Applied next frame, so one frame of lag.
+        // offset by the growth so nothing jumps (the frame is discarded and re-run with it).
         // Appends leave the offset alone; stick_to_bottom handles the at-bottom case.
         if let Some((h0, f0)) = self.last.take() && f0.is_some() && first != f0 && h != h0 && self.rescroll == 0 {
             self.set_offset = Some(off + (h - h0));
+            // Re-run this frame with the corrected offset so the uncorrected layout is never shown.
+            ui.ctx().request_discard("timeline prepend");
         }
         if std::env::var_os("MASER_TRACE").is_some() && self.last.as_ref().is_none_or(|l| l.0 != h) {
-            eprintln!("tl: h {:?}->{h} off {off} view {} first {:?} rescroll {} n {} shown {} set {:?}", self.last.as_ref().map(|l| l.0), out.inner_rect.height(), first.as_deref().map(|f| &f[..f.len().min(12)]), self.rescroll, self.items.len(), self.shown, self.set_offset);
+            eprintln!("tl: pass {} h {:?}->{h} off {off} view {} first {:?} rescroll {} n {} shown {} set {:?}", ui.ctx().current_pass_index(), self.last.as_ref().map(|l| l.0), out.inner_rect.height(), first.as_deref().map(|f| &f[..f.len().min(12)]), self.rescroll, self.items.len(), self.shown, self.set_offset);
         }
         self.last = Some((h, first));
         if self.anchor.is_some_and(|h0| h != h0) { self.anchor = None; }
@@ -876,27 +888,15 @@ impl eframe::App for Maser {
                 self.switcher = if self.switcher.is_some() { None } else { Some((String::new(), 0)) };
             }
             if self.switcher.is_none() && let Ok(q) = std::env::var("MASER_SWITCHER") { self.switcher = Some((q, 0)); unsafe { std::env::remove_var("MASER_SWITCHER") }; }
-            // Smoke test: MASER_KEYS="down up enter wait:30 wheel:400 click:550,300" injects one step per
-            // frame once a room is open and settled (wheel is logical px up; click is logical x,y).
+            // Smoke test: MASER_KEYS="down up enter wait:30 wheel:400" injects one step per frame once a
+            // room is open and settled (wheel scrolls the timeline up by logical px).
             if self.rescroll == 0 && !self.items.is_empty() && let Ok(keys) = std::env::var("MASER_KEYS") {
                 let (k, rest) = keys.trim().split_once(' ').unwrap_or((keys.trim(), ""));
                 let m = egui::Modifiers::NONE;
                 let mut next = rest.to_owned();
                 ctx.input_mut(|i| match k.split_once(':') {
                     Some(("wait", n)) => if let Some(n) = n.parse::<u32>().ok().filter(|n| *n > 1) { next = format!("wait:{} {rest}", n - 1); },
-                    Some(("wheel", d)) => i.events.push(egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: Vec2::new(0.0, d.parse().unwrap_or(0.0)), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Wheel, modifiers: m }),
-                    Some(("click", xy)) => {
-                        let (x, y) = xy.split_once(',').unwrap_or(("0", "0"));
-                        let pos = egui::pos2(x.parse().unwrap_or(0.0), y.parse().unwrap_or(0.0));
-                        i.events.push(egui::Event::PointerMoved(pos));
-                        i.events.push(egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: true, modifiers: m });
-                        next = format!("release:{xy} {rest}");
-                    }
-                    Some(("release", xy)) => {
-                        let (x, y) = xy.split_once(',').unwrap_or(("0", "0"));
-                        let pos = egui::pos2(x.parse().unwrap_or(0.0), y.parse().unwrap_or(0.0));
-                        i.events.push(egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: false, modifiers: m });
-                    }
+                    Some(("wheel", d)) => self.inject_scroll = d.parse().ok(),
                     _ => {
                         let key = match k { "down" => egui::Key::ArrowDown, "up" => egui::Key::ArrowUp, "esc" => egui::Key::Escape, _ => egui::Key::Enter };
                         i.events.push(egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: m });
