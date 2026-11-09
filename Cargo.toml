@@ -58,6 +58,10 @@ log = "0.4"
 env-libvpx-sys = { version = "5", features = ["generate"] }
 # Camera capture (AVFoundation on macOS).
 nokhwa = { version = "0.10", default-features = false, features = ["input-avfoundation"] }
+# Native file picker for attachments (defaults pull xdg-portal/wayland; macOS needs neither).
+rfd = { version = "0.18", default-features = false }
+# Attachment MIME from the extension (already in the graph via egui_extras).
+mime_guess2 = "2"
 
 # Mirror the SDK workspace's patches so the dependency graph resolves identically.
 [patch."https://github.com/ruma/ruma"]

@@ -11,7 +11,9 @@ badges, timeline with avatars, timestamps, sender grouping, rich text
 state events (runs of them folded into one line) and date dividers, infinite
 back-scroll, rich room topic in the header (3 lines, click to expand), members
 right panel (sorted, 50 more per scroll) with member profiles on avatar click,
-composer, log out, Dock icon, window title with the open room. Layout follows Compound (element-hq/compound: 300 px sidebar,
+composer with an attachment menu (plus button while the draft is empty: send a file via the
+native picker, or share a location from a map whose centre is the pin; the send button takes
+its place once there is text), log out, Dock icon, window title with the open room. Layout follows Compound (element-hq/compound: 300 px sidebar,
 40/32 px avatars, decorative avatar colours from `useIdColorHash`) on Blender's
 canvas and widgets.
 
@@ -217,7 +219,7 @@ media goes through the SDK's sqlite media store, so avatars, thumbnails and
 originals come back offline and are fetched once (default SDK retention policy).
 `MASER_SHOTS=n` with `--screenshot` writes a series 100 ms apart; the input hook
 also takes `right:<w>` (right panel width, as a separator drag would set it),
-`size:<w>,<h>` (window inner size) and `open:<room name prefix>` (as a room list click), `say:<text, _ for spaces>` (sends in the open room). Cmd/Ctrl-K opens a room
+`size:<w>,<h>` (window inner size) and `open:<room name prefix>` (as a room list click), `say:<text, _ for spaces>` (sends in the open room), `attach:<path>`, `loc:<lat>,<lon>` and `pick` (the location picker). Cmd/Ctrl-K opens a room
 switcher (name and canonical alias, arrows/Enter/Esc, all hits in a scrolling list;
 `MASER_SWITCHER=<query>` pre-opens it and `MASER_KEYS="down enter"` injects input for
 smoke tests: keys, `wait:<frames>`, `wheel:<px>`).
