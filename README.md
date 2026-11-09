@@ -136,7 +136,7 @@ signalling library: memberships, media keys over to-device, and its call engine.
 is WebTransport pub/sub with SFrame (AES-GCM, keyed per sender and track) and Opus. maser
 implements the engine's `MediaTransport`/`OwnFocusTransport`/`TransportConnection`, track handles
 and `FrameKeyRing` for csfu: one session per call with the SFU in `MASER_SFU` (default
-`127.0.0.1:4433`, run `csfu-server --bind 127.0.0.1:4433 --self-host 127.0.0.1:4433`; `localhost` resolves to ::1 here), which our
+`cirrus.arasphere.net:4480`; for a local one run `csfu-server --bind 127.0.0.1:4433 --self-host 127.0.0.1:4433` and set `MASER_SFU=127.0.0.1:4433`, since `localhost` resolves to ::1 here), which our
 membership publishes as `{"type":"cascading_sfu","service_url":..}`. Peers' tracks cascade through
 our SFU from the one their membership names. A peer is subscribable once its key has arrived:
 addresses are `HKDF(key, rtc_backend_identity, label)`, so one reconcile loop joins the key ring
