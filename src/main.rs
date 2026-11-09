@@ -196,6 +196,10 @@ struct Maser {
     tx: UnboundedSender<Cmd>,
     rx: std::sync::mpsc::Receiver<Box<dyn FnOnce(&mut Maser) + Send>>,
     logged_in: bool,
+    /// A saved session is being restored: show nothing rather than flash the login form.
+    restoring: bool,
+    /// Room to reopen once the room list arrives (`~/.maser/last_room`).
+    restore_room: Option<OwnedRoomId>,
     status: String,
     hs: String,
     user: String,
@@ -241,15 +245,17 @@ struct Maser {
     at_start: bool,
     /// `--screenshot path`: capture after `shot_wait` seconds and exit (smoke test).
     shot: Option<(String, std::time::Instant, f64)>,
+    shot_n: u32,
 }
 
 impl Maser {
     fn fresh(tx: UnboundedSender<Cmd>, rx: std::sync::mpsc::Receiver<Box<dyn FnOnce(&mut Maser) + Send>>) -> Maser {
         Maser {
-            tx, rx, logged_in: false, status: String::new(), hs: String::new(), user: String::new(), pass: String::new(),
+            tx, rx, logged_in: false, restoring: data_dir().join("session.json").exists(),
+            restore_room: std::fs::read_to_string(data_dir().join("last_room")).ok().and_then(|s| s.trim().parse().ok()), status: String::new(), hs: String::new(), user: String::new(), pass: String::new(),
             rooms: vec![], selected: None, items: vec![], draft: String::new(), images: HashMap::new(), textures: HashMap::new(), lightbox: None, inject_scroll: None, pad: 0.0, icons: HashMap::new(), member_filter: String::new(), switcher: None,
             topic: None, topic_open: false, panel: Panel::None, members: vec![], shown: WINDOW, rescroll: 3, last: None, anchor: None,
-            set_offset: None, paginating: false, at_start: false, shot: None,
+            set_offset: None, paginating: false, at_start: false, shot: None, shot_n: 0,
         }
     }
 
@@ -276,6 +282,7 @@ impl Maser {
 
     fn open(&mut self, id: OwnedRoomId) {
         if self.selected.as_ref() == Some(&id) { return; } // re-opening would blank the room for a frame
+        let _ = std::fs::write(data_dir().join("last_room"), id.as_str());
         self.selected = Some(id.clone());
         self.items.clear();
         self.topic = None;
@@ -884,6 +891,9 @@ impl eframe::App for Maser {
                 self.open(id.clone());
                 if std::env::var("MASER_PANEL").is_ok() { self.panel = Panel::Members; self.send(Cmd::Members(id)); }
             }
+            // Relaunch lands in the room that was open last.
+            if self.selected.is_none() && let Some(id) = self.restore_room.clone() && self.rooms.iter().any(|r| r.id == id) { self.open(id); }
+            if !self.rooms.is_empty() { self.restore_room = None; }
             if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::K)) {
                 self.switcher = if self.switcher.is_some() { None } else { Some((String::new(), 0)) };
             }
@@ -897,6 +907,7 @@ impl eframe::App for Maser {
                 ctx.input_mut(|i| match k.split_once(':') {
                     Some(("wait", n)) => if let Some(n) = n.parse::<u32>().ok().filter(|n| *n > 1) { next = format!("wait:{} {rest}", n - 1); },
                     Some(("wheel", d)) => self.inject_scroll = d.parse().ok(),
+                    Some(("size", wh)) => if let Some((w, h)) = wh.split_once(',') { ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(Vec2::new(w.parse().unwrap_or(900.0), h.parse().unwrap_or(600.0)))); },
                     _ => {
                         let key = match k { "down" => egui::Key::ArrowDown, "up" => egui::Key::ArrowUp, "esc" => egui::Key::Escape, _ => egui::Key::Enter };
                         i.events.push(egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: m });
@@ -908,17 +919,23 @@ impl eframe::App for Maser {
             self.main(ui);
             self.lightbox(ctx);
             self.switcher(ctx);
+        } else if self.restoring {
+            egui::CentralPanel::default().show(ui, |_| {});
         } else {
             egui::CentralPanel::default().show(ui, |ui| self.login(ui));
         }
         if let Some((path, t0, wait)) = &self.shot {
             if t0.elapsed().as_secs_f64() > *wait {
-                let path = path.clone();
-                self.shot = None;
+                // MASER_SHOTS=n: a series `path.1.png … path.n.png` 100 ms apart, then exit.
+                let series: u32 = std::env::var("MASER_SHOTS").ok().and_then(|n| n.parse().ok()).unwrap_or(1);
+                let n = self.shot_n + 1;
+                self.shot_n = n;
+                let file = if series > 1 { format!("{path}.{n}.png") } else { path.clone() };
+                self.shot = if n < series { Some((path.clone(), std::time::Instant::now(), 0.1)) } else { None };
                 ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::ScreenshotCallback::new(move |img| {
                     let [w, h] = img.size;
-                    let _ = image::RgbaImage::from_raw(w as u32, h as u32, img.as_raw().to_vec()).map(|im| im.save(path));
-                    std::process::exit(0);
+                    let _ = image::RgbaImage::from_raw(w as u32, h as u32, img.as_raw().to_vec()).map(|im| im.save(file));
+                    if n >= series { std::process::exit(0); }
                 })));
             }
             ctx.request_repaint_after(Duration::from_millis(200));
@@ -934,14 +951,15 @@ fn data_dir() -> std::path::PathBuf {
 
 async fn build_client(hs: &str) -> anyhow_lite::Result<Client> {
     use matrix_sdk::{config::StoreConfig, cross_process_lock::CrossProcessLockConfig};
-    // Persist state, crypto and the event cache; media lives in memory (we render none yet).
+    // Persist state, crypto, the event cache and media (avatars, thumbnails, originals).
     let dir = data_dir();
+    let media = matrix_sdk_sqlite::SqliteMediaStore::open(&dir, None).await.map_err(|e| e.to_string())?;
     let state = matrix_sdk_sqlite::SqliteStateStore::open(&dir, None).await.map_err(|e| e.to_string())?;
     let crypto = matrix_sdk_sqlite::SqliteCryptoStore::open(&dir, None).await.map_err(|e| e.to_string())?;
     let events = matrix_sdk_sqlite::SqliteEventCacheStore::open(&dir, None).await.map_err(|e| e.to_string())?;
     let client = Client::builder()
         .server_name_or_homeserver_url(hs)
-        .store_config(StoreConfig::new(CrossProcessLockConfig::SingleProcess).state_store(state).crypto_store(crypto).event_cache_store(events))
+        .store_config(StoreConfig::new(CrossProcessLockConfig::SingleProcess).state_store(state).crypto_store(crypto).event_cache_store(events).media_store(media))
         // OAuth (MAS) access tokens are short-lived: refresh them, and persist the new ones.
         .handle_refresh_tokens()
         .build()
@@ -1264,7 +1282,7 @@ async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
         }.await;
         match restored {
             Ok(s) => { sdk = Some(s); ui.send(move |m| { m.logged_in = true; }); }
-            Err(e) => set(&ui, |m, s| m.status = s, format!("Restore failed: {e}")),
+            Err(e) => set(&ui, |m, s| { m.status = s; m.restoring = false; }, format!("Restore failed: {e}")),
         }
     }
 

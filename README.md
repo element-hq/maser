@@ -50,9 +50,9 @@ blenderui window (UI thread)  ──Cmd queue──▶  tokio thread: matrix-sdk
 * Avatars: 80 px crop thumbnails via the SDK media API, decoded with the `image`
   crate (png + jpeg only), circle-masked, and handed to blenderui as RGBA
   (`Image::from_rgba`); the view caches them by `mxc://` URI.
-* State: sqlite state, crypto and event-cache stores in `~/.maser/` using the
-  **system** libsqlite3 (not `bundled`); the media store is in memory until we
-  render media. `session.json` holds homeserver + tokens.
+* State: sqlite state, crypto, event-cache and (egui branch) media stores in
+  `~/.maser/` using the **system** libsqlite3 (not `bundled`). `session.json`
+  holds homeserver + tokens.
 * blenderui with `default-features = false`: no image codecs, video, GPU path,
   file browser or FreeType (stb_truetype renders the same). `CFLAGS` in
   `.cargo/config.toml` pass `-DBUI_NO_INTER` (system font instead of the
@@ -116,13 +116,19 @@ an animated target outlives the frame that set it and fights those shifts.
 `MASER_TRACE=1` prints the per-frame scroll state. The client is built with
 `handle_refresh_tokens()` and persists refreshed tokens to `session.json` (MAS
 access tokens expire in minutes; without this, media and sync fail while cached
-rooms still render). Members panel has a live filter over name and id. Images and videos render as
+rooms still render). The last open room is remembered in `~/.maser/last_room` and reopened on launch;
+while a saved session restores the window stays blank instead of flashing the
+login form. Members panel has a live filter over name and id. Images and videos render as
 thumbnails (server-scaled to fit 800x600, or the sender's thumbnail for encrypted
 media) with their caption; a blurhash (`xyz.amorgan.blurhash`, decoded at 32x32)
 shows until the thumbnail lands. Tapping an image, or the avatar in member info,
 opens a full-window viewer of the original (thumbnail plus spinner while it
 downloads; Esc or click closes). Tapping a video downloads it to the temp dir and
-hands it to the OS player (`open` / `xdg-open`): no in-app video decoding. Cmd/Ctrl-K opens a room
+hands it to the OS player (`open` / `xdg-open`): no in-app video decoding. All
+media goes through the SDK's sqlite media store, so avatars, thumbnails and
+originals come back offline and are fetched once (default SDK retention policy).
+`MASER_SHOTS=n` with `--screenshot` writes a series 100 ms apart; the input hook
+also takes `size:<w>,<h>`. Cmd/Ctrl-K opens a room
 switcher (name and canonical alias, arrows/Enter/Esc, all hits in a scrolling list;
 `MASER_SWITCHER=<query>` pre-opens it and `MASER_KEYS="down enter"` injects input for
 smoke tests: keys, `wait:<frames>`, `wheel:<px>`).

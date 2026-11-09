@@ -10,9 +10,9 @@ matrix-sdk = { path = "../matrix-rust-sdk/crates/matrix-sdk", default-features =
 matrix-sdk-base = { path = "../matrix-rust-sdk/crates/matrix-sdk-base", default-features = false }
 # `html`: ruma-html (html5ever) parses + sanitises formatted bodies for rich text.
 matrix-sdk-ui = { path = "../matrix-rust-sdk/crates/matrix-sdk-ui", default-features = false, features = ["html"] }
-# State, crypto and event-cache stores (offline history); media stays in memory until we render
-# any. System libsqlite3 (macOS ships one): the `bundled` feature would compile sqlite in.
-matrix-sdk-sqlite = { path = "../matrix-rust-sdk/crates/matrix-sdk-sqlite", default-features = false, features = ["state-store", "crypto-store", "event-cache-store"] }
+# State, crypto, event-cache (offline history) and media (avatars/thumbnails offline) stores.
+# System libsqlite3 (macOS ships one): the `bundled` feature would compile sqlite in.
+matrix-sdk-sqlite = { path = "../matrix-rust-sdk/crates/matrix-sdk-sqlite", default-features = false, features = ["state-store", "crypto-store", "event-cache-store", "media-store"] }
 # eframe with the GL backend (wgpu is far larger); accesskit for screen readers; system_fonts
 # so emoji fall back to the platform colour emoji font; color_fonts renders them.
 eframe = { version = "0.37", default-features = false, features = ["glow", "default_fonts", "accesskit", "clipboard", "links", "system_fonts"] }
