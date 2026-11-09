@@ -259,11 +259,15 @@ struct Item {
     local: bool,
 }
 
-// Compound dark-theme tokens (compound-design-tokens).
-const TEXT_SECONDARY: u32 = 0xa9b2bc;
-const BORDER: u32 = 0x3f4349;
-const SELECTED: u32 = 0x4a4d52;
-const ACCENT: u32 = 0x0dbd8b;
+// Compound dark-theme semantic tokens (compound-design-tokens, cpd-theme-dark).
+const TEXT_PRIMARY: u32 = 0xebeef2;   // --cpd-color-text-primary (gray-1400)
+const TEXT_SECONDARY: u32 = 0x808994; // --cpd-color-text-secondary (gray-900)
+const TEXT_DISABLED: u32 = 0x656c76;  // --cpd-color-text-disabled (gray-800): timestamps
+const BG_CANVAS: u32 = 0x101317;      // --cpd-color-bg-canvas-default
+const BG_SUBTLE: u32 = 0x1d1f24;      // --cpd-color-bg-subtle-secondary (gray-300): inputs, hover
+const BORDER: u32 = 0x3c3f44;         // --cpd-color-border-interactive-secondary (gray-600)
+const SELECTED: u32 = 0x26282d;       // --cpd-color-bg-subtle-primary (gray-400)
+const ACCENT: u32 = 0x129a78;         // --cpd-color-bg-accent-rest (green-900)
 /// `--cpd-color-bg-decorative-N` / `--cpd-color-text-decorative-N`, N = 1..=6.
 const DECORATIVE: [(u32, u32); 6] = [
     (0x002600, 0x56c02c), (0x001b4e, 0x21bacd), (0x37004e, 0xd991de),
@@ -1116,7 +1120,7 @@ impl Maser {
                     }
                     ui.vertical(|ui| {
                         if !grouped {
-                            ui.label(bold(&i.sender).size(14.0));
+                            ui.label(bold(&i.sender).size(14.0).color(c(decorative(&i.sender_id).1)));
                         }
                         if let Some((who, what)) = &i.reply {
                             let quote = if who.is_empty() { format!("│ {what}") } else { format!("│ {who}: {what}") };
@@ -2081,7 +2085,19 @@ async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                     }
                 }
                 Cmd::Call(id) => if let Some(s) = &mut sdk {
-                    let encrypted = match s.client.get_room(&id) { Some(r) => r.latest_encryption_state().await.map(|e| e.is_encrypted()).unwrap_or(false), None => false };
+                    let encrypted = match s.client.get_room(&id) {
+                        Some(r) => {
+                            let cached = r.latest_encryption_state().await.map(|e| e.is_encrypted()).unwrap_or(false);
+                            if std::env::var_os("MASER_TRACE").is_some() { eprintln!("call: t {:.3} encryption_state {:?}", t(), r.encryption_state()); }
+                            // The cached state only refetches while Unknown, so a room another client just
+                            // encrypted can still read NotEncrypted: ask the server for the state event.
+                            cached || {
+                                use matrix_sdk::ruma::{api::client::state::get_state_event_for_key, events::StateEventType};
+                                s.client.send(get_state_event_for_key::v3::Request::new(id.clone(), StateEventType::RoomEncryption, String::new())).await.is_ok()
+                            }
+                        }
+                        None => false,
+                    };
                     if !encrypted {
                         ui.send(|m| m.call = Some(rtc::CallState { status: "Calls need an encrypted room".into(), ended: true, ..Default::default() }));
                     } else {
@@ -2287,7 +2303,7 @@ const GUTTER: f32 = 44.0;
 fn stamp(ui: &egui::Ui, row: Rect, ts: u64, always: bool) {
     let full = Rect::from_min_max(pos2(ui.max_rect().left(), row.top()), pos2(ui.max_rect().right(), row.bottom()));
     if always || ui.rect_contains_pointer(full) {
-        ui.painter().text(pos2(row.left(), row.top() + 2.0), egui::Align2::LEFT_TOP, clock(ts), FontId::proportional(11.0), c(TEXT_SECONDARY));
+        ui.painter().text(pos2(row.left(), row.top() + 2.0), egui::Align2::LEFT_TOP, clock(ts), FontId::proportional(11.0), c(TEXT_DISABLED));
     }
 }
 
@@ -2368,6 +2384,22 @@ fn main() {
         // Pad, prepend and stale-offset corrections can each need a re-run of the same frame.
         cc.egui_ctx.options_mut(|o| o.max_passes = std::num::NonZeroUsize::new(3).unwrap());
         cc.egui_ctx.all_styles_mut(|s| {
+            // Compound dark: canvas background, primary text, subtle fills and hairlines.
+            let v = &mut s.visuals;
+            v.panel_fill = c(BG_CANVAS);
+            v.window_fill = c(BG_CANVAS);
+            v.extreme_bg_color = c(BG_SUBTLE);
+            v.faint_bg_color = c(BG_SUBTLE);
+            v.override_text_color = Some(c(TEXT_PRIMARY));
+            v.widgets.noninteractive.bg_stroke.color = c(BORDER);
+            v.widgets.noninteractive.fg_stroke.color = c(TEXT_PRIMARY);
+            v.widgets.inactive.bg_fill = c(SELECTED);
+            v.widgets.inactive.weak_bg_fill = c(SELECTED);
+            v.widgets.hovered.bg_fill = c(BORDER);
+            v.widgets.hovered.weak_bg_fill = c(BORDER);
+            v.widgets.active.bg_fill = c(BORDER);
+            v.widgets.active.weak_bg_fill = c(BORDER);
+            v.selection.bg_fill = c(ACCENT).linear_multiply(0.4);
             s.scroll_animation = egui::style::ScrollAnimation::none();
             // No kinetic coasting or rubber band: a programmatic offset past the previous frame's
             // bounds (prepend shift, window shrink) would otherwise be treated as overscroll and

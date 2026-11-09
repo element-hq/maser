@@ -1078,6 +1078,12 @@ mod vp8 {
         pub fn encode(&mut self, f: &I420Buffer, duration_ms: u64, keyframe: bool) -> Option<(Vec<u8>, bool)> {
             let (w, h) = (f.width as usize, f.height as usize);
             let (cw, ch) = (w.div_ceil(2), h.div_ceil(2));
+            // A frame whose planes are shorter than its size says (seen once from the camera path) is dropped, not a panic.
+            let short = |d: &[u8], stride: u32, rows: usize, cols: usize| rows == 0 || cols == 0 || d.len() < (rows - 1) * stride as usize + cols;
+            if short(&f.data_y, f.stride_y, h, w) || short(&f.data_u, f.stride_u, ch, cw) || short(&f.data_v, f.stride_v, ch, cw) {
+                if std::env::var_os("MASER_TRACE").is_some() { eprintln!("rtc: short frame {w}x{h} y {} u {} v {}", f.data_y.len(), f.data_u.len(), f.data_v.len()); }
+                return None;
+            }
             self.buf.clear();
             for r in 0..h { self.buf.extend_from_slice(&f.data_y[r * f.stride_y as usize..][..w]); }
             for r in 0..ch { self.buf.extend_from_slice(&f.data_u[r * f.stride_u as usize..][..cw]); }
