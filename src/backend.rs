@@ -2,6 +2,19 @@
 
 use super::*;
 
+/// A timeline item's id from its string: an event id, or a local echo's transaction id.
+fn item_id(item: &str) -> TimelineEventItemId {
+    match <&matrix_sdk::ruma::EventId>::try_from(item) {
+        Ok(ev) => TimelineEventItemId::EventId(ev.to_owned()),
+        Err(_) => TimelineEventItemId::TransactionId(item.into()),
+    }
+}
+
+/// Text typed in the composer as message content (`/me ` makes an emote).
+fn text_content(body: &str) -> RoomMessageEventContent {
+    match body.strip_prefix("/me ") { Some(e) => RoomMessageEventContent::emote_plain(e), None => RoomMessageEventContent::text_plain(body) }
+}
+
 pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
     let set = |ui: &UiSender, f: fn(&mut Maser, String), s: String| {
         ui.send(move |m| { f(m, s); });
@@ -135,14 +148,67 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                     if let Some(room) = s.client.get_room(&id) {
                         let topic = room_topic(&room).await;
                         let id2 = id.clone();
-                        ui.send(move |m| { if m.selected.as_ref() == Some(&id2) { m.topic = topic; } });
+                        let can_redact = match (room.power_levels().await, s.client.user_id()) { (Ok(p), Some(me)) => p.user_can_redact_event_of_other(me), _ => false };
+                        ui.send(move |m| { if m.selected.as_ref() == Some(&id2) { m.topic = topic; m.can_redact = can_redact; } });
                     }
                     s.push_items(&ui);
                 }
-                Cmd::Send(id, body) => if let Some(s) = &mut sdk && let Some(tl) = s.timeline(&id).await {
-                    let content = match body.strip_prefix("/me ") { Some(e) => RoomMessageEventContent::emote_plain(e), None => RoomMessageEventContent::text_plain(body) };
-                    let _ = tl.send(content.into()).await;
+                Cmd::Send(id, body, reply) => if let Some(s) = &mut sdk && let Some(tl) = s.timeline(&id).await {
+                    let content = text_content(&body);
+                    match reply.and_then(|r| matrix_sdk::ruma::OwnedEventId::try_from(r).ok()) {
+                        Some(to) => if let Err(e) = tl.send_reply(content.into(), to).await { eprintln!("maser: reply: {e}"); },
+                        None => { let _ = tl.send(content.into()).await; }
+                    }
                 }
+                Cmd::Edit(room, item, body) => if let Some(s) = &mut sdk && let Some(tl) = s.timeline(&room).await {
+                    if let Err(e) = tl.edit(&item_id(&item), matrix_sdk::room::edit::EditedContent::RoomMessage(text_content(&body).into())).await { eprintln!("maser: edit: {e}"); }
+                }
+                Cmd::Redact(room, item) => if let Some(s) = &mut sdk && let Some(tl) = s.timeline(&room).await {
+                    if let Err(e) = tl.redact(&item_id(&item), None).await { eprintln!("maser: remove: {e}"); }
+                }
+                // Every version of a message: the original, then its edits in order.
+                Cmd::History(room, event) => if let Some(s) = &mut sdk && let Some(tl) = s.timeline(&room).await && let Ok(ev) = matrix_sdk::ruma::OwnedEventId::try_from(event.as_str()) {
+                    let ui = ui.clone();
+                    tokio::spawn(async move {
+                        let revisions = tl.edit_revisions(&ev).await.unwrap_or_default();
+                        let versions: Vec<(u64, String)> = revisions.into_iter().filter_map(|r| Some((r.timestamp.map(|t| t.0.into()).unwrap_or(0), strip_reply_fallback(r.content.as_message()?.body())))).collect();
+                        ui.send(move |m| if let Some((id, v)) = &mut m.history && *id == event { *v = Some(versions); });
+                    });
+                }
+                Cmd::Sender(room, event) => if let Some(s) = &sdk && let Some(r) = s.client.get_room(&room) && let Ok(ev) = matrix_sdk::ruma::OwnedEventId::try_from(event.as_str()) {
+                    let ui = ui.clone();
+                    tokio::spawn(async move {
+                        let Ok(e) = r.event(&ev, None).await else { return };
+                        let Ok(Some(uid)) = e.raw().get_field::<matrix_sdk::ruma::OwnedUserId>("sender") else { return };
+                        let (name, avatar) = match r.get_member_no_sync(&uid).await {
+                            Ok(Some(m)) => (m.name().to_owned(), m.avatar_url().map(|u| u.to_string())),
+                            _ => (uid.localpart().to_owned(), None),
+                        };
+                        ui.send(move |_| { name_ids([(uid.to_string(), name, avatar)]); event_senders([(event, uid.to_string())]); });
+                    });
+                }
+                Cmd::Source(room, event) => if let Some(s) = &sdk && let Some(r) = s.client.get_room(&room) && let Ok(ev) = matrix_sdk::ruma::OwnedEventId::try_from(event.as_str()) {
+                    let ui = ui.clone();
+                    tokio::spawn(async move {
+                        let json = match r.event(&ev, None).await {
+                            Ok(e) => serde_json::from_str::<serde_json::Value>(e.raw().json().get()).ok().and_then(|v| serde_json::to_string_pretty(&v).ok()).unwrap_or_else(|| e.raw().json().get().to_owned()),
+                            Err(e) => format!("Could not load the event: {e}"),
+                        };
+                        ui.send(move |m| if let Some((id, s)) = &mut m.source && *id == event { *s = Some(json); });
+                    });
+                }
+                Cmd::Link(room, event) => if let Some(s) = &sdk && let Some(r) = s.client.get_room(&room) && let Ok(ev) = matrix_sdk::ruma::OwnedEventId::try_from(event) {
+                    match r.matrix_event_permalink(ev).await { Ok(uri) => ui.ctx.copy_text(uri.to_string()), Err(e) => eprintln!("maser: link: {e}") }
+                }
+                Cmd::Save(source, path) => if let Some(s) = &sdk {
+                    let media = s.client.media();
+                    tokio::spawn(async move {
+                        match media.get_media_content(&MediaRequestParameters { source, format: MediaFormat::File }, true).await {
+                            Ok(bytes) => if let Err(e) = std::fs::write(&path, bytes) { eprintln!("maser: save {}: {e}", path.display()); },
+                            Err(e) => eprintln!("maser: download: {e}"),
+                        }
+                    });
+                },
                 Cmd::Attach(id, path, caption) => if let Some(s) = &mut sdk && let Some(tl) = s.timeline(&id).await {
                     let mime = mime_guess2::from_path(&path).first_or_octet_stream();
                     let mut cfg = matrix_sdk_ui::timeline::AttachmentConfig::default();
@@ -151,6 +217,10 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                     if let Some((info, thumb)) = tokio::task::spawn_blocking({ let path = path.clone(); move || thumbnail(&path) }).await.ok().flatten() {
                         cfg.info = Some(matrix_sdk::attachment::AttachmentInfo::Image(info));
                         cfg.thumbnail = Some(thumb);
+                    } else {
+                        // Any other file: its size, for the card receivers draw.
+                        let size = std::fs::metadata(&path).ok().and_then(|m| matrix_sdk::ruma::UInt::try_from(m.len()).ok());
+                        cfg.info = Some(matrix_sdk::attachment::AttachmentInfo::File(matrix_sdk::attachment::BaseFileInfo { size }));
                     }
                     // Off the loop: reading and storing the file can take a while for a big photo.
                     let tl = tl.clone();
@@ -179,11 +249,7 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                     });
                 }
                 Cmd::React(room, item, key) => if let Some(s) = &mut sdk && let Some(tl) = s.timeline(&room).await {
-                    let id = match <&matrix_sdk::ruma::EventId>::try_from(item.as_str()) {
-                        Ok(ev) => TimelineEventItemId::EventId(ev.to_owned()),
-                        Err(_) => TimelineEventItemId::TransactionId(item.into()),
-                    };
-                    let _ = tl.toggle_reaction(&id, &key).await;
+                    let _ = tl.toggle_reaction(&item_id(&item), &key).await;
                 }
                 // Member list: ids only (one cheap store query); rows resolve their profile
                 // as they scroll into view. Sorted by id since names aren't known yet.
@@ -201,7 +267,9 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                     };
                     s.fetch_avatar(avatar.as_ref());
                     let id = uid.to_string();
+                    let learn = (id.clone(), name.clone(), avatar.as_ref().map(|u| u.to_string()));
                     ui.send(move |m| {
+                        name_ids([learn]);
                         if m.selected.as_ref() != Some(&room) { return; }
                         let resolved = Member { id: id.clone(), name, avatar, resolved: true };
                         if let Ok(i) = m.members.binary_search_by(|x| x.id.cmp(&id)) { m.members[i] = resolved.clone(); }
@@ -282,7 +350,7 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                 let rooms = s.rooms();
                 if rooms != s.last_rooms {
                     s.last_rooms = rooms.clone();
-                    ui.send(move |m| { m.rooms = rooms; });
+                    ui.send(move |m| { m.set_rooms(rooms); });
                 }
             },
         }

@@ -7,7 +7,7 @@ impl Maser {
         Maser {
             tx, rx, logged_in: false, restoring: data_dir().join("session.json").exists(),
             restore_room: std::fs::read_to_string(data_dir().join("last_room")).ok().and_then(|s| s.trim().parse().ok()), layout: Persisted::default(), seen: Persisted::default(), layout_dirty: None, probed: None, verified: None, verify: Verify::Idle, recovery_key: String::new(), verify_later: false, hairline: 0.0, hs: std::env::var("MASER_HS").unwrap_or_default(), status: String::new(), user: String::new(), pass: String::new(),
-            rooms: vec![], selected: None, items: vec![], draft: String::new(), images: HashMap::new(), textures: HashMap::new(), lightbox: None, tiles: None, map_mem: walkers::MapMemory::default(), inject_scroll: None, pad: 0.0, icons: HashMap::new(), member_filter: String::new(), switcher: None, call: None, call_frames: HashMap::new(), call_tex: HashMap::new(), call_tile_h: HashMap::new(), geo: None,
+            rooms: vec![], selected: None, items: vec![], draft: String::new(), compose: Compose::New, focus_composer: false, menu: None, removing: None, history: None, source: None, goto: None, flash: None, can_redact: false, images: HashMap::new(), textures: HashMap::new(), lightbox: None, tiles: None, map_mem: walkers::MapMemory::default(), inject_scroll: None, pad: 0.0, icons: HashMap::new(), member_filter: String::new(), switcher: None, call: None, call_frames: HashMap::new(), call_tex: HashMap::new(), call_tile_h: HashMap::new(), geo: None,
             topic: None, topic_open: false, panel: Panel::None, members: vec![], shown: WINDOW, rescroll: 0, last: None, anchor: None,
             set_offset: None, last_off: 0.0, paginating: false, at_start: false, shot: None, shot_n: 0,
         }
@@ -26,7 +26,15 @@ impl Maser {
 
     /// New timeline snapshot. Busy rooms' recent events are mostly joins/leaves we don't
     /// show, so keep paginating until there is a screenful of messages.
+    /// New room list (and the names pills show for room links).
+    pub(crate) fn set_rooms(&mut self, rooms: Vec<RoomSummary>) {
+        name_ids(rooms.iter().flat_map(|r| { let av = r.avatar.as_ref().map(|u| u.to_string()); [Some((r.id.to_string(), r.name.clone(), av.clone())), r.alias.clone().map(|a| (a, r.name.clone(), av))] }).flatten());
+        self.rooms = rooms;
+    }
+
     pub(crate) fn set_items(&mut self, items: Vec<Item>) {
+        name_ids(items.iter().map(|i| (i.sender_id.clone(), i.sender.clone(), i.avatar.as_ref().map(|u| u.to_string()))));
+        event_senders(items.iter().filter(|i| i.remote()).map(|i| (i.id.clone(), i.sender_id.clone())));
         self.shown += items.len().saturating_sub(self.items.len());
         self.items = items;
         if self.items.iter().filter(|i| matches!(i.kind, Kind::Msg { .. })).count() < 15 {
@@ -55,6 +63,10 @@ impl Maser {
 
     pub(crate) fn open(&mut self, id: OwnedRoomId) {
         if self.selected.as_ref() == Some(&id) { return; } // re-opening would blank the room for a frame
+        // What was aimed at the old room's messages goes with it (an edit gives the draft back).
+        self.cancel_compose();
+        (self.menu, self.removing, self.history, self.source, self.goto, self.flash, self.can_redact) = (None, None, None, None, None, None, false);
+        self.focus_composer = true; // typing goes to the room just opened
         let _ = std::fs::write(data_dir().join("last_room"), id.as_str());
         self.selected = Some(id.clone());
         self.items.clear();
@@ -71,13 +83,6 @@ impl Maser {
         self.send(Cmd::Open(id));
     }
 
-    pub(crate) fn send_draft(&mut self) {
-        if let (Some(id), false) = (&self.selected, self.draft.trim().is_empty()) {
-            let body = std::mem::take(&mut self.draft);
-            self.rescroll = 3;
-            self.send(Cmd::Send(id.clone(), body));
-        }
-    }
 }
 
 impl eframe::App for Maser {
@@ -149,6 +154,22 @@ impl eframe::App for Maser {
                     None if k == "pick" => self.pick(51.5074, -0.1278),
                     None if k == "call" => if let Some(id) = self.selected.clone() { self.call(id); },
                     None if k == "hangup" => self.send(Cmd::Hangup),
+                    // Message actions on the newest message they apply to: act:menu|reply|edit|remove|history|source|link|react,
+                    // cancel (the reply or edit), goto:<matrix URI or matrix.to URL> (as clicking that link).
+                    Some(("act", what)) => if let Some(i) = self.items.iter().rev().find(|i| i.remote() && matches!(i.kind, Kind::Msg { .. }) && match what { "edit" => i.editable, "history" => i.edited, "remove" => i.own, _ => true }).cloned() && let Some(room) = self.selected.clone() {
+                        match what {
+                            "menu" => self.menu = Some((i.id, ctx.content_rect().center())),
+                            "reply" => self.start_reply(&i),
+                            "edit" => self.start_edit(&i),
+                            "remove" => self.send(Cmd::Redact(room, i.id)),
+                            "history" => self.follow(&format!("maser:edits/{}", i.id)),
+                            "link" => self.send(Cmd::Link(room, i.id)),
+                            "source" => self.view_source(room, i.id),
+                            _ => self.send(Cmd::React(room, i.id, QUICK_REACTIONS[0].to_owned())),
+                        }
+                    },
+                    Some(("goto", url)) => self.follow(url),
+                    None if k == "cancel" => self.cancel_compose(),
                     // As closing the window does.
                     None if k == "quit" => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
                     None if k == "video" => { let m = !self.call.as_ref().is_some_and(|c| c.video_muted); if let Some(c) = &mut self.call { c.video_muted = m; } self.send(Cmd::Video(m)); },
@@ -172,7 +193,19 @@ impl eframe::App for Maser {
             // Drag and drop onto the window: the first file goes to the open room's upload preview.
             let (dropped, hovering) = ctx.input(|i| (i.raw.dropped_files.first().map(|f| f.path().to_path_buf()), !i.raw.hovered_files.is_empty()));
             if let Some(path) = dropped && let Some(id) = self.selected.clone() { self.upload(id, path); }
+            if let Some(url) = ctx.data_mut(|d| d.remove_temp::<String>(egui::Id::unique("follow"))) { self.follow(&url); }
+            self.message_menu(ctx);
             self.main(ui);
+            self.remove_modal(ctx);
+            self.history_modal(ctx);
+            self.source_modal(ctx);
+            // What pills were drawn without this frame: textures we have go in next frame, the
+            // rest is asked of the SDK (which fetches each thing once).
+            for w in pill_wants() { match w {
+                Want::Avatar(u) => match self.tex(ctx, &u) { Some((t, _)) => { pill_tex(u, t); ctx.request_repaint(); } None => self.send(Cmd::Avatar(u.into())) },
+                Want::User(u) => if let (Some(room), Ok(u)) = (self.selected.clone(), matrix_sdk::ruma::OwnedUserId::try_from(u)) { self.send(Cmd::Profile(room, u)); },
+                Want::Sender(room, event) => if let Some(r) = self.rooms.iter().find(|r| r.id.as_str() == room || r.alias.as_deref() == Some(room.as_str())) { self.send(Cmd::Sender(r.id.clone(), event)); },
+            } }
             if hovering && self.selected.is_some() { ui.painter().rect_stroke(ctx.content_rect().shrink(2.0), 6.0, Stroke::new(3.0, c(ACCENT)), egui::StrokeKind::Inside); }
             self.lightbox(ctx);
             self.switcher(ctx);
