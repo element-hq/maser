@@ -53,7 +53,8 @@ impl Maser {
         let top = ui.clip_rect().top();
         let h = HEADER - (ui.cursor().top() - top) - 8.0;
         let inner = ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), h), Layout::left_to_right(Align::Center), add).response.rect;
-        let y = inner.bottom().max(top + HEADER - 1.0);
+        // A header grown past HEADER (an expanded topic) keeps a grid unit under its content.
+        let y = if inner.bottom() > top + HEADER - 8.0 { inner.bottom() + 8.0 } else { top + HEADER - 1.0 };
         ui.painter().hline(ui.clip_rect().x_range(), y, ui.visuals().widgets.noninteractive.bg_stroke);
         ui.add_space((y - ui.cursor().top()).max(0.0)); // from the cursor, which is an item spacing past `inner`
         y

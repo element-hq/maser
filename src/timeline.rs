@@ -12,6 +12,8 @@ pub(crate) fn day_of(ts: u64) -> (i32, String) {
 }
 
 pub(crate) const DAY_PILL: f32 = 24.0;
+/// Seconds the sticky day stays after the last scroll.
+const STICKY_DAY: f64 = 3.0;
 
 /// Left margin of every timeline row: its hh:mm, shown while the row is hovered, always on the
 /// newest item.
@@ -76,6 +78,8 @@ impl Maser {
         if let Some(off) = self.set_offset.take() { sa = sa.vertical_scroll_offset(off); }
         let mut first = None;
         let mut pills: Vec<(Rect, String)> = Vec::new();
+        // Where each rendered day starts (its pill, or the first item when that has none).
+        let mut days: Vec<(f32, String)> = Vec::new();
         let out = sa.show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             if let Some(d) = self.inject_scroll.take() { ui.scroll_with_delta(Vec2::new(0.0, d)); }
@@ -102,8 +106,12 @@ impl Maser {
                 let (d, label) = day_of(i.ts);
                 if last_day.is_some_and(|l| l != d) || (last_day.is_none() && self.at_start) {
                     flush(ui, &mut run);
-                    pills.push((day_pill(ui, &label), label));
+                    let band = day_pill(ui, &label);
+                    days.push((band.top(), label.clone()));
+                    pills.push((band, label));
                     prev = None;
+                } else if last_day.is_none() {
+                    days.push((ui.cursor().top(), label));
                 }
                 last_day = Some(d);
                 let last = last_id.as_ref() == Some(&i.id);
@@ -183,20 +191,26 @@ impl Maser {
             ui.min_rect().min.y
         });
         let (off, h) = (out.state.clamped_offset().y, out.content_size.y);
-        // The newest pill scrolled past stays stuck straddling the header hairline (laser's sticky
-        // day), fading out as the next in-flow pill comes within a pill height of it. Above the
-        // viewport the in-flow pill is clipped, so the overlay follows it up until it holds.
+        // The sticky day: while scrolling (and for a few seconds after) the day of whatever is at
+        // the top shows a grid unit below the timeline's top edge, giving way as the next day's
+        // in-flow pill comes up to it.
         let view = out.inner_rect;
-        let hold = self.hairline - DAY_PILL / 2.0;
-        if let Some((r, label)) = pills.iter().filter(|(r, _)| r.top() <= view.top() + 1.0).last() {
-            let y = r.top().max(hold);
-            let next = pills.iter().find(|(r, _)| r.top() > view.top() + 1.0);
-            let visible = !next.is_some_and(|(r, _)| r.top() - y < DAY_PILL);
-            let a = ui.ctx().animate_bool_with_time(egui::Id::new("stuck day"), visible, 0.25);
+        let hold = self.hairline + 8.0;
+        let now = ui.input(|i| i.time);
+        let key = egui::Id::unique("day scroll");
+        let (was, mut moved): (f32, f64) = ui.ctx().data(|d| d.get_temp(key)).unwrap_or((off, f64::NEG_INFINITY));
+        if self.rescroll > 0 { moved = f64::NEG_INFINITY; } else if (off - was).abs() > 0.5 { moved = now; }
+        ui.ctx().data_mut(|d| d.insert_temp(key, (off, moved)));
+        let recent = now - moved < STICKY_DAY;
+        if recent { ui.ctx().request_repaint_after(Duration::from_secs_f64(STICKY_DAY - (now - moved) + 0.05)); }
+        if let Some((_, label)) = days.iter().filter(|(top, _)| *top <= hold).last() {
+            let next = pills.iter().find(|(r, _)| r.top() > hold);
+            let visible = recent && !next.is_some_and(|(r, _)| r.top() - hold < DAY_PILL + 8.0);
+            let a = ui.ctx().animate_bool_with_time(egui::Id::unique("stuck day"), visible, 0.25);
             if a > 0.0 {
-                let band = Rect::from_min_size(pos2(view.left(), y), Vec2::new(view.width(), DAY_PILL));
+                let band = Rect::from_min_size(pos2(view.left(), hold), Vec2::new(view.width(), DAY_PILL));
                 // `Painter::with_clip_rect` intersects with the panel's clip; the layer painter doesn't.
-                paint_day_pill(&ui.ctx().layer_painter(ui.layer_id()).with_clip_rect(view.with_min_y(hold - 1.0)), band, label, a);
+                paint_day_pill(&ui.ctx().layer_painter(ui.layer_id()).with_clip_rect(view.with_min_y(self.hairline)), band, label, a);
             }
         }
         // Overlay, not a layout item: in the content it would change the height and the first-item

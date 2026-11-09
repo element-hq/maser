@@ -357,7 +357,7 @@ struct Maser {
     verify: Verify,
     recovery_key: String,
     verify_later: bool,
-    /// y of the room header's hairline; the stuck day pill straddles it.
+    /// y of the bottom of the room header (or call panel): the top of the timeline.
     hairline: f32,
     /// A saved session is being restored: show nothing rather than flash the login form.
     restoring: bool,
