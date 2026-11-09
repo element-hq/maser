@@ -91,7 +91,9 @@ frame is written as a binary PPM (`sips -s format png out.ppm --out out.png`).
 
 ## Branch `egui`
 
-Same SDK thread, commands and snapshots; the view is eframe 0.37 (glow backend,
+Login page: once a homeserver is typed (or at first paint for the default) the SDK thread
+probes it for OAuth 2.0 auth metadata; if it has it, only the browser login is offered.
+`MASER_HS=<url>` prefills the field for smoke tests. Same SDK thread, commands and snapshots; the view is eframe 0.37 (glow backend,
 accesskit, system fonts) instead of blenderui. What it buys: selectable text
 everywhere, native draggable scrollbars, resizable side panels, colour emoji via
 the platform font, screen-reader support via accesskit, and
@@ -122,14 +124,17 @@ and clamps afterwards, so any frame whose content or viewport height changes (re
 page landing) would paint once with a stale offset: the timeline compares the painted offset
 with the final one and discards such a pass too (`max_passes` is 3: pad, prepend and stale
 offset can each need one). Snapshots from the SDK thread are only drained on a frame's first
-pass. `MASER_TRACE=1` prints the per-frame scroll state. The client is built with
+pass. The pagination spinner is painted over the top of the scroll area, not laid out in it, so
+starting or finishing a page never changes the content height. `MASER_TRACE=1` prints the
+per-frame scroll state. The client is built with
 `handle_refresh_tokens()` and persists refreshed tokens to `session.json` (MAS
 access tokens expire in minutes; without this, media and sync fail while cached
 rooms still render). The last open room is remembered in `~/.maser/last_room` and reopened on launch.
 `~/.maser/layout` (JSON, written half a second after it last changed) holds the window
 position and inner size, both panel widths and the right panel's contents (`members` or
 `member:<id>`, which resolves once the room opens); while a saved session restores, the
-app draws that layout empty instead of a blank window or the login form. Members panel has a live filter over name and id. Images and videos render as
+app draws that layout empty instead of a blank window or the login form. The side panels are capped so the centre column keeps 200 px (and the window has a
+matching minimum size). Members panel has a live filter over name and id. Images and videos render as
 thumbnails (server-scaled to fit 800x600, or the sender's thumbnail for encrypted
 media) with their caption; a blurhash (`xyz.amorgan.blurhash`, decoded at 32x32)
 shows until the thumbnail lands. Tapping an image, or the avatar in member info,
@@ -139,8 +144,8 @@ hands it to the OS player (`open` / `xdg-open`): no in-app video decoding. All
 media goes through the SDK's sqlite media store, so avatars, thumbnails and
 originals come back offline and are fetched once (default SDK retention policy).
 `MASER_SHOTS=n` with `--screenshot` writes a series 100 ms apart; the input hook
-also takes `right:<w>` (right panel width, as a separator drag would set it) and
-`size:<w>,<h>` (window inner size). Cmd/Ctrl-K opens a room
+also takes `right:<w>` (right panel width, as a separator drag would set it),
+`size:<w>,<h>` (window inner size) and `open:<room name prefix>` (as a room list click). Cmd/Ctrl-K opens a room
 switcher (name and canonical alias, arrows/Enter/Esc, all hits in a scrolling list;
 `MASER_SWITCHER=<query>` pre-opens it and `MASER_KEYS="down enter"` injects input for
 smoke tests: keys, `wait:<frames>`, `wheel:<px>`).
