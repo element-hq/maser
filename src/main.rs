@@ -65,6 +65,9 @@ struct Member {
     resolved: bool,
 }
 
+#[derive(Clone)]
+enum Lightbox { Image(String), Map(String) }
+
 /// The right panel.
 #[derive(Clone, PartialEq)]
 enum Panel {
@@ -97,10 +100,42 @@ impl Persisted {
 
 #[derive(Clone, PartialEq)]
 enum Kind {
-    /// A message: plain body, `formatted_body` when it has an HTML one, and an image/video.
-    Msg { body: String, html: Option<String>, media: Option<Media> },
+    /// A message: plain body, `formatted_body` when it has an HTML one, an image/video, or a
+    /// location (static `m.location`, or a live share's latest beacon).
+    Msg { body: String, html: Option<String>, media: Option<Media>, loc: Option<Loc> },
     /// A state change, as one line ("alice joined the room").
     State(String),
+}
+
+/// A point on the map; `live` is None for a static location, else whether the share is still on.
+#[derive(Clone, PartialEq)]
+struct Loc { lat: f64, lon: f64, live: Option<bool> }
+
+/// "geo:lat,lon;u=35" -> (lat, lon).
+fn geo(uri: &str) -> Option<(f64, f64)> {
+    let (lat, lon) = uri.strip_prefix("geo:")?.split(';').next()?.split_once(',')?;
+    Some((lat.trim().parse().ok()?, lon.trim().parse().ok()?))
+}
+
+/// One tile source for every map; tiles are cached on disk per OSM's policy.
+fn tiles(ctx: &egui::Context) -> walkers::HttpTiles {
+    let opts = walkers::HttpOptions { cache: Some(data_dir().join("tiles")), user_agent: Some(walkers::HeaderValue::from_static("maser/0.1 (https://github.com/element-hq/maser)")), ..Default::default() };
+    walkers::HttpTiles::with_options(walkers::sources::OpenStreetMap, opts, ctx.clone())
+}
+
+/// A marker at `at`: accent for a static or live point, grey once a share has ended.
+fn pin(p: &egui::Painter, at: egui::Pos2, live: Option<bool>) {
+    let fill = if live == Some(false) { c(TEXT_SECONDARY) } else { c(ACCENT) };
+    p.circle(at, 9.0, fill, Stroke::new(2.0, Color32::WHITE));
+    p.circle_filled(at, 3.0, Color32::WHITE);
+}
+
+/// OSM's attribution, bottom-right of a map.
+fn credit(p: &egui::Painter, rect: Rect) {
+    let galley = p.layout_no_wrap("© OpenStreetMap".to_owned(), FontId::proportional(9.0), Color32::from_gray(60));
+    let r = Rect::from_min_max(rect.right_bottom() - galley.size() - Vec2::new(6.0, 2.0), rect.right_bottom());
+    p.rect_filled(r, 0.0, Color32::from_white_alpha(200));
+    p.galley(r.min + Vec2::new(3.0, 1.0), galley, Color32::PLACEHOLDER);
 }
 
 /// An image or video attachment. Thumbnails are cached under `t:<key>`, originals under
@@ -275,7 +310,10 @@ struct Maser {
     /// Smoke hook: scroll the timeline by this many logical px this frame.
     inject_scroll: Option<f32>,
     /// Full-screen media viewer: cache key of the original (thumbnail shows until it lands).
-    lightbox: Option<String>,
+    lightbox: Option<Lightbox>,
+    tiles: Option<walkers::HttpTiles>,
+    /// The lightbox map's view; reset to the point when it opens.
+    map_mem: walkers::MapMemory,
     icons: HashMap<&'static str, egui::TextureHandle>,
     member_filter: String,
     /// Cmd/Ctrl-K room switcher: (query, highlighted row).
@@ -313,7 +351,7 @@ impl Maser {
         Maser {
             tx, rx, logged_in: false, restoring: data_dir().join("session.json").exists(),
             restore_room: std::fs::read_to_string(data_dir().join("last_room")).ok().and_then(|s| s.trim().parse().ok()), layout: Persisted::default(), seen: Persisted::default(), layout_dirty: None, probed: None, verified: None, verify: Verify::Idle, recovery_key: String::new(), verify_later: false, hairline: 0.0, hs: std::env::var("MASER_HS").unwrap_or_default(), status: String::new(), user: String::new(), pass: String::new(),
-            rooms: vec![], selected: None, items: vec![], draft: String::new(), images: HashMap::new(), textures: HashMap::new(), lightbox: None, inject_scroll: None, pad: 0.0, icons: HashMap::new(), member_filter: String::new(), switcher: None,
+            rooms: vec![], selected: None, items: vec![], draft: String::new(), images: HashMap::new(), textures: HashMap::new(), lightbox: None, tiles: None, map_mem: walkers::MapMemory::default(), inject_scroll: None, pad: 0.0, icons: HashMap::new(), member_filter: String::new(), switcher: None,
             topic: None, topic_open: false, panel: Panel::None, members: vec![], shown: WINDOW, rescroll: 0, last: None, anchor: None,
             set_offset: None, last_off: 0.0, paginating: false, at_start: false, shot: None, shot_n: 0,
         }
@@ -481,7 +519,7 @@ impl Maser {
 
     /// Open the viewer on an original, fetching it if needed.
     fn open_lightbox(&mut self, key: &str, source: MediaSource) {
-        self.lightbox = Some(key.to_owned());
+        self.lightbox = Some(Lightbox::Image(key.to_owned()));
         if !self.images.contains_key(&format!("f:{key}")) { self.send(Cmd::Fetch(key.to_owned(), source)); }
     }
 
@@ -514,11 +552,46 @@ impl Maser {
         }
     }
 
+    /// A fixed, non-interactive map around the point with a marker and a live/ended badge; click
+    /// opens the map lightbox on this item (which re-reads the item, so live updates show).
+    fn map_thumb(&mut self, ui: &mut egui::Ui, l: &Loc, id: &str) {
+        let size = Vec2::new(ui.available_width().min(320.0), 180.0);
+        let pos = walkers::lat_lon(l.lat, l.lon);
+        let tiles = self.tiles.get_or_insert_with(|| tiles(ui.ctx()));
+        let mut mem = walkers::MapMemory::default();
+        let _ = mem.set_zoom(15.0);
+        let clicked = ui.allocate_ui(size, |ui| {
+            walkers::Map::new(Some(tiles), &mut mem, pos).zoom_gesture(false).panning(false).double_click_to_zoom(false).double_click_to_zoom_out(false).show(ui, |ui, r, proj, _| {
+                let p = ui.painter();
+                pin(p, proj.project(pos).to_pos2(), l.live);
+                credit(p, r.rect);
+                if let Some(live) = l.live {
+                    let (text, fill) = if live { ("LIVE", c(ACCENT)) } else { ("ENDED", c(TEXT_SECONDARY)) };
+                    let galley = p.layout_no_wrap(text.to_owned(), FontId::new(10.0, bold_family()), Color32::WHITE);
+                    let b = Rect::from_min_size(r.rect.min + Vec2::splat(8.0), galley.size() + Vec2::new(10.0, 4.0));
+                    p.rect_filled(b, 4.0, fill);
+                    p.galley(b.min + Vec2::new(5.0, 2.0), galley, Color32::PLACEHOLDER);
+                }
+                if r.hovered() { ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
+                r.clicked()
+            }).inner
+        }).inner;
+        if clicked {
+            self.map_mem = walkers::MapMemory::default();
+            let _ = self.map_mem.set_zoom(15.0);
+            self.lightbox = Some(Lightbox::Map(id.to_owned()));
+        }
+    }
+
     /// Full-window viewer: the original if loaded, else the thumbnail plus a spinner. Esc or click closes.
     fn lightbox(&mut self, ctx: &egui::Context) {
-        let Some(key) = self.lightbox.clone() else { return };
-        let full = self.tex(ctx, &format!("f:{key}"));
-        let tex = full.or_else(|| self.tex(ctx, &format!("t:{key}")));
+        let Some(lb) = self.lightbox.clone() else { return };
+        // Image: the original if loaded, else the thumbnail plus a spinner. Map: a pannable map
+        // that follows the point, so a live share keeps moving while it is open.
+        let (full, tex, loc) = match &lb {
+            Lightbox::Image(key) => { let full = self.tex(ctx, &format!("f:{key}")); (full, full.or_else(|| self.tex(ctx, &format!("t:{key}"))), None) }
+            Lightbox::Map(id) => (None, None, self.items.iter().find(|i| i.id == *id).and_then(|i| if let Kind::Msg { loc, .. } = &i.kind { loc.clone() } else { None })),
+        };
         let screen = ctx.content_rect();
         let clicked = egui::Area::new(egui::Id::new("lightbox")).order(egui::Order::Foreground).fixed_pos(screen.min).show(ctx, |ui| {
             let (rect, resp) = ui.allocate_exact_size(screen.size(), Sense::click());
@@ -529,7 +602,13 @@ impl Maser {
                 let r = egui::Rect::from_center_size(inner.center(), size * s);
                 ui.painter().image(t, r, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::WHITE);
             }
-            if full.is_none() { ui.put(egui::Rect::from_center_size(inner.center(), Vec2::splat(32.0)), egui::Spinner::new()); }
+            if let Some(l) = &loc {
+                let pos = walkers::lat_lon(l.lat, l.lon);
+                let tiles = self.tiles.get_or_insert_with(|| tiles(ui.ctx()));
+                ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
+                    walkers::Map::new(Some(tiles), &mut self.map_mem, pos).show(ui, |ui, r, proj, _| { pin(ui.painter(), proj.project(pos).to_pos2(), l.live); credit(ui.painter(), r.rect); });
+                });
+            } else if matches!(lb, Lightbox::Image(_)) && full.is_none() { ui.put(egui::Rect::from_center_size(inner.center(), Vec2::splat(32.0)), egui::Spinner::new()); }
             resp.clicked()
         }).inner;
         if clicked || ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) { self.lightbox = None; }
@@ -747,7 +826,7 @@ impl Maser {
                 let last = last_id.as_ref() == Some(&i.id);
                 if let Kind::State(t) = &i.kind { run.push((t.clone(), i.ts, last)); prev = None; continue; }
                 flush(ui, &mut run);
-                let Kind::Msg { body, html, media } = &i.kind else { continue };
+                let Kind::Msg { body, html, media, loc } = &i.kind else { continue };
                 let grouped = prev.as_ref().is_some_and(|(s, t)| *s == i.sender_id && i.ts.saturating_sub(*t) < 5 * 60_000);
                 prev = Some((i.sender_id.clone(), i.ts));
                 let colour = if i.local { c(TEXT_SECONDARY) } else { ui.visuals().text_color() };
@@ -769,12 +848,16 @@ impl Maser {
                             let quote = if who.is_empty() { format!("│ {what}") } else { format!("│ {who}: {what}") };
                             ui.add(Label::new(Text::plain(&quote, 12.0, c(TEXT_SECONDARY)).job).truncate());
                         }
-                        match media {
-                            Some(m) => {
+                        match (media, loc) {
+                            (Some(m), _) => {
                                 self.media(ui, m);
                                 if let Some(cap) = &m.caption { Text::plain(cap, 14.0, colour).show(ui, false, Sense::hover()); }
                             }
-                            None => { text.show(ui, false, Sense::hover()); }
+                            (None, Some(l)) => {
+                                self.map_thumb(ui, l, &i.id);
+                                if !body.is_empty() { text.show(ui, false, Sense::hover()); }
+                            }
+                            (None, None) => { text.show(ui, false, Sense::hover()); }
                         }
                         self.reactions(ui, i);
                     });
@@ -1145,6 +1228,7 @@ impl eframe::App for Maser {
                     Some(("sas", yn)) => if matches!(self.verify, Verify::Emoji(_)) { self.send(Cmd::Sas(yn == "yes")); } else { next = keys.trim().to_owned(); },
                     Some(("bootstrap", pw)) => self.send(Cmd::Bootstrap(pw.to_owned())),
                     Some(("say", text)) => { self.draft = text.replace('_', " "); self.send_draft(); },
+                    None if k == "map" => if let Some(i) = self.items.iter().rev().find(|i| matches!(&i.kind, Kind::Msg { loc: Some(_), .. })) { self.lightbox = Some(Lightbox::Map(i.id.clone())); },
                     // Right panel width, as a separator drag would set it: the timeline rewraps.
                     Some(("right", w)) => if let Some(mut st) = egui::PanelState::load(ctx, ui.scope_id().with("right")) && let Ok(w) = w.parse::<f32>() {
                         st.outer_rect.min.x = st.outer_rect.max.x - w;
@@ -1396,6 +1480,17 @@ impl Sdk {
             let profile = match e.sender_profile() { TimelineDetails::Ready(p) => Some(p), _ => None };
             let sender = profile.and_then(|p| p.display_name.clone()).unwrap_or_else(|| e.sender().localpart().to_owned());
             let kind = match e.content() {
+                // A live share: one item per beacon_info, the beacons aggregate onto it.
+                C::MsgLike(ml) if let matrix_sdk_ui::timeline::MsgLikeKind::LiveLocation(s) = &ml.kind => {
+                    let live = s.is_live();
+                    let loc = s.latest_location().and_then(|l| geo(l.geo_uri())).map(|(lat, lon)| Loc { lat, lon, live: Some(live) });
+                    let body = match (live, s.latest_location()) {
+                        (true, Some(l)) => format!("Live location, updated {}", clock(l.ts().0.into())),
+                        (true, None) => "Live location: waiting for the first update".to_owned(),
+                        (false, _) => "Live location ended".to_owned(),
+                    };
+                    Kind::Msg { body, html: None, media: None, loc }
+                }
                 C::MsgLike(_) => match e.content().as_message() {
                     Some(m) => {
                         let formatted = match m.msgtype() {
@@ -1409,9 +1504,18 @@ impl Sdk {
                             MessageType::Video(c) => { let i = c.info.as_deref(); Some(media(&c.source, i.and_then(|i| i.thumbnail_source.as_ref()), i.and_then(|i| i.blurhash.as_ref()), i.and_then(|i| i.width), i.and_then(|i| i.height), true, &c.body, c.filename.as_ref())) }
                             _ => None,
                         };
-                        Kind::Msg { body: strip_reply_fallback(m.body()), html: formatted.filter(|f| f.format == MessageFormat::Html).map(|f| f.body.clone()), media: att }
+                        let loc = match m.msgtype() {
+                            MessageType::Location(l) => geo(&l.geo_uri).map(|(lat, lon)| Loc { lat, lon, live: None }),
+                            _ => None,
+                        };
+                        // A location's body is the geo URI or a description; show only the latter.
+                        let body = match m.msgtype() {
+                            MessageType::Location(l) => l.location.as_ref().and_then(|c| c.description.clone()).or_else(|| Some(l.body.clone()).filter(|b| !b.starts_with("geo:") && b != "Location")).unwrap_or_default(),
+                            _ => strip_reply_fallback(m.body()),
+                        };
+                        Kind::Msg { body, html: formatted.filter(|f| f.format == MessageFormat::Html).map(|f| f.body.clone()), media: att, loc }
                     }
-                    None => Kind::Msg { body: e.content().as_unable_to_decrypt().map(|_| "🔒 Unable to decrypt".to_owned())?, html: None, media: None },
+                    None => Kind::Msg { body: e.content().as_unable_to_decrypt().map(|_| "🔒 Unable to decrypt".to_owned())?, html: None, media: None, loc: None },
                 },
                 C::MembershipChange(m) => {
                     let who = m.display_name().unwrap_or_else(|| m.user_id().localpart().to_owned());

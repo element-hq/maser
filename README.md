@@ -114,6 +114,13 @@ Every timeline row has a 44 px left gutter carrying its hh:mm, painted while the
 the row and always on the newest item; the name line no longer carries a time.
 Test runs (`--screenshot`) keep the window always on top: macOS stops painting an occluded window,
 which stalls the frame-driven hook steps and the screenshot.
+Locations: `m.location` messages and live shares (MSC3489 `beacon_info` + `beacon`, which
+matrix-sdk-ui aggregates into one `MsgLikeKind::LiveLocation` item per share) render a 320x180
+OpenStreetMap thumbnail (walkers, no default features; tiles cached under `~/.maser/tiles`) with
+a marker and a LIVE/ENDED badge; clicking opens a pannable map lightbox that re-reads the item each
+frame, so a live share keeps moving. A stop `beacon_info` only applies if its fields match the
+start's (the SDK matches by sender and content). Hook step `map` opens the lightbox on the newest
+location item. walkers costs about 285 KB; the beacon event types are in the ruma allowlist.
 Key backup: the client is built with `BackupDownloadStrategy::AfterDecryptionFailure` (the SDK
 default is `Manual`, under which recovery restores the backup key but no event ever asks the
 backup for anything). Each undecryptable event then triggers one key download; the event cache's
