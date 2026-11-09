@@ -1105,6 +1105,7 @@ impl eframe::App for Maser {
             // Smoke test: MASER_KEYS="down up enter wait:30 wheel:400" injects one step per frame once a
             // room is open and settled (wheel scrolls the timeline up by logical px).
             if self.rescroll == 0 && (!self.items.is_empty() || (self.selected.is_none() && self.restore_room.is_none())) && let Ok(keys) = std::env::var("MASER_KEYS") {
+                ctx.request_repaint(); // steps are per frame; an idle app paints none
                 let (k, rest) = keys.trim().split_once(' ').unwrap_or((keys.trim(), ""));
                 if std::env::var_os("MASER_TRACE").is_some() && !k.starts_with("wait") && !(k.starts_with("sas") && !matches!(self.verify, Verify::Emoji(_))) { eprintln!("hook: t {:.3} {k}", t()); }
                 let m = egui::Modifiers::NONE;
@@ -1119,6 +1120,7 @@ impl eframe::App for Maser {
                     // Waits for the emoji to be on screen, so the step can't fire too early.
                     Some(("sas", yn)) => if matches!(self.verify, Verify::Emoji(_)) { self.send(Cmd::Sas(yn == "yes")); } else { next = keys.trim().to_owned(); },
                     Some(("bootstrap", pw)) => self.send(Cmd::Bootstrap(pw.to_owned())),
+                    Some(("say", text)) => { self.draft = text.replace('_', " "); self.send_draft(); },
                     // Right panel width, as a separator drag would set it: the timeline rewraps.
                     Some(("right", w)) => if let Some(mut st) = egui::PanelState::load(ctx, ui.scope_id().with("right")) && let Ok(w) = w.parse::<f32>() {
                         st.outer_rect.min.x = st.outer_rect.max.x - w;
@@ -1145,6 +1147,7 @@ impl eframe::App for Maser {
         }
         self.persist(ctx);
         if let Some((path, t0, wait)) = &self.shot {
+            ctx.request_repaint_after(std::time::Duration::from_millis(50));
             if t0.elapsed().as_secs_f64() > *wait {
                 // MASER_SHOTS=n: a series `path.1.png … path.n.png` 100 ms apart, then exit.
                 let series: u32 = std::env::var("MASER_SHOTS").ok().and_then(|n| n.parse().ok()).unwrap_or(1);
@@ -1182,6 +1185,11 @@ async fn build_client(hs: &str) -> anyhow_lite::Result<Client> {
         .store_config(StoreConfig::new(CrossProcessLockConfig::SingleProcess).state_store(state).crypto_store(crypto).event_cache_store(events).media_store(media))
         // OAuth (MAS) access tokens are short-lived: refresh them, and persist the new ones.
         .handle_refresh_tokens()
+        // Default is Manual: UTDs would never ask the key backup. Fetch a key per failed decryption.
+        .with_encryption_settings(matrix_sdk::encryption::EncryptionSettings {
+            backup_download_strategy: matrix_sdk::encryption::BackupDownloadStrategy::AfterDecryptionFailure,
+            ..Default::default()
+        })
         .build()
         .await
         .map_err(|e| e.to_string())?;
@@ -1230,6 +1238,15 @@ impl Sdk {
             ui2.send(move |m| m.verified = v);
             if vs.next().await.is_none() { break; }
         } });
+        if std::env::var_os("MASER_TRACE").is_some() {
+            let (c, mut bs) = (client.clone(), client.encryption().backups().state_stream());
+            tokio::spawn(async move {
+                eprintln!("backup: t {:.3} {:?} recovery {:?}", t(), c.encryption().backups().state(), c.encryption().recovery().state());
+                while let Some(s) = bs.next().await { eprintln!("backup: t {:.3} {s:?}", t()); }
+            });
+            let c = client.clone();
+            tokio::spawn(async move { let mut reports = c.event_cache().subscribe_to_decryption_reports(); while let Some(r) = reports.next().await { eprintln!("redecrypt: t {:.3} {r:?}", t()); } });
+        }
         // Another of our devices asks to verify us: accept and run the flow in the modal.
         let (ui2, sas2) = (ui.clone(), sas.clone());
         client.add_event_handler(move |ev: ToDeviceKeyVerificationRequestEvent, client: Client| { let (ui, sas) = (ui2.clone(), sas2.clone()); async move {
@@ -1640,6 +1657,9 @@ async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                     s.live = None;
                     if let Some(tl) = s.timeline(&id).await {
                         let (items, stream) = tl.subscribe().await;
+                        if std::env::var_os("MASER_TRACE").is_some() {
+                            for it in items.iter() { if let Some(e) = it.as_event() { eprintln!("item: t {:.3} {:?} {:?} utd {}", t(), e.event_id(), e.timestamp(), e.content().as_unable_to_decrypt().is_some()); } }
+                        }
                         s.live = Some((items, Box::pin(stream), tl.clone()));
                         // Paginated events only get sender names/avatars once the member list is known.
                         let tl = tl.clone();

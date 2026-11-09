@@ -104,6 +104,11 @@ events in the allowlist. Not covered: an account with no cross-signing identity 
 "verify with another device" path says so), setting up recovery, QR codes. Hook steps:
 `recover:<key, _ for spaces>`, `verify`, `sas:yes|no` (waits for the emoji), `bootstrap:<password>`
 (first device: cross-signing + recovery, prints the recovery key; test-only).
+Key backup: the client is built with `BackupDownloadStrategy::AfterDecryptionFailure` (the SDK
+default is `Manual`, under which recovery restores the backup key but no event ever asks the
+backup for anything). Each undecryptable event then triggers one key download; the event cache's
+redecryptor rewrites the stored UTDs when keys arrive, and the timeline updates. MASER_TRACE
+prints backup state, redecryptor reports and the items a room opens with.
 Login page: once a homeserver is typed (or at first paint for the default) the SDK thread
 probes it for OAuth 2.0 auth metadata: with it, only the browser login is offered; without
 it, only username and password.
@@ -159,7 +164,7 @@ media goes through the SDK's sqlite media store, so avatars, thumbnails and
 originals come back offline and are fetched once (default SDK retention policy).
 `MASER_SHOTS=n` with `--screenshot` writes a series 100 ms apart; the input hook
 also takes `right:<w>` (right panel width, as a separator drag would set it),
-`size:<w>,<h>` (window inner size) and `open:<room name prefix>` (as a room list click). Cmd/Ctrl-K opens a room
+`size:<w>,<h>` (window inner size) and `open:<room name prefix>` (as a room list click), `say:<text, _ for spaces>` (sends in the open room). Cmd/Ctrl-K opens a room
 switcher (name and canonical alias, arrows/Enter/Esc, all hits in a scrolling list;
 `MASER_SWITCHER=<query>` pre-opens it and `MASER_KEYS="down enter"` injects input for
 smoke tests: keys, `wait:<frames>`, `wheel:<px>`).
