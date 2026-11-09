@@ -91,6 +91,19 @@ frame is written as a binary PPM (`sips -s format png out.ppm --out out.png`).
 
 ## Branch `egui`
 
+Session verification: the SDK's `verification_state()` feeds a modal that opens whenever this
+device isn't cross-signed by its owner. Two ways through it: a recovery key
+(`recovery().recover()`, which pulls the cross-signing secrets from secret storage and signs the
+device) or "Verify with another device" (`UserIdentity::request_verification()` to the account's
+other devices, emoji SAS; an incoming request from another device opens the same modal via a
+to-device event handler). The side that did not send the request starts SAS once it is ready;
+a SAS in `Started` state is accepted (the SAS object's `we_started` is about the request, not
+the SAS). "Not now" cancels the request in flight: the SDK cancels both when a new request meets
+a lingering one. Needs the `verification` + `backups` SDK features and the `m.key.verification.*`
+events in the allowlist. Not covered: an account with no cross-signing identity yet (the
+"verify with another device" path says so), setting up recovery, QR codes. Hook steps:
+`recover:<key, _ for spaces>`, `verify`, `sas:yes|no` (waits for the emoji), `bootstrap:<password>`
+(first device: cross-signing + recovery, prints the recovery key; test-only).
 Login page: once a homeserver is typed (or at first paint for the default) the SDK thread
 probes it for OAuth 2.0 auth metadata: with it, only the browser login is offered; without
 it, only username and password.

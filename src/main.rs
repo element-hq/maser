@@ -21,10 +21,12 @@ use matrix_sdk::{
             registration::{ApplicationType, ClientMetadata, Localized, OAuthGrantType},
         },
     },
+    encryption::{VerificationState, verification::{SasState, SasVerification, Verification, VerificationRequest, VerificationRequestState}},
     media::{MediaFormat, MediaRequestParameters, MediaThumbnailSettings},
     ruma::{
         OwnedMxcUri, OwnedRoomId, OwnedUserId, UserId,
-        events::{SyncStateEvent, room::{MediaSource, message::RoomMessageEventContent, topic::RoomTopicEventContent}},
+        api::client::uiaa,
+        events::{SyncStateEvent, key::verification::request::ToDeviceKeyVerificationRequestEvent, room::{MediaSource, message::RoomMessageEventContent, topic::RoomTopicEventContent}},
         media::Method,
         serde::Raw,
     },
@@ -154,6 +156,12 @@ fn strip_reply_fallback(body: &str) -> String {
     body.split_once("\n\n").map_or_else(String::new, |(_, rest)| rest.to_owned())
 }
 
+/// Seconds since launch, for MASER_TRACE lines.
+fn t() -> f64 {
+    static T0: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    T0.get_or_init(std::time::Instant::now).elapsed().as_secs_f64()
+}
+
 fn clock(ts: u64) -> String {
     use chrono::TimeZone;
     chrono::Local.timestamp_millis_opt(ts as i64).single().map(|t| t.format("%H:%M").to_string()).unwrap_or_default()
@@ -182,7 +190,24 @@ enum Cmd {
     Profile(OwnedRoomId, OwnedUserId),
     /// Invalidate the session, wipe the local store, back to the login screen.
     Logout,
+    /// Recovery key: restores the cross-signing secrets (so this device signs itself) and key backup.
+    Recover(String),
+    /// Ask the user's other devices to verify this one (emoji SAS).
+    Verify,
+    /// The emoji matched (true) or not.
+    Sas(bool),
+    /// Give up on the request or SAS in progress (so it doesn't linger and block the next one).
+    VerifyCancel,
+    /// Smoke hook: first device of an account sets up cross-signing (UIA password) and recovery,
+    /// printing the recovery key on stderr.
+    Bootstrap(String),
 }
+
+type Flow = Arc<std::sync::Mutex<(Option<VerificationRequest>, Option<SasVerification>)>>;
+
+/// Where the session-verification modal is.
+#[derive(Clone, PartialEq)]
+enum Verify { Idle, Busy(String), Emoji(Vec<(&'static str, &'static str)>), Done, Failed(String) }
 
 /// What `session.json` holds: homeserver + either auth API's session.
 #[derive(Serialize, Deserialize)]
@@ -221,6 +246,11 @@ struct Maser {
     rx: std::sync::mpsc::Receiver<Box<dyn FnOnce(&mut Maser) + Send>>,
     logged_in: bool,
     probed: Option<(String, bool)>, // (homeserver, supports OIDC) from the last Cmd::Probe
+    /// Is this device cross-signed by its owner (None: not known yet)? Drives the verify modal.
+    verified: Option<bool>,
+    verify: Verify,
+    recovery_key: String,
+    verify_later: bool,
     /// A saved session is being restored: show nothing rather than flash the login form.
     restoring: bool,
     /// Room to reopen once the room list arrives (`~/.maser/last_room`).
@@ -282,9 +312,9 @@ impl Maser {
     fn fresh(tx: UnboundedSender<Cmd>, rx: std::sync::mpsc::Receiver<Box<dyn FnOnce(&mut Maser) + Send>>) -> Maser {
         Maser {
             tx, rx, logged_in: false, restoring: data_dir().join("session.json").exists(),
-            restore_room: std::fs::read_to_string(data_dir().join("last_room")).ok().and_then(|s| s.trim().parse().ok()), layout: Persisted::default(), seen: Persisted::default(), layout_dirty: None, probed: None, hs: std::env::var("MASER_HS").unwrap_or_default(), status: String::new(), user: String::new(), pass: String::new(),
+            restore_room: std::fs::read_to_string(data_dir().join("last_room")).ok().and_then(|s| s.trim().parse().ok()), layout: Persisted::default(), seen: Persisted::default(), layout_dirty: None, probed: None, verified: None, verify: Verify::Idle, recovery_key: String::new(), verify_later: false, hs: std::env::var("MASER_HS").unwrap_or_default(), status: String::new(), user: String::new(), pass: String::new(),
             rooms: vec![], selected: None, items: vec![], draft: String::new(), images: HashMap::new(), textures: HashMap::new(), lightbox: None, inject_scroll: None, pad: 0.0, icons: HashMap::new(), member_filter: String::new(), switcher: None,
-            topic: None, topic_open: false, panel: Panel::None, members: vec![], shown: WINDOW, rescroll: 3, last: None, anchor: None,
+            topic: None, topic_open: false, panel: Panel::None, members: vec![], shown: WINDOW, rescroll: 0, last: None, anchor: None,
             set_offset: None, last_off: 0.0, paginating: false, at_start: false, shot: None, shot_n: 0,
         }
     }
@@ -972,6 +1002,76 @@ impl Maser {
     }
 }
 
+impl Maser {
+    /// First launch of an unverified device: recovery key or emoji comparison with another device.
+    /// Also hosts an incoming request from another device, whatever the state.
+    fn verify_modal(&mut self, ctx: &egui::Context) {
+        if self.verified == Some(true) && matches!(self.verify, Verify::Idle | Verify::Done) { self.verify = Verify::Idle; return; }
+        if self.verify == Verify::Idle && (self.verified != Some(false) || self.verify_later) { return; }
+        if std::env::var_os("MASER_TRACE").is_some() && ctx.current_pass_index() == 0 { eprintln!("modal: t {:.3} {}", t(), match &self.verify { Verify::Idle => "idle", Verify::Busy(_) => "busy", Verify::Emoji(_) => "emoji", Verify::Done => "done", Verify::Failed(_) => "failed" }); }
+        let mut send = None;
+        egui::Modal::new(egui::Id::new("verify")).show(ctx, |ui| {
+            ui.set_width(380.0);
+            ui.vertical_centered(|ui| {
+                ui.add_space(8.0);
+                ui.label(bold("Verify this session").size(18.0));
+                ui.add_space(8.0);
+                match self.verify.clone() {
+                    Verify::Idle => {
+                        ui.label(RichText::new("Prove it's you to read your encrypted messages: enter your recovery key, or confirm from another device.").color(c(TEXT_SECONDARY)));
+                        ui.add_space(12.0);
+                        ui.add(TextEdit::singleline(&mut self.recovery_key).margin(egui::Margin::symmetric(8, 6)).hint_text("Recovery key").desired_width(f32::INFINITY));
+                        ui.add_space(4.0);
+                        if ui.add_enabled(!self.recovery_key.trim().is_empty(), egui::Button::new("Recover")).clicked() {
+                            self.verify = Verify::Busy("Recovering…".into());
+                            send = Some(Cmd::Recover(self.recovery_key.trim().to_owned()));
+                        }
+                        ui.add_space(12.0);
+                        if ui.button("Verify with another device").clicked() {
+                            self.verify = Verify::Busy("Accept the request on your other device…".into());
+                            send = Some(Cmd::Verify);
+                        }
+                        ui.add_space(12.0);
+                        if ui.button("Not now").clicked() { self.verify_later = true; }
+                    }
+                    Verify::Busy(what) => { ui.spinner(); ui.add_space(8.0); ui.label(what); ui.add_space(12.0); if ui.button("Not now").clicked() { self.verify_later = true; self.verify = Verify::Idle; send = Some(Cmd::VerifyCancel); } }
+                    Verify::Emoji(emoji) => {
+                        ui.label(RichText::new("Confirm that the same emoji show on your other device, in the same order.").color(c(TEXT_SECONDARY)));
+                        ui.add_space(12.0);
+                        // A row of four and a row of three, each centred.
+                        for row in emoji.chunks(4) {
+                            ui.horizontal(|ui| {
+                                ui.add_space((ui.available_width() - 84.0 * row.len() as f32).max(0.0) / 2.0);
+                                for (sym, name) in row {
+                                    ui.allocate_ui_with_layout(Vec2::new(84.0, 64.0), Layout::top_down(Align::Center), |ui| {
+                                        ui.label(RichText::new(*sym).size(30.0));
+                                        ui.label(RichText::new(*name).size(11.0).color(c(TEXT_SECONDARY)));
+                                    });
+                                }
+                            });
+                        }
+                        ui.add_space(12.0);
+                        ui.horizontal(|ui| {
+                            ui.add_space((ui.available_width() - 230.0).max(0.0) / 2.0);
+                            if ui.button("They match").clicked() { self.verify = Verify::Busy("Waiting for your other device…".into()); send = Some(Cmd::Sas(true)); }
+                            if ui.button("They don't match").clicked() { self.verify = Verify::Idle; send = Some(Cmd::Sas(false)); }
+                        });
+                    }
+                    Verify::Done => { ui.label("Verified."); ui.add_space(12.0); if ui.button("Close").clicked() { self.verify = Verify::Idle; self.verify_later = true; } }
+                    Verify::Failed(e) => {
+                        ui.label(RichText::new(e).color(Color32::LIGHT_RED));
+                        ui.add_space(12.0);
+                        let again = self.verified != Some(true);
+                        if ui.button(if again { "Try again" } else { "Close" }).clicked() { self.verify = Verify::Idle; self.verify_later = !again; }
+                    }
+                }
+                ui.add_space(8.0);
+            });
+        });
+        if let Some(cmd) = send { self.send(cmd); }
+    }
+}
+
 impl eframe::App for Maser {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
@@ -1004,8 +1104,9 @@ impl eframe::App for Maser {
             if self.switcher.is_none() && let Ok(q) = std::env::var("MASER_SWITCHER") { self.switcher = Some((q, 0)); unsafe { std::env::remove_var("MASER_SWITCHER") }; }
             // Smoke test: MASER_KEYS="down up enter wait:30 wheel:400" injects one step per frame once a
             // room is open and settled (wheel scrolls the timeline up by logical px).
-            if self.rescroll == 0 && !self.items.is_empty() && let Ok(keys) = std::env::var("MASER_KEYS") {
+            if self.rescroll == 0 && (!self.items.is_empty() || (self.selected.is_none() && self.restore_room.is_none())) && let Ok(keys) = std::env::var("MASER_KEYS") {
                 let (k, rest) = keys.trim().split_once(' ').unwrap_or((keys.trim(), ""));
+                if std::env::var_os("MASER_TRACE").is_some() && !k.starts_with("wait") && !(k.starts_with("sas") && !matches!(self.verify, Verify::Emoji(_))) { eprintln!("hook: t {:.3} {k}", t()); }
                 let m = egui::Modifiers::NONE;
                 let mut next = rest.to_owned();
                 // (Nothing here may take another context lock while inside `input_mut`.)
@@ -1013,12 +1114,18 @@ impl eframe::App for Maser {
                     Some(("wait", n)) => if let Some(n) = n.parse::<u32>().ok().filter(|n| *n > 1) { next = format!("wait:{} {rest}", n - 1); },
                     Some(("wheel", d)) => self.inject_scroll = d.parse().ok(),
                     Some(("open", n)) => if let Some(r) = self.rooms.iter().find(|r| r.name.starts_with(n)) { let id = r.id.clone(); self.open(id); },
+                    // Verification hooks: recover:<key with _ for spaces>, verify, sas:yes|no, bootstrap:<password>.
+                    Some(("recover", key)) => { self.verify = Verify::Busy("Recovering…".into()); self.send(Cmd::Recover(key.replace('_', " "))); },
+                    // Waits for the emoji to be on screen, so the step can't fire too early.
+                    Some(("sas", yn)) => if matches!(self.verify, Verify::Emoji(_)) { self.send(Cmd::Sas(yn == "yes")); } else { next = keys.trim().to_owned(); },
+                    Some(("bootstrap", pw)) => self.send(Cmd::Bootstrap(pw.to_owned())),
                     // Right panel width, as a separator drag would set it: the timeline rewraps.
                     Some(("right", w)) => if let Some(mut st) = egui::PanelState::load(ctx, ui.scope_id().with("right")) && let Ok(w) = w.parse::<f32>() {
                         st.outer_rect.min.x = st.outer_rect.max.x - w;
                         ctx.data_mut(|d| d.insert_persisted(ui.scope_id().with("right"), st));
                     },
                     Some(("size", wh)) => if let Some((w, h)) = wh.split_once(',') { ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(Vec2::new(w.parse().unwrap_or(900.0), h.parse().unwrap_or(600.0)))); },
+                    None if k == "verify" => { self.verify = Verify::Busy("Waiting for your other device…".into()); self.send(Cmd::Verify); },
                     _ => {
                         let key = match k { "down" => egui::Key::ArrowDown, "up" => egui::Key::ArrowUp, "esc" => egui::Key::Escape, _ => egui::Key::Enter };
                         ctx.input_mut(|i| i.events.push(egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: m }));
@@ -1030,6 +1137,7 @@ impl eframe::App for Maser {
             self.main(ui);
             self.lightbox(ctx);
             self.switcher(ctx);
+            self.verify_modal(ctx);
         } else if self.restoring {
             self.main(ui); // empty skeleton in the saved layout
         } else {
@@ -1106,13 +1214,37 @@ struct Sdk {
     /// Member rows whose profile has been resolved (reset per member list).
     profiled: HashSet<OwnedUserId>,
     avatar_tx: UnboundedSender<(String, Arc<Image>)>,
+    /// The verification in progress (request, and SAS once started), for the modal's buttons.
+    sas: Flow,
 }
 
 impl Sdk {
-    async fn start(client: Client, avatar_tx: UnboundedSender<(String, Arc<Image>)>) -> anyhow_lite::Result<Sdk> {
+    async fn start(client: Client, avatar_tx: UnboundedSender<(String, Arc<Image>)>, ui: UiSender) -> anyhow_lite::Result<Sdk> {
+        let sas: Flow = Default::default();
+        // Our own device's cross-signing state feeds the verify modal.
+        let mut vs = client.encryption().verification_state();
+        let ui2 = ui.clone();
+        tokio::spawn(async move { loop {
+            let v = match vs.get() { VerificationState::Unknown => None, VerificationState::Verified => Some(true), VerificationState::Unverified => Some(false) };
+            if std::env::var_os("MASER_TRACE").is_some() { eprintln!("verified: t {:.3} {v:?}", t()); }
+            ui2.send(move |m| m.verified = v);
+            if vs.next().await.is_none() { break; }
+        } });
+        // Another of our devices asks to verify us: accept and run the flow in the modal.
+        let (ui2, sas2) = (ui.clone(), sas.clone());
+        client.add_event_handler(move |ev: ToDeviceKeyVerificationRequestEvent, client: Client| { let (ui, sas) = (ui2.clone(), sas2.clone()); async move {
+            if std::env::var_os("MASER_TRACE").is_some() { eprintln!("verify: t {:.3} request from {} {}", t(), ev.sender, ev.content.from_device); }
+            // Off the handler: looking the request up takes the crypto lock the sync loop holds while dispatching.
+            tokio::spawn(async move {
+                if let Some(req) = client.encryption().get_verification_request(&ev.sender, &ev.content.transaction_id).await && req.is_self_verification() {
+                    ui.send(|m| m.verify = Verify::Busy("Verifying from your other device…".into()));
+                    match req.accept().await { Ok(()) => verify_flow(req, ui, sas).await, Err(e) => ui.send(move |m| m.verify = Verify::Failed(e.to_string())) }
+                }
+            });
+        } });
         let sync = SyncService::builder(client.clone()).build().await.map_err(|e| e.to_string())?;
         sync.start().await;
-        Ok(Sdk { client, sync, timelines: HashMap::new(), live: None, last_rooms: vec![], fetched: HashSet::new(), profiled: HashSet::new(), replies_fetched: HashSet::new(), avatar_tx })
+        Ok(Sdk { client, sync, timelines: HashMap::new(), live: None, last_rooms: vec![], fetched: HashSet::new(), profiled: HashSet::new(), replies_fetched: HashSet::new(), avatar_tx, sas })
     }
 
     /// Fetch + decode an avatar thumbnail once; the UI gets it through `avatar_tx`.
@@ -1373,6 +1505,54 @@ async fn oidc_login(client: &Client) -> anyhow_lite::Result<()> {
     oauth.finish_login(UrlOrQuery::Url(url)).await.map_err(|e| e.to_string())
 }
 
+/// Drive one verification request to its end, mirroring it into the modal. The side that did
+/// not send the request starts SAS once both are ready (what Element does too). Current state
+/// first: the change streams only carry later transitions, and accepting moves us to Ready at once.
+async fn verify_flow(req: VerificationRequest, ui: UiSender, slot: Flow) {
+    *slot.lock().unwrap() = (Some(req.clone()), None);
+    let set = |v: Verify| { if std::env::var_os("MASER_TRACE").is_some() { eprintln!("verify: t {:.3} {}", t(), match &v { Verify::Idle => "idle", Verify::Busy(_) => "busy", Verify::Emoji(_) => "emoji", Verify::Done => "done", Verify::Failed(e) => e }); } ui.send(move |m| m.verify = v) };
+    let mut states = req.changes();
+    let mut st = req.state();
+    let mut started = false;
+    let trace = std::env::var_os("MASER_TRACE").is_some();
+    loop {
+        if trace { eprintln!("verify: t {:.3} request state {} (we started {})", t(), match &st { VerificationRequestState::Created { .. } => "created", VerificationRequestState::Requested { .. } => "requested", VerificationRequestState::Ready { .. } => "ready", VerificationRequestState::Transitioned { .. } => "transitioned", VerificationRequestState::Done => "done", VerificationRequestState::Cancelled(_) => "cancelled" }, req.we_started()); }
+        match st {
+            VerificationRequestState::Ready { .. } => if !req.we_started() && !started {
+                started = true;
+                match req.start_sas().await {
+                    Ok(Some(_)) => {}
+                    Ok(None) => { if trace { eprintln!("verify: t {:.3} start_sas: nothing started", t()); } }
+                    Err(e) => { set(Verify::Failed(e.to_string())); return; }
+                }
+            },
+            VerificationRequestState::Transitioned { verification: Verification::SasV1(sas) } => {
+                slot.lock().unwrap().1 = Some(sas.clone());
+                let mut states = sas.changes();
+                let mut st = sas.state();
+                loop {
+                    if trace { eprintln!("verify: t {:.3} sas state {}", t(), match &st { SasState::Created { .. } => "created", SasState::Started { .. } => "started", SasState::Accepted { .. } => "accepted", SasState::KeysExchanged { .. } => "keys exchanged", SasState::Confirmed => "confirmed", SasState::Done { .. } => "done", SasState::Cancelled(_) => "cancelled" }); }
+                    match st {
+                        // The other side started SAS (`we_started` on a SAS is about the request, not this).
+                        SasState::Started { .. } => if let Err(e) = sas.accept().await { set(Verify::Failed(e.to_string())); return; },
+                        SasState::KeysExchanged { emojis: Some(e), .. } => set(Verify::Emoji(e.emojis.iter().map(|e| (e.symbol, e.description)).collect())),
+                        SasState::KeysExchanged { emojis: None, .. } => { let _ = sas.cancel().await; set(Verify::Failed("The other device doesn't support emoji verification.".into())); return; }
+                        SasState::Done { .. } => { set(Verify::Done); return; }
+                        SasState::Cancelled(c) => { set(Verify::Failed(format!("Cancelled: {}", c.reason()))); return; }
+                        _ => {}
+                    }
+                    st = match states.next().await { Some(s) => s, None => return };
+                }
+            }
+            VerificationRequestState::Transitioned { .. } => { let _ = req.cancel().await; set(Verify::Failed("Only emoji verification is supported.".into())); return; }
+            VerificationRequestState::Done => { set(Verify::Done); return; }
+            VerificationRequestState::Cancelled(c) => { set(Verify::Failed(format!("Cancelled: {}", c.reason()))); return; }
+            _ => {}
+        }
+        st = match states.next().await { Some(s) => s, None => return };
+    }
+}
+
 async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
     let set = |ui: &UiSender, f: fn(&mut Maser, String), s: String| {
         ui.send(move |m| { f(m, s); });
@@ -1390,7 +1570,7 @@ async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                 Saved::Matrix(s) => client.restore_session(s).await,
                 Saved::OAuth { client_id, user } => client.restore_session(OAuthSession { client_id: ClientId::new(client_id), user }).await,
             }.map_err(|e| e.to_string())?;
-            Sdk::start(client, avatar_tx.clone()).await
+            Sdk::start(client, avatar_tx.clone(), ui.clone()).await
         }.await;
         match restored {
             Ok(s) => { sdk = Some(s); ui.send(move |m| { m.logged_in = true; }); }
@@ -1426,7 +1606,7 @@ async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                         if let Some(matrix_sdk::AuthSession::Matrix(s)) = client.session() {
                             save_session(&session_file, &client, Saved::Matrix(s));
                         }
-                        Sdk::start(client, avatar_tx.clone()).await
+                        Sdk::start(client, avatar_tx.clone(), ui.clone()).await
                     }.await;
                     match r {
                         Ok(s) => { sdk = Some(s); ui.send(move |m| { m.logged_in = true; m.pass.clear(); }); }
@@ -1447,7 +1627,7 @@ async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                         oidc_login(&client).await?;
                         let s = client.oauth().full_session().ok_or("no session after login")?;
                         save_session(&session_file, &client, Saved::OAuth { client_id: s.client_id.to_string(), user: s.user });
-                        Sdk::start(client, avatar_tx.clone()).await
+                        Sdk::start(client, avatar_tx.clone(), ui.clone()).await
                     }.await;
                     match r {
                         Ok(s) => { sdk = Some(s); ui.send(move |m| { m.logged_in = true; }); }
@@ -1534,6 +1714,46 @@ async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                             let _ = std::process::Command::new(opener).arg(&path).spawn();
                         }
                     });
+                },
+                Cmd::Recover(key) => if let Some(s) = &sdk {
+                    let (enc, ui) = (s.client.encryption(), ui.clone());
+                    tokio::spawn(async move {
+                        let v = match enc.recovery().recover(&key).await { Ok(()) => Verify::Done, Err(e) => Verify::Failed(format!("Recovery failed: {e}")) };
+                        ui.send(move |m| m.verify = v);
+                    });
+                },
+                Cmd::Verify => if let Some(s) = &sdk {
+                    let (client, ui, slot) = (s.client.clone(), ui.clone(), s.sas.clone());
+                    tokio::spawn(async move {
+                        let r: anyhow_lite::Result<VerificationRequest> = async {
+                            let me = client.user_id().ok_or("not logged in")?;
+                            let id = client.encryption().get_user_identity(me).await.map_err(|e| e.to_string())?.ok_or("This account has no cross-signing identity to verify against.")?;
+                            id.request_verification().await.map_err(|e| e.to_string())
+                        }.await;
+                        if std::env::var_os("MASER_TRACE").is_some() { eprintln!("verify: t {:.3} request {}", t(), match &r { Ok(r) => r.flow_id().to_owned(), Err(e) => e.clone() }); }
+                        match r { Ok(req) => verify_flow(req, ui, slot).await, Err(e) => ui.send(move |m| m.verify = Verify::Failed(e)) }
+                    });
+                },
+                Cmd::Sas(ok) => if let Some(s) = &sdk && let Some(sas) = s.sas.lock().unwrap().1.clone() {
+                    tokio::spawn(async move { let r = if ok { sas.confirm().await } else { sas.mismatch().await }; if std::env::var_os("MASER_TRACE").is_some() { eprintln!("verify: t {:.3} sas confirm {ok} -> {:?}", t(), r.err()); } });
+                },
+                Cmd::VerifyCancel => if let Some(s) = &sdk {
+                    let (req, sas) = std::mem::take(&mut *s.sas.lock().unwrap());
+                    tokio::spawn(async move { if let Some(sas) = sas { let _ = sas.cancel().await; } else if let Some(req) = req { let _ = req.cancel().await; } });
+                },
+                Cmd::Bootstrap(pw) => if let Some(s) = &sdk {
+                    let r: anyhow_lite::Result<String> = async {
+                        let enc = s.client.encryption();
+                        let user = s.client.user_id().ok_or("not logged in")?.to_owned();
+                        if let Err(e) = enc.bootstrap_cross_signing(None).await {
+                            let resp = e.as_uiaa_response().ok_or_else(|| e.to_string())?;
+                            let mut auth = uiaa::Password::new(user.into(), pw);
+                            auth.session = resp.session.clone();
+                            enc.bootstrap_cross_signing(Some(uiaa::AuthData::Password(auth))).await.map_err(|e| e.to_string())?;
+                        }
+                        enc.recovery().enable().await.map_err(|e| e.to_string())
+                    }.await;
+                    match r { Ok(key) => eprintln!("maser: recovery key {key}"), Err(e) => eprintln!("maser: bootstrap failed: {e}") }
                 },
                 Cmd::Logout => {
                     if let Some(s) = sdk.take() {
