@@ -8,6 +8,8 @@ kit, gpui-style Rust API) instead of a web view?
 Scope: password or OIDC (MAS) login, room list with avatars/previews/unread
 badges, timeline with avatars, timestamps, sender grouping, rich text
 (`formatted_body` via ruma-html), colour emoji, reactions (toggle by clicking),
+emotes (`m.emote` as "* sender body"; `/me ` in the composer sends one), emoji-only messages at double size,
+Element Web's group-layout line spacing (18 px between senders, 1 + 22 + 3 px lines, 15 px body),
 state events (runs of them folded into one line) and date dividers, infinite
 back-scroll, rich room topic in the header (3 lines, click to expand), members
 right panel (sorted, 50 more per scroll) with member profiles on avatar click,
