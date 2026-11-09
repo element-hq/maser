@@ -70,7 +70,8 @@ struct Member {
 }
 
 #[derive(Clone)]
-enum Lightbox { Image(String), Map(String) }
+/// Pick: a map whose centre is the location to share, started at (lat, lon).
+enum Lightbox { Image(String), Map(String), Pick(f64, f64) }
 
 /// The right panel.
 #[derive(Clone, PartialEq)]
@@ -212,6 +213,10 @@ enum Cmd {
     Probe { hs: String },
     Open(OwnedRoomId),
     Send(OwnedRoomId, String),
+    /// Upload a file picked from disk as an attachment.
+    Attach(OwnedRoomId, std::path::PathBuf),
+    /// Send an m.location (lat, lon).
+    Location(OwnedRoomId, f64, f64),
     Paginate(OwnedRoomId),
     /// Toggle a reaction (key) on a timeline item (event or transaction id).
     React(OwnedRoomId, String, String),
@@ -503,6 +508,7 @@ impl Maser {
                 "back" => include_bytes!("../assets/icons/chevron-left.png"),
                 "members" => include_bytes!("../assets/icons/user-profile.png"),
                 "video-call" => include_bytes!("../assets/icons/video-call.png"),
+                "plus" => include_bytes!("../assets/icons/plus.png"),
                 _ => include_bytes!("../assets/icons/send-solid.png"),
             };
             let img = image::load_from_memory(png).expect("icon").to_rgba8();
@@ -682,7 +688,9 @@ impl Maser {
         let (full, tex, loc) = match &lb {
             Lightbox::Image(key) => { let full = self.tex(ctx, &format!("f:{key}")); (full, full.or_else(|| self.tex(ctx, &format!("t:{key}"))), None) }
             Lightbox::Map(id) => (None, None, self.items.iter().find(|i| i.id == *id).and_then(|i| if let Kind::Msg { loc, .. } = &i.kind { loc.clone() } else { None })),
+            Lightbox::Pick(lat, lon) => (None, None, Some(Loc { lat: *lat, lon: *lon, live: None })),
         };
+        let pick = matches!(lb, Lightbox::Pick(..));
         let screen = ctx.content_rect();
         let clicked = egui::Area::new(egui::Id::new("lightbox")).order(egui::Order::Foreground).fixed_pos(screen.min).show(ctx, |ui| {
             let (rect, resp) = ui.allocate_exact_size(screen.size(), Sense::click());
@@ -697,8 +705,20 @@ impl Maser {
                 let pos = walkers::lat_lon(l.lat, l.lon);
                 let tiles = self.tiles.get_or_insert_with(|| tiles(ui.ctx()));
                 ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
-                    walkers::Map::new(Some(tiles), &mut self.map_mem, pos).show(ui, |ui, r, proj, _| { pin(ui.painter(), proj.project(pos).to_pos2(), l.live); credit(ui.painter(), r.rect); });
+                    walkers::Map::new(Some(tiles), &mut self.map_mem, pos).show(ui, |ui, r, proj, _| {
+                        // Picking: the pin sits at the centre and the map moves under it.
+                        pin(ui.painter(), if pick { r.rect.center() } else { proj.project(pos).to_pos2() }, l.live);
+                        credit(ui.painter(), r.rect);
+                    });
                 });
+                if pick {
+                    let b = ui.put(Rect::from_center_size(pos2(inner.center().x, inner.max.y - 32.0), Vec2::new(180.0, 32.0)), egui::Button::new(RichText::new("Share this location").color(Color32::WHITE)).fill(c(ACCENT)));
+                    if b.clicked() && let Some(id) = self.selected.clone() {
+                        let at = self.map_mem.detached().unwrap_or(pos);
+                        self.send(Cmd::Location(id, at.y(), at.x()));
+                        self.lightbox = None;
+                    }
+                }
             } else if matches!(lb, Lightbox::Image(_)) && full.is_none() { ui.put(egui::Rect::from_center_size(inner.center(), Vec2::splat(32.0)), egui::Spinner::new()); }
             resp.clicked()
         }).inner;
@@ -839,7 +859,22 @@ impl Maser {
             ui.add_space(6.0);
             ui.horizontal(|ui| ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let enabled = self.selected.is_some();
-                ui.add_enabled_ui(enabled, |ui| if self.icon_button(ui, "send").clicked() { self.send_draft(); });
+                ui.add_enabled_ui(enabled, |ui| if !self.draft.trim().is_empty() {
+                    if self.icon_button(ui, "send").clicked() { self.send_draft(); }
+                } else {
+                    let plus = self.icon_button(ui, "plus");
+                    egui::Popup::menu(&plus).show(|ui| {
+                        if ui.button("Send attachment").clicked() && let Some(id) = self.selected.clone()
+                            && let Some(path) = rfd::FileDialog::new().pick_file() { self.send(Cmd::Attach(id, path)); }
+                        if ui.button("Share location").clicked() {
+                            // Start from the newest location in the room, else a default.
+                            let (lat, lon) = self.items.iter().rev().find_map(|i| if let Kind::Msg { loc: Some(l), .. } = &i.kind { Some((l.lat, l.lon)) } else { None }).unwrap_or((51.5074, -0.1278));
+                            self.map_mem = walkers::MapMemory::default();
+                            let _ = self.map_mem.set_zoom(15.0);
+                            self.lightbox = Some(Lightbox::Pick(lat, lon));
+                        }
+                    });
+                });
                 let edit = ui.add_enabled(enabled, TextEdit::singleline(&mut self.draft).margin(egui::Margin::symmetric(8, 6)).hint_text("Message…").desired_width(ui.available_width()));
                 if edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                     self.send_draft();
@@ -1324,6 +1359,10 @@ impl eframe::App for Maser {
                     Some(("sas", yn)) => if matches!(self.verify, Verify::Emoji(_)) { self.send(Cmd::Sas(yn == "yes")); } else { next = keys.trim().to_owned(); },
                     Some(("bootstrap", pw)) => self.send(Cmd::Bootstrap(pw.to_owned())),
                     Some(("say", text)) => { self.draft = text.replace('_', " "); self.send_draft(); },
+                    // Attachments: attach:<path> sends a file; pick opens the location picker.
+                    Some(("attach", path)) => if let Some(id) = self.selected.clone() { self.send(Cmd::Attach(id, path.into())); },
+                    Some(("loc", ll)) => if let Some(id) = self.selected.clone() && let Some((lat, lon)) = ll.split_once(',') { self.send(Cmd::Location(id, lat.parse().unwrap_or(0.0), lon.parse().unwrap_or(0.0))); },
+                    None if k == "pick" => { self.map_mem = walkers::MapMemory::default(); let _ = self.map_mem.set_zoom(15.0); self.lightbox = Some(Lightbox::Pick(51.5074, -0.1278)); },
                     None if k == "call" => if let Some(id) = self.selected.clone() { self.call(id); },
                     None if k == "hangup" => self.send(Cmd::Hangup),
                     None if k == "video" => { let m = !self.call.as_ref().is_some_and(|c| c.video_muted); if let Some(c) = &mut self.call { c.video_muted = m; } self.send(Cmd::Video(m)); },
@@ -1929,6 +1968,15 @@ async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                 }
                 Cmd::Send(id, body) => if let Some(s) = &mut sdk && let Some(tl) = s.timeline(&id).await {
                     let _ = tl.send(RoomMessageEventContent::text_plain(body).into()).await;
+                }
+                Cmd::Attach(id, path) => if let Some(s) = &mut sdk && let Some(tl) = s.timeline(&id).await {
+                    let mime = mime_guess2::from_path(&path).first_or_octet_stream();
+                    let _ = tl.send_attachment(path, mime, matrix_sdk_ui::timeline::AttachmentConfig::default()).use_send_queue().await;
+                }
+                Cmd::Location(id, lat, lon) => if let Some(s) = &mut sdk && let Some(tl) = s.timeline(&id).await {
+                    use matrix_sdk::ruma::events::room::message::{LocationMessageEventContent, MessageType};
+                    let geo = format!("geo:{lat:.6},{lon:.6}");
+                    let _ = tl.send(RoomMessageEventContent::new(MessageType::Location(LocationMessageEventContent::new(geo.clone(), geo))).into()).await;
                 }
                 Cmd::Paginate(id) => if let Some(s) = &mut sdk && let Some(tl) = s.timeline(&id).await {
                     // An error is not "reached the start": leave at_start false so a scroll retries.
