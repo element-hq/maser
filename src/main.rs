@@ -130,10 +130,86 @@ fn tiles(ctx: &egui::Context) -> walkers::HttpTiles {
 }
 
 /// A marker at `at`: accent for a static or live point, grey once a share has ended.
+/// Decode a local image with its EXIF orientation applied (phone photos are stored rotated).
+fn load_image(path: &std::path::Path) -> Option<image::DynamicImage> {
+    use image::ImageDecoder;
+    let mut dec = image::ImageReader::open(path).ok()?.with_guessed_format().ok()?.into_decoder().ok()?;
+    let o = dec.orientation().ok();
+    let mut img = image::DynamicImage::from_decoder(dec).ok()?;
+    if let Some(o) = o { img.apply_orientation(o); }
+    Some(img)
+}
+
+/// Where this machine is, via CoreLocation. `get` is the last fix, None until one arrives
+/// or when the user denied access.
+#[cfg(target_os = "macos")]
+mod geo {
+    use std::sync::{Arc, Mutex};
+    use objc2::{ClassType, DeclaredClass, declare_class, msg_send_id, mutability, rc::Retained, runtime::ProtocolObject};
+    use objc2_foundation::{NSArray, NSObject, NSObjectProtocol};
+    use objc2_core_location::{CLAuthorizationStatus, CLLocation, CLLocationManager, CLLocationManagerDelegate};
+
+    type Fix = Arc<Mutex<Option<(f64, f64)>>>;
+    declare_class!(
+        struct Delegate;
+        unsafe impl ClassType for Delegate {
+            type Super = NSObject;
+            type Mutability = mutability::InteriorMutable;
+            const NAME: &'static str = "MaserLocationDelegate";
+        }
+        impl DeclaredClass for Delegate { type Ivars = Fix; }
+        unsafe impl Delegate {
+            #[method_id(init)]
+            fn init(this: objc2::rc::Allocated<Self>) -> Option<Retained<Self>> {
+                let this = this.set_ivars(Fix::default());
+                unsafe { msg_send_id![super(this), init] }
+            }
+        }
+        unsafe impl NSObjectProtocol for Delegate {}
+        unsafe impl CLLocationManagerDelegate for Delegate {
+            #[method(locationManagerDidChangeAuthorization:)]
+            unsafe fn did_change_authorization(&self, m: &CLLocationManager) {
+                let st = unsafe { m.authorizationStatus() };
+                if std::env::var_os("MASER_TRACE").is_some() { eprintln!("geo: authorization {}", st.0); }
+                if st == CLAuthorizationStatus::kCLAuthorizationStatusNotDetermined { unsafe { m.requestWhenInUseAuthorization() } } else { unsafe { m.startUpdatingLocation() } }
+            }
+            #[method(locationManager:didUpdateLocations:)]
+            unsafe fn did_update(&self, _m: &CLLocationManager, locs: &NSArray<CLLocation>) {
+                if let Some(l) = locs.lastObject() {
+                    let c = unsafe { l.coordinate() };
+                    *self.ivars().lock().unwrap() = Some((c.latitude, c.longitude));
+                }
+            }
+        }
+    );
+
+    pub struct Geo { manager: Retained<CLLocationManager>, _delegate: Retained<Delegate>, fix: Fix }
+    impl Geo {
+        /// Main thread only (callbacks come through the run loop): called from the UI.
+        pub fn start() -> Self {
+            let delegate: Retained<Delegate> = unsafe { msg_send_id![Delegate::alloc(), init] };
+            let fix = delegate.ivars().clone();
+            let manager = unsafe { CLLocationManager::new() };
+            // The delegate's authorization callback asks for permission and starts updates.
+            unsafe { manager.setDelegate(Some(ProtocolObject::from_ref(&*delegate))) };
+            Geo { manager, _delegate: delegate, fix }
+        }
+        pub fn get(&self) -> Option<(f64, f64)> {
+            let _ = &self.manager;
+            *self.fix.lock().unwrap()
+        }
+    }
+}
+#[cfg(not(target_os = "macos"))]
+mod geo {
+    pub struct Geo;
+    impl Geo { pub fn start() -> Self { Geo } pub fn get(&self) -> Option<(f64, f64)> { None } }
+}
+
 /// Image info plus a JPEG thumbnail and blurhash for an outgoing image; None if it isn't a decodable image.
 fn thumbnail(path: &std::path::Path) -> Option<(matrix_sdk::attachment::BaseImageInfo, matrix_sdk::attachment::Thumbnail)> {
     use matrix_sdk::attachment::{BaseImageInfo, Thumbnail};
-    let img = image::open(path).ok()?;
+    let img = load_image(path)?;
     let size = std::fs::metadata(path).ok().map(|m| m.len());
     let (w, h) = (img.width(), img.height());
     let t = if w > 800 || h > 800 { img.thumbnail(800, 800) } else { img };
@@ -386,6 +462,8 @@ struct Maser {
     call_tex: HashMap<String, (egui::TextureHandle, usize)>,
     /// The tile height last reported per member, so a layout change reports once.
     call_tile_h: HashMap<String, u32>,
+    /// CoreLocation, started when the location picker first opens.
+    geo: Option<geo::Geo>,
 }
 
 impl Maser {
@@ -393,7 +471,7 @@ impl Maser {
         Maser {
             tx, rx, logged_in: false, restoring: data_dir().join("session.json").exists(),
             restore_room: std::fs::read_to_string(data_dir().join("last_room")).ok().and_then(|s| s.trim().parse().ok()), layout: Persisted::default(), seen: Persisted::default(), layout_dirty: None, probed: None, verified: None, verify: Verify::Idle, recovery_key: String::new(), verify_later: false, hairline: 0.0, hs: std::env::var("MASER_HS").unwrap_or_default(), status: String::new(), user: String::new(), pass: String::new(),
-            rooms: vec![], selected: None, items: vec![], draft: String::new(), images: HashMap::new(), textures: HashMap::new(), lightbox: None, tiles: None, map_mem: walkers::MapMemory::default(), inject_scroll: None, pad: 0.0, icons: HashMap::new(), member_filter: String::new(), switcher: None, call: None, call_frames: HashMap::new(), call_tex: HashMap::new(), call_tile_h: HashMap::new(),
+            rooms: vec![], selected: None, items: vec![], draft: String::new(), images: HashMap::new(), textures: HashMap::new(), lightbox: None, tiles: None, map_mem: walkers::MapMemory::default(), inject_scroll: None, pad: 0.0, icons: HashMap::new(), member_filter: String::new(), switcher: None, call: None, call_frames: HashMap::new(), call_tex: HashMap::new(), call_tile_h: HashMap::new(), geo: None,
             topic: None, topic_open: false, panel: Panel::None, members: vec![], shown: WINDOW, rescroll: 0, last: None, anchor: None,
             set_offset: None, last_off: 0.0, paginating: false, at_start: false, shot: None, shot_n: 0,
         }
@@ -468,11 +546,20 @@ impl Maser {
     /// Preview a file before sending: decodes images for the thumbnail (synchronously; local files).
     fn upload(&mut self, _id: OwnedRoomId, path: std::path::PathBuf) {
         // ponytail: decodes on the UI thread; move to a task if huge files stall a frame.
-        if let Ok(img) = image::open(&path) {
+        if let Some(img) = load_image(&path) {
             let rgba = img.thumbnail(512, 512).to_rgba8();
             self.images.insert(format!("u:{}", path.display()), Arc::new(Image::from_rgba_unmultiplied([rgba.width() as usize, rgba.height() as usize], &rgba)));
         }
         self.lightbox = Some(Lightbox::Upload(path, String::new()));
+    }
+
+    /// Open the location picker at a fallback point; it jumps to the device's fix when one arrives.
+    fn pick(&mut self, lat: f64, lon: f64) {
+        let geo = self.geo.get_or_insert_with(geo::Geo::start);
+        let (lat, lon) = geo.get().unwrap_or((lat, lon));
+        self.map_mem = walkers::MapMemory::default();
+        let _ = self.map_mem.set_zoom(15.0);
+        self.lightbox = Some(Lightbox::Pick(lat, lon));
     }
 
     fn send_upload(&mut self) {
@@ -672,6 +759,8 @@ impl Maser {
             self.tex(ui.ctx(), &key)
         });
         match tex {
+            // The thumbnail keeps its own aspect inside the box (info can be wrong or missing).
+            Some((t, size)) if thumb.is_some() => { let k = (rect.width() / size.x).min(rect.height() / size.y); ui.painter().image(t, Rect::from_center_size(rect.center(), size * k), uv, Color32::WHITE); }
             Some((t, _)) => { ui.painter().image(t, rect, uv, Color32::WHITE); }
             None => { ui.painter().rect_filled(rect, 4.0, Color32::from_white_alpha(16)); }
         }
@@ -717,6 +806,10 @@ impl Maser {
 
     /// Full-window viewer: the original if loaded, else the thumbnail plus a spinner. Esc or click closes.
     fn lightbox(&mut self, ctx: &egui::Context) {
+        // Picker: follow the device fix until the user drags the map (then it is detached).
+        if let Some(Lightbox::Pick(lat, lon)) = &mut self.lightbox && self.map_mem.detached().is_none() {
+            if let Some((a, o)) = self.geo.as_ref().and_then(|g| g.get()) { (*lat, *lon) = (a, o); } else { ctx.request_repaint_after(Duration::from_millis(500)); }
+        }
         let Some(lb) = self.lightbox.clone() else { return };
         // Image: the original if loaded, else the thumbnail plus a spinner. Map: a pannable map
         // that follows the point, so a live share keeps moving while it is open.
@@ -734,7 +827,7 @@ impl Maser {
             let inner = rect.shrink(24.0);
             // Upload: the preview sits above a caption row with Cancel / Send.
             let upload = matches!(lb, Lightbox::Upload(..));
-            let inner = if upload { Rect::from_min_max(inner.min, pos2(inner.max.x, inner.max.y - 56.0)) } else { inner };
+            let inner = if upload || pick { Rect::from_min_max(inner.min, pos2(inner.max.x, inner.max.y - 56.0)) } else { inner };
             if let Some((t, size)) = tex {
                 let s = (inner.width() / size.x).min(inner.height() / size.y).min(if full.is_some() || upload { f32::INFINITY } else { 1.0 });
                 let r = egui::Rect::from_center_size(inner.center(), size * s);
@@ -751,7 +844,7 @@ impl Maser {
                     });
                 });
                 if pick {
-                    let b = ui.put(Rect::from_center_size(pos2(inner.center().x, inner.max.y - 32.0), Vec2::new(180.0, 32.0)), egui::Button::new(RichText::new("Share this location").color(Color32::WHITE)).fill(c(ACCENT)));
+                    let b = ui.put(Rect::from_center_size(pos2(inner.center().x, inner.max.y + 28.0), Vec2::new(180.0, 32.0)), egui::Button::new(RichText::new("Share this location").color(Color32::WHITE)).fill(c(ACCENT)));
                     if b.clicked() && let Some(id) = self.selected.clone() {
                         let at = self.map_mem.detached().unwrap_or(pos);
                         self.send(Cmd::Location(id, at.y(), at.x()));
@@ -924,9 +1017,7 @@ impl Maser {
                         if ui.button("Share location").clicked() {
                             // Start from the newest location in the room, else a default.
                             let (lat, lon) = self.items.iter().rev().find_map(|i| if let Kind::Msg { loc: Some(l), .. } = &i.kind { Some((l.lat, l.lon)) } else { None }).unwrap_or((51.5074, -0.1278));
-                            self.map_mem = walkers::MapMemory::default();
-                            let _ = self.map_mem.set_zoom(15.0);
-                            self.lightbox = Some(Lightbox::Pick(lat, lon));
+                            self.pick(lat, lon);
                         }
                     });
                 });
@@ -1418,7 +1509,7 @@ impl eframe::App for Maser {
                     Some(("attach", path)) => if let Some(id) = self.selected.clone() { self.upload(id, path.into()); },
                     None if k == "upload" => self.send_upload(),
                     Some(("loc", ll)) => if let Some(id) = self.selected.clone() && let Some((lat, lon)) = ll.split_once(',') { self.send(Cmd::Location(id, lat.parse().unwrap_or(0.0), lon.parse().unwrap_or(0.0))); },
-                    None if k == "pick" => { self.map_mem = walkers::MapMemory::default(); let _ = self.map_mem.set_zoom(15.0); self.lightbox = Some(Lightbox::Pick(51.5074, -0.1278)); },
+                    None if k == "pick" => self.pick(51.5074, -0.1278),
                     None if k == "call" => if let Some(id) = self.selected.clone() { self.call(id); },
                     None if k == "hangup" => self.send(Cmd::Hangup),
                     None if k == "video" => { let m = !self.call.as_ref().is_some_and(|c| c.video_muted); if let Some(c) = &mut self.call { c.video_muted = m; } self.send(Cmd::Video(m)); },
