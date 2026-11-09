@@ -196,7 +196,7 @@ impl Sdk {
                 _ => {}
             }
             let caption = filename.filter(|f| *f != body).map(|_| body.to_owned());
-            Media { key, source: source.clone(), blurhash: blurhash.cloned(), w: w.map(u64::from).unwrap_or(0) as u32, h: h.map(u64::from).unwrap_or(0) as u32, video, caption, name: filename.cloned().unwrap_or_else(|| body.to_owned()) }
+            Media { key, source: source.clone(), blurhash: blurhash.cloned(), w: w.map(u64::from).unwrap_or(0) as u32, h: h.map(u64::from).unwrap_or(0) as u32, video, file: false, size: 0, mime: String::new(), caption, name: filename.cloned().unwrap_or_else(|| body.to_owned()) }
         };
         let out: Vec<Item> = items.iter().filter_map(|i| {
             let e = i.as_event()?;
@@ -225,6 +225,9 @@ impl Sdk {
                         let att = match m.msgtype() {
                             MessageType::Image(c) => { let i = c.info.as_deref(); Some(media(&c.source, i.and_then(|i| i.thumbnail_source.as_ref()), i.and_then(|i| i.blurhash.as_ref()), i.and_then(|i| i.width), i.and_then(|i| i.height), false, &c.body, c.filename.as_ref())) }
                             MessageType::Video(c) => { let i = c.info.as_deref(); Some(media(&c.source, i.and_then(|i| i.thumbnail_source.as_ref()), i.and_then(|i| i.blurhash.as_ref()), i.and_then(|i| i.width), i.and_then(|i| i.height), true, &c.body, c.filename.as_ref())) }
+                            // Files and audio: a card, no thumbnail (built as a video so none is fetched).
+                            MessageType::File(c) => { let i = c.info.as_deref(); Some(Media { video: false, file: true, size: i.and_then(|i| i.size).map(u64::from).unwrap_or(0), mime: i.and_then(|i| i.mimetype.clone()).unwrap_or_default(), ..media(&c.source, None, None, None, None, true, &c.body, c.filename.as_ref()) }) }
+                            MessageType::Audio(c) => { let i = c.info.as_deref(); Some(Media { video: false, file: true, size: i.and_then(|i| i.size).map(u64::from).unwrap_or(0), mime: i.and_then(|i| i.mimetype.clone()).unwrap_or_default(), ..media(&c.source, None, None, None, None, true, &c.body, c.filename.as_ref()) }) }
                             _ => None,
                         };
                         let loc = match m.msgtype() {
@@ -296,6 +299,8 @@ impl Sdk {
                 kind,
                 reactions: e.reactions().iter().map(|(k, by)| (k.clone(), by.len(), me.as_ref().is_some_and(|m| by.contains_key(m)))).collect(),
                 ts: e.timestamp().0.into(), own: e.is_own(), local: e.is_local_echo(),
+                edited: e.content().as_message().is_some_and(|m| m.is_edited()),
+                editable: e.is_editable() && e.content().as_message().is_some_and(|m| matches!(m.msgtype(), MessageType::Text(_) | MessageType::Emote(_) | MessageType::Notice(_))),
             })
         }).collect();
         for i in &out {

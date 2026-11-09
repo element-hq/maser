@@ -64,6 +64,14 @@ impl Maser {
     pub(crate) fn timeline(&mut self, ui: &mut egui::Ui) {
         // A freshly opened room paints at the top until scroll_to_cursor lands next frame: hide it until then.
         if self.rescroll > 0 { ui.set_invisible(); }
+        // A permalink's event: widen the rendered window to it, or page back towards it.
+        if let Some(g) = self.goto.clone() && self.rescroll == 0 && !self.items.is_empty() {
+            match self.items.iter().rposition(|i| i.id == g.id) {
+                Some(idx) => self.shown = self.shown.max(self.items.len() - idx + 10),
+                None if g.pages < 30 && !self.at_start => if !self.paginating { self.goto = Some(Goto { pages: g.pages + 1, ..g }); self.paginate(); },
+                None => self.goto = None,
+            }
+        }
         let mut sa = egui::ScrollArea::vertical().auto_shrink(false).stick_to_bottom(true).id_salt("timeline");
         if let Some(off) = self.set_offset.take() { sa = sa.vertical_scroll_offset(off); }
         let mut first = None;
@@ -108,8 +116,10 @@ impl Maser {
                 let lead = if *emote { format!("* {} ", i.sender) } else { String::new() };
                 let text = if !*emote && media.is_none() && loc.is_none() && emoji_only(body) { Text::plain(body, 2.0 * BODY, colour) }
                     else { match html { Some(h) => rich(h, &lead, BODY, colour), None => Text::plain(&format!("{lead}{body}"), BODY, colour) }.leading(LINE) };
+                let text = if i.edited { text.note("(edited)", &format!("maser:edits/{}", i.id)) } else { text };
                 // Element Web's group layout: 18 px above a new sender's name, the avatar 4 px higher.
                 if !grouped { ui.add_space(14.0); }
+                let bg = ui.painter().add(egui::Shape::Noop);
                 let row = ui.horizontal_top(|ui| {
                     ui.add_space(GUTTER);
                     if grouped {
@@ -126,12 +136,12 @@ impl Maser {
                         ui.add_space(LINE_PAD.0);
                         if let Some((who, what)) = &i.reply {
                             let quote = if who.is_empty() { format!("│ {what}") } else { format!("│ {who}: {what}") };
-                            ui.add(Label::new(Text::plain(&quote, 12.0, c(TEXT_SECONDARY)).job).truncate());
+                            ui.add(Label::new(plain_job(&quote, 12.0, c(TEXT_SECONDARY))).truncate());
                             ui.add_space(8.0);
                         }
                         match (media, loc) {
                             (Some(m), _) => {
-                                self.media(ui, m);
+                                if m.file { self.file_card(ui, m); } else { self.media(ui, m); }
                                 if let Some(cap) = &m.caption { ui.add_space(4.0); Text::plain(cap, BODY, colour).leading(LINE).show(ui, false, Sense::hover()); }
                             }
                             (None, Some(l)) => {
@@ -144,6 +154,26 @@ impl Maser {
                         self.reactions(ui, i);
                     });
                 }).response.rect;
+                // The whole row: where a permalink lands (lit up for a moment), and what hovering
+                // and right-clicking a message mean.
+                let full = Rect::from_x_y_ranges(ui.max_rect().x_range(), row.y_range());
+                if let Some(g) = &mut self.goto && g.id == i.id {
+                    // Several frames, like the jump to the bottom: the layout above is still settling.
+                    ui.scroll_to_rect(full, Some(Align::Center));
+                    g.settle -= 1;
+                    if g.settle == 0 { self.goto = None; }
+                    self.flash = Some((i.id.clone(), t() + 2.5));
+                    ui.ctx().request_repaint();
+                }
+                let flash = self.flash.as_ref().filter(|(id, _)| *id == i.id).map(|(_, until)| ((until - t()) as f32).clamp(0.0, 1.0)).filter(|a| *a > 0.0);
+                let hovered = i.remote() && ui.rect_contains_pointer(full);
+                if let Some(a) = flash {
+                    ui.painter().set(bg, egui::Shape::rect_filled(full, 0.0, c(ACCENT).gamma_multiply(0.35 * a)));
+                    ui.ctx().request_repaint();
+                } else if hovered || self.menu.as_ref().is_some_and(|(id, _)| *id == i.id) {
+                    ui.painter().set(bg, egui::Shape::rect_filled(full, 0.0, Color32::from_white_alpha(6)));
+                }
+                if hovered && ui.input(|p| p.pointer.secondary_clicked()) && let Some(pos) = ui.input(|p| p.pointer.interact_pos()) { self.menu = Some((i.id.clone(), pos)); }
                 // Level with the first line: the name (4 + 20/2) or, grouped, the body (1 + 22/2).
                 stamp(ui, row, row.top() + if grouped { LINE_PAD.0 + LINE / 2.0 } else { 14.0 }, i.ts, last);
             }
@@ -183,7 +213,7 @@ impl Maser {
         // Items were prepended (first rendered item changed) and the content grew: shift the
         // offset by the growth so nothing jumps (the frame is discarded and re-run with it).
         // Appends leave the offset alone; stick_to_bottom handles the at-bottom case.
-        if let Some((h0, f0)) = self.last.take() && f0.is_some() && first != f0 && h != h0 && self.rescroll == 0 {
+        if let Some((h0, f0)) = self.last.take() && f0.is_some() && first != f0 && h != h0 && self.rescroll == 0 && self.goto.is_none() {
             // The pad shrinks in the same frame the content grows: count both, or the offset
             // overshoots the bottom and egui paints one pass with blank space under the content.
             // From the painted offset, not the final one: when stuck to the bottom egui has

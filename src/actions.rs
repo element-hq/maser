@@ -1,0 +1,151 @@
+//! What can be done to a message: the right-click menu, removal, the edit history and following
+//! Matrix permalinks.
+
+use super::*;
+
+/// `--cpd-color-text-critical-primary`: destructive actions.
+const CRITICAL: u32 = 0xfd3e3c;
+
+impl Maser {
+    /// The menu opened by right-clicking a message. Called before the timeline is laid out, so
+    /// the click that opens it is over by the time the popup looks for one to close on.
+    pub(crate) fn message_menu(&mut self, ctx: &egui::Context) {
+        let Some((id, pos)) = self.menu.clone() else { return };
+        let (Some(room), Some(i)) = (self.selected.clone(), self.items.iter().find(|i| i.id == id).cloned()) else { self.menu = None; return };
+        let media = match &i.kind { Kind::Msg { media: Some(m), .. } => Some(m.clone()), _ => None };
+        let mut open = true;
+        let menu = egui::Id::unique("message menu");
+        egui::Popup::new(menu, ctx.clone(), egui::PopupAnchor::Position(pos), egui::LayerId::new(egui::Order::Foreground, menu))
+            .kind(egui::PopupKind::Menu).layout(Layout::top_down_justified(Align::Min)).style(egui::containers::menu::menu_style).open_bool(&mut open)
+            .show(|ui| {
+                ui.horizontal(|ui| for key in QUICK_REACTIONS {
+                    if ui.button(Text::plain(key, 18.0, ui.visuals().text_color()).job).clicked() { self.send(Cmd::React(room.clone(), id.clone(), key.to_owned())); }
+                });
+                ui.separator();
+                if ui.button("Reply").clicked() { self.start_reply(&i); }
+                if i.editable && ui.button("Edit").clicked() { self.start_edit(&i); }
+                if ui.button("Copy link").clicked() { self.send(Cmd::Link(room.clone(), id.clone())); }
+                if ui.button("View source").clicked() { self.view_source(room.clone(), id.clone()); }
+                if let Some(m) = &media && ui.button("Download").clicked() { self.download(m); }
+                if (i.own || self.can_redact) && ui.button(RichText::new("Remove").color(c(CRITICAL))).clicked() { self.removing = Some(id.clone()); }
+            });
+        if !open { self.menu = None; }
+    }
+
+    pub(crate) fn view_source(&mut self, room: OwnedRoomId, id: String) {
+        self.source = Some((id.clone(), None));
+        self.send(Cmd::Source(room, id));
+    }
+
+    /// An event's JSON as the SDK holds it (decrypted, for an encrypted room).
+    pub(crate) fn source_modal(&mut self, ctx: &egui::Context) {
+        let Some((id, json)) = self.source.clone() else { return };
+        let mut close = false;
+        let resp = egui::Modal::new(egui::Id::unique("source")).show(ctx, |ui| {
+            ui.set_width(560.0);
+            ui.label(bold("Event source").size(18.0));
+            ui.label(RichText::new(&id).size(12.0).color(c(TEXT_SECONDARY)));
+            ui.add_space(8.0);
+            match &json {
+                None => { ui.spinner(); }
+                Some(j) => { egui::ScrollArea::both().max_height(420.0).auto_shrink([false, true]).show(ui, |ui| ui.add(Label::new(RichText::new(j).monospace().size(12.0)).extend())); }
+            }
+            ui.add_space(8.0);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ui.button("Close").clicked() { close = true; }
+                if let Some(j) = &json && ui.button("Copy").clicked() { ui.ctx().copy_text(j.clone()); }
+            });
+        });
+        if close || resp.should_close() { self.source = None; }
+    }
+
+    /// Ask where to save an attachment, then fetch it there.
+    pub(crate) fn download(&mut self, m: &Media) {
+        let name: String = m.name.chars().filter(|c| !matches!(c, '/' | '\\')).collect();
+        if let Some(path) = rfd::FileDialog::new().set_file_name(name).save_file() { self.send(Cmd::Save(m.source.clone(), path)); }
+    }
+
+    /// Removal cannot be undone, so it is confirmed.
+    pub(crate) fn remove_modal(&mut self, ctx: &egui::Context) {
+        let Some(id) = self.removing.clone() else { return };
+        let mut choice = None;
+        let resp = egui::Modal::new(egui::Id::unique("remove")).show(ctx, |ui| {
+            ui.set_width(300.0);
+            ui.label(bold("Remove this message?").size(16.0));
+            ui.add_space(4.0);
+            ui.label(RichText::new("It is removed for everyone, and this cannot be undone.").color(c(TEXT_SECONDARY)));
+            ui.add_space(12.0);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ui.button(RichText::new("Remove").color(c(CRITICAL))).clicked() { choice = Some(true); }
+                if ui.button("Cancel").clicked() { choice = Some(false); }
+            });
+        });
+        if choice == Some(true) && let Some(room) = self.selected.clone() { self.send(Cmd::Redact(room, id)); }
+        if choice.is_some() || resp.should_close() { self.removing = None; }
+    }
+
+    /// Every version of an edited message, newest first, each as a diff against the one before.
+    pub(crate) fn history_modal(&mut self, ctx: &egui::Context) {
+        let Some((_, versions)) = self.history.clone() else { return };
+        let resp = egui::Modal::new(egui::Id::unique("history")).show(ctx, |ui| {
+            ui.set_width(460.0);
+            ui.label(bold("Message edits").size(18.0));
+            ui.add_space(10.0);
+            match &versions {
+                None => { ui.spinner(); }
+                Some(v) if v.len() < 2 => { ui.label(RichText::new("No earlier versions were found.").color(c(TEXT_SECONDARY))); }
+                Some(v) => { egui::ScrollArea::vertical().max_height(420.0).show(ui, |ui| for n in (0..v.len()).rev() {
+                    let (ts, body) = &v[n];
+                    ui.label(RichText::new(format!("{} · {} {}", if n == 0 { "Original" } else { "Edited" }, day_of(*ts).1, clock(*ts))).size(12.0).color(c(TEXT_SECONDARY)));
+                    let mut job = if n == 0 { Text::plain(body, BODY, c(TEXT_PRIMARY)).job } else { diff_job(&v[n - 1].1, body, BODY) };
+                    job.wrap.max_width = ui.available_width();
+                    ui.label(job);
+                    ui.add_space(12.0);
+                }); }
+            }
+            ui.add_space(4.0);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| ui.button("Close").clicked()).inner
+        });
+        if resp.inner || resp.should_close() { self.history = None; }
+    }
+
+    /// A link was clicked: one of ours (a message's edit history), a Matrix permalink into a
+    /// room we are in, or something for the browser.
+    pub(crate) fn follow(&mut self, url: &str) {
+        if let Some(id) = url.strip_prefix("maser:edits/") {
+            if let Some(room) = self.selected.clone() { self.history = Some((id.to_owned(), None)); self.send(Cmd::History(room, id.to_owned())); }
+        } else if !self.navigate(url) {
+            open_external(url);
+        }
+    }
+
+    /// Open the room (and scroll to the event) a `matrix:` URI or matrix.to URL names; false
+    /// when it is not one or we are not in that room.
+    fn navigate(&mut self, url: &str) -> bool {
+        use matrix_sdk::ruma::{MatrixToUri, MatrixUri, matrix_uri::MatrixId};
+        let Ok(id) = MatrixUri::parse(url).map(|u| u.id().clone()).or_else(|_| MatrixToUri::parse(url).map(|u| u.id().clone())) else { return false };
+        let (room, event) = match &id {
+            MatrixId::Room(r) => (r.to_string(), None),
+            MatrixId::RoomAlias(a) => (a.to_string(), None),
+            MatrixId::Event(r, e) => (r.to_string(), Some(e.to_string())),
+            // A person: their profile in the right panel (of the open room).
+            MatrixId::User(u) => {
+                let Some(room) = self.selected.clone() else { return false };
+                let known = self.members.iter().find(|m| m.id == u.as_str()).cloned();
+                self.panel = Panel::Member(known.unwrap_or_else(|| Member { id: u.to_string(), name: u.localpart().to_owned(), avatar: None, resolved: false }));
+                self.send(Cmd::Profile(room, u.clone()));
+                return true;
+            }
+            _ => return false,
+        };
+        let Some(room) = self.rooms.iter().find(|r| r.id.as_str() == room || r.alias.as_deref() == Some(room.as_str())).map(|r| r.id.clone()) else { return false };
+        self.open(room);
+        self.goto = event.map(|id| Goto { id, pages: 0, settle: 3 });
+        true
+    }
+}
+
+/// Is this a link `Maser::follow` should see before the browser does?
+pub(crate) fn is_internal_link(url: &str) -> bool {
+    url.starts_with("maser:") || url.starts_with("matrix:") || url.starts_with("https://matrix.to/")
+}

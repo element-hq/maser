@@ -25,6 +25,17 @@ pub(crate) fn load_image(path: &std::path::Path) -> Option<image::DynamicImage> 
     Some(img)
 }
 
+/// A byte count for people: "812 B", "34 KB", "1.2 MB".
+pub(crate) fn human_size(bytes: u64) -> String {
+    let b = bytes as f64;
+    match bytes {
+        0..1024 => format!("{bytes} B"),
+        1024..1_048_576 => format!("{:.0} KB", b / 1024.0),
+        1_048_576..1_073_741_824 => format!("{:.1} MB", b / 1_048_576.0),
+        _ => format!("{:.1} GB", b / 1_073_741_824.0),
+    }
+}
+
 /// Image info plus a JPEG thumbnail and blurhash for an outgoing image; None if it isn't a decodable image.
 pub(crate) fn thumbnail(path: &std::path::Path) -> Option<(matrix_sdk::attachment::BaseImageInfo, matrix_sdk::attachment::Thumbnail)> {
     use matrix_sdk::attachment::{BaseImageInfo, Thumbnail};
@@ -127,6 +138,29 @@ impl Maser {
         if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
             if m.video { self.send(Cmd::OpenExternal(m.source.clone(), m.name.clone())); } else { self.open_lightbox(&m.key, m.source.clone()); }
         }
+    }
+
+    /// A file (or audio) attachment: icon, name, type and size, and a download button. Clicking
+    /// the card itself opens the file with the OS.
+    pub(crate) fn file_card(&mut self, ui: &mut egui::Ui, m: &Media) {
+        let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width().min(360.0), 56.0), Sense::click());
+        ui.painter().rect(rect, 8.0, c(if resp.hovered() { SELECTED } else { BG_SUBTLE }), Stroke::new(1.0, c(BORDER)), egui::StrokeKind::Inside);
+        let icon = self.icon(ui.ctx(), "document");
+        let badge = pos2(rect.left() + 28.0, rect.center().y);
+        ui.painter().circle_filled(badge, 18.0, c(BORDER));
+        egui::Image::from_texture((icon, Vec2::splat(48.0))).tint(c(TEXT_PRIMARY)).paint_at(ui, Rect::from_center_size(badge, Vec2::splat(20.0)));
+        // Name over "TYPE · size", truncated to the space left of the download button.
+        let kind = std::path::Path::new(&m.name).extension().and_then(|e| e.to_str()).map(str::to_uppercase)
+            .or_else(|| Some(m.mime.clone()).filter(|s| !s.is_empty())).unwrap_or_else(|| "File".to_owned());
+        let detail = if m.size > 0 { format!("{kind} · {}", human_size(m.size)) } else { kind };
+        let text = Rect::from_min_max(pos2(rect.left() + 56.0, rect.top() + 9.0), pos2(rect.right() - 48.0, rect.bottom() - 9.0));
+        let mut col = ui.new_child(egui::UiBuilder::new().max_rect(text).layout(Layout::top_down(Align::Min)));
+        col.spacing_mut().item_spacing.y = 2.0;
+        col.add(Label::new(RichText::new(&m.name).size(14.0)).truncate().selectable(false));
+        col.add(Label::new(RichText::new(detail).size(12.0).color(c(TEXT_SECONDARY))).truncate().selectable(false));
+        let mut right = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_center_size(pos2(rect.right() - 26.0, rect.center().y), Vec2::splat(32.0))));
+        if self.icon_button(&mut right, "download").on_hover_text("Download").clicked() { self.download(m); }
+        else if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() { self.send(Cmd::OpenExternal(m.source.clone(), m.name.clone())); }
     }
 
     /// A fixed, non-interactive map around the point with a marker and a live/ended badge; click
@@ -232,14 +266,8 @@ impl Maser {
     /// A Compound avatar: the thumbnail if we have it, else the initial on a decorative colour.
     pub(crate) fn avatar(&mut self, ui: &mut egui::Ui, uri: Option<&OwnedMxcUri>, id: &str, name: &str, size: f32) -> egui::Response {
         let (rect, resp) = ui.allocate_exact_size(Vec2::splat(size), Sense::click());
-        if let Some((tex, _)) = uri.and_then(|u| self.tex(ui.ctx(), u.as_str())) {
-            ui.painter().image(tex, rect, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::WHITE);
-        } else {
-            let (bg, fg) = decorative(id);
-            ui.painter().circle_filled(rect.center(), size / 2.0, c(bg));
-            let initial = name.trim_start_matches(['@', '#', '!']).chars().next().map(|ch| ch.to_uppercase().to_string()).unwrap_or_default();
-            ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, initial, FontId::proportional(size * 0.4), c(fg));
-        }
+        let tex = uri.and_then(|u| self.tex(ui.ctx(), u.as_str())).map(|t| t.0);
+        paint_avatar(ui.painter(), rect, tex, id, name);
         resp
     }
 
@@ -248,4 +276,16 @@ impl Maser {
             self.panel = Panel::Member(m.clone());
         }
     }
+}
+
+/// The avatar itself: the (pre-rounded) texture, else the initial on a decorative colour.
+pub(crate) fn paint_avatar(p: &egui::Painter, rect: Rect, tex: Option<egui::TextureId>, id: &str, name: &str) {
+    let Some(tex) = tex else {
+        let (bg, fg) = decorative(id);
+        p.circle_filled(rect.center(), rect.width() / 2.0, c(bg));
+        let initial = name.trim_start_matches(['@', '#', '!']).chars().next().map(|ch| ch.to_uppercase().to_string()).unwrap_or_default();
+        p.text(rect.center(), egui::Align2::CENTER_CENTER, initial, FontId::proportional((rect.width() * 0.4).max(9.0)), c(fg));
+        return;
+    };
+    p.image(tex, rect, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
 }

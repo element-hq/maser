@@ -4,7 +4,116 @@ use super::*;
 
 /// Laid-out text plus the byte ranges of its links.
 #[derive(Default)]
-pub(crate) struct Text { pub(crate) job: LayoutJob, pub(crate) links: Vec<(std::ops::Range<usize>, String)> }
+pub(crate) struct Text {
+    pub(crate) job: LayoutJob,
+    pub(crate) links: Vec<(std::ops::Range<usize>, String)>,
+    /// Byte ranges drawn as pills (Matrix links to rooms, users and messages).
+    pills: Vec<(std::ops::Range<usize>, Pill)>,
+}
+
+/// A pill: its text, and whose avatar sits at its left (`id` and `name` pick the fallback
+/// colour and initial).
+struct Pill { label: String, id: String, name: String, avatar: Option<String> }
+
+/// Something a pill was drawn without; `Maser::ui` fetches it.
+pub(crate) enum Want {
+    /// An avatar (mxc URI) not yet a texture.
+    Avatar(String),
+    /// Who sent this event: (room id or alias, event id).
+    Sender(String, String),
+    /// A user's name and avatar.
+    User(String),
+}
+
+/// What the UI thread knows for drawing pills. Fed from the snapshots it receives, read while
+/// laying text out on the same thread.
+#[derive(Default)]
+struct Known {
+    /// Name and avatar by Matrix id (rooms, their aliases, users).
+    names: HashMap<String, (String, Option<String>)>,
+    /// Sender by event id.
+    senders: HashMap<String, String>,
+    tex: HashMap<String, egui::TextureId>,
+    asked: std::collections::HashSet<String>,
+    wants: Vec<Want>,
+}
+
+thread_local! { static KNOWN: std::cell::RefCell<Known> = Default::default(); }
+
+/// Remember what these ids are called and look like: (id, name, avatar).
+pub(crate) fn name_ids(names: impl IntoIterator<Item = (String, String, Option<String>)>) {
+    KNOWN.with_borrow_mut(|k| k.names.extend(names.into_iter().map(|(id, name, avatar)| (id, (name, avatar)))));
+}
+
+/// Remember who sent these events: (event, sender).
+pub(crate) fn event_senders(senders: impl IntoIterator<Item = (String, String)>) {
+    KNOWN.with_borrow_mut(|k| k.senders.extend(senders));
+}
+
+pub(crate) fn pill_tex(uri: String, tex: egui::TextureId) { KNOWN.with_borrow_mut(|k| { k.tex.insert(uri, tex); }); }
+
+pub(crate) fn pill_wants() -> Vec<Want> { KNOWN.with_borrow_mut(|k| std::mem::take(&mut k.wants)) }
+
+/// The pill for a link to a Matrix room, user or message; None for any other URL.
+/// `text` is the link's own text (an HTML mention carries the display name there).
+fn pill(text: &str, url: &str) -> Option<Pill> {
+    use matrix_sdk::ruma::{MatrixToUri, MatrixUri, matrix_uri::MatrixId};
+    if !url.starts_with("matrix:") && !url.starts_with("https://matrix.to/") { return None; }
+    let id = MatrixUri::parse(url).map(|u| u.id().clone()).or_else(|_| MatrixToUri::parse(url).map(|u| u.id().clone())).ok()?;
+    let own = Some(text).filter(|t| *t != url && !t.trim().is_empty());
+    KNOWN.with_borrow_mut(|k| {
+        // A room, user or alias under its known name, else the link's text, else the id.
+        let named = |k: &Known, id: &str, own: Option<&str>| {
+            let known = k.names.get(id).cloned();
+            let avatar = known.as_ref().and_then(|n| n.1.clone());
+            let name = known.map(|n| n.0).or(own.map(str::to_owned)).unwrap_or_else(|| id.to_owned());
+            Pill { label: name.clone(), id: id.to_owned(), name, avatar }
+        };
+        Some(match &id {
+            MatrixId::User(u) => {
+                if !k.names.contains_key(u.as_str()) && k.asked.insert(u.to_string()) { k.wants.push(Want::User(u.to_string())); }
+                named(k, u.as_str(), own)
+            }
+            MatrixId::Room(r) => named(k, r.as_str(), own),
+            MatrixId::RoomAlias(a) => named(k, a.as_str(), None),
+            // A message: "Message from" its sender, once we know who that is; its room until then.
+            MatrixId::Event(r, e) => match k.senders.get(e.as_str()).cloned() {
+                Some(s) => { let p = named(k, &s, None); Pill { label: format!("Message from {}", p.name), ..p } }
+                None => {
+                    if k.asked.insert(e.to_string()) { k.wants.push(Want::Sender(r.to_string(), e.to_string())); }
+                    let p = named(k, r.as_str(), None);
+                    Pill { label: if k.names.contains_key(r.as_str()) { format!("Message in {}", p.name) } else { "Message".to_owned() }, ..p }
+                }
+            },
+            _ => return None,
+        })
+    })
+}
+
+#[test]
+fn pill_labels() {
+    name_ids([("!r:hs".to_owned(), "Lounge".to_owned(), None), ("@a:hs".to_owned(), "Alice".to_owned(), None)]);
+    let label = |text, url| pill(text, url).map(|p| p.label);
+    assert_eq!(label("x", "https://matrix.to/#/@a:hs").as_deref(), Some("Alice"));
+    assert_eq!(label("Bob", "https://matrix.to/#/@b:hs").as_deref(), Some("Bob"));
+    assert_eq!(label("matrix:u/b:hs", "matrix:u/b:hs").as_deref(), Some("@b:hs"));
+    assert_eq!(label("x", "matrix:roomid/r:hs").as_deref(), Some("Lounge"));
+    assert_eq!(label("x", "matrix:roomid/r:hs/e/ev").as_deref(), Some("Message in Lounge"));
+    event_senders([("$ev".to_owned(), "@a:hs".to_owned())]);
+    assert_eq!(label("x", "matrix:roomid/r:hs/e/ev").as_deref(), Some("Message from Alice"));
+    assert_eq!(label("x", "https://matrix.to/#/%23room:hs").as_deref(), Some("#room:hs"));
+    assert_eq!(label("x", "https://example.org/"), None);
+}
+
+/// Text with no links or pills, for previews and quotes.
+pub(crate) fn plain_job(text: &str, size: f32, colour: Color32) -> LayoutJob {
+    let mut job = LayoutJob::default();
+    append(&mut job, text, &TextFormat { font_id: FontId::proportional(size), color: colour, ..Default::default() });
+    job
+}
+
+/// Room ahead of a pill's label: 2 px, the 16 px avatar, 4 px.
+const PILL_LEAD: f32 = 22.0;
 
 impl Text {
     pub(crate) fn plain(text: &str, size: f32, colour: Color32) -> Text {
@@ -22,7 +131,7 @@ impl Text {
     /// Append, linkifying bare http(s) URLs.
     pub(crate) fn append(&mut self, text: &str, f: &TextFormat) {
         let mut rest = text;
-        while let Some(i) = rest.find("http://").into_iter().chain(rest.find("https://")).min() {
+        while let Some(i) = ["http://", "https://", "matrix:r/", "matrix:roomid/", "matrix:u/"].iter().filter_map(|s| rest.find(s)).min() {
             let end = i + rest[i..].find(char::is_whitespace).unwrap_or(rest.len() - i);
             let end = i + rest[i..end].trim_end_matches(['.', ',', ';', ':', ')', '!', '?', '>', '"', '\'']).len();
             append(&mut self.job, &rest[..i], f);
@@ -34,8 +143,28 @@ impl Text {
 
     pub(crate) fn link(&mut self, text: &str, url: &str, f: &TextFormat) {
         let start = self.job.text.len();
-        append(&mut self.job, text, &link_format(f));
+        match pill(text, url) {
+            // A pill: an avatar and the target's name on a rounded background (both painted in
+            // `show`): room for the avatar ahead of the label, a no-break space after it.
+            Some(p) => {
+                let f = TextFormat { color: c(TEXT_PRIMARY), ..f.clone() };
+                self.job.append("", PILL_LEAD, f.clone()); // its own section: a plain append may merge into the last
+                append(&mut self.job, &format!("{}\u{a0}", p.label), &f);
+                self.pills.push((start..self.job.text.len(), p));
+            }
+            None => append(&mut self.job, text, &link_format(f)),
+        }
         self.links.push((start..self.job.text.len(), url.to_owned()));
+    }
+
+    /// A quiet trailing marker that is a link, such as " (edited)" to the edit history.
+    pub(crate) fn note(mut self, text: &str, url: &str) -> Text {
+        let f = TextFormat { font_id: FontId::proportional(12.0), color: c(TEXT_SECONDARY), line_height: self.job.sections.last().and_then(|s| s.format.line_height), ..Default::default() };
+        append(&mut self.job, " ", &f);
+        let start = self.job.text.len();
+        append(&mut self.job, text, &f);
+        self.links.push((start..self.job.text.len(), url.to_owned()));
+        self
     }
 
     /// Show as a label; clicks on a link open it (returns true), hovering shows a hand.
@@ -43,7 +172,20 @@ impl Text {
         self.job.wrap.max_width = ui.available_width();
         if truncate { self.job.wrap.max_rows = 1; self.job.wrap.break_anywhere = true; }
         let galley = ui.fonts_mut(|f| f.layout_job(self.job));
+        let pill_bg = ui.painter().add(egui::Shape::Noop);
         let resp = ui.add(Label::new(galley.clone()).sense(sense | Sense::click()));
+        if !self.pills.is_empty() {
+            // ponytail: a pill that wraps across rows gets no background (its text still links).
+            let at = |byte: usize| galley.pos_from_cursor(egui::text::CCursor::new(galley.text()[..byte].chars().count()));
+            let shapes = self.pills.iter().filter_map(|(r, p)| {
+                let off = resp.rect.min.to_vec2();
+                let (a, b) = (at(r.start).translate(off), at(r.end).translate(off));
+                let tex = KNOWN.with_borrow_mut(|k| p.avatar.as_ref().and_then(|u| k.tex.get(u).copied().or_else(|| { k.wants.push(Want::Avatar(u.clone())); None })));
+                paint_avatar(ui.painter(), Rect::from_center_size(pos2(a.left() - PILL_LEAD + 10.0, a.center().y), Vec2::splat(16.0)), tex, &p.id, &p.name);
+                (a.top() == b.top()).then(|| egui::Shape::rect_filled(Rect::from_min_max(pos2(a.left() - PILL_LEAD, a.top()), b.right_bottom()).shrink2(Vec2::new(0.0, 1.0)), 10.0, c(BORDER)))
+            }).collect();
+            ui.painter().set(pill_bg, egui::Shape::Vec(shapes));
+        }
         let link = resp.hover_pos().filter(|_| !self.links.is_empty()).and_then(|pos| {
             let ch = galley.cursor_from_pos(pos - resp.rect.min).index;
             let byte = galley.text().char_indices().nth(ch.into()).map_or(galley.text().len(), |(b, _)| b);
@@ -51,7 +193,11 @@ impl Text {
         });
         if let Some(url) = link {
             ui.output_mut(|o| o.cursor_icon = egui::CursorIcon::PointingHand);
-            if resp.clicked() { ui.ctx().open_url(egui::OpenUrl::new_tab(url)); return (resp, true); }
+            if resp.clicked() {
+                // Ours and Matrix permalinks go to `Maser::follow` (next frame); the rest to the browser.
+                if is_internal_link(&url) { ui.ctx().data_mut(|d| d.insert_temp(egui::Id::unique("follow"), url)); } else { ui.ctx().open_url(egui::OpenUrl::new_tab(url)); }
+                return (resp, true);
+            }
         }
         (resp, false)
     }
@@ -59,6 +205,52 @@ impl Text {
 
 pub(crate) fn link_format(f: &TextFormat) -> TextFormat {
     TextFormat { color: c(0x60a5fa), underline: Stroke::new(1.0, c(0x60a5fa)), ..f.clone() }
+}
+
+/// Two versions of a message as one text: words only in the old one struck through in red,
+/// words only in the new one in green.
+pub(crate) fn diff_job(old: &str, new: &str, size: f32) -> LayoutJob {
+    let base = TextFormat { font_id: FontId::proportional(size), color: c(TEXT_PRIMARY), ..Default::default() };
+    let mut job = LayoutJob::default();
+    for (op, word) in diff_words(old, new) {
+        let f = match op {
+            0 => base.clone(),
+            1 => TextFormat { color: c(0x4bd8a6), background: c(0x0c3b2d), ..base.clone() },
+            _ => TextFormat { color: c(0xfd7b78), strikethrough: Stroke::new(1.0, c(0xfd7b78)), ..base.clone() },
+        };
+        append(&mut job, word, &f);
+        append(&mut job, " ", &base);
+    }
+    job
+}
+
+/// Longest common subsequence over whitespace-separated words: (0 kept, 1 added, -1 removed).
+fn diff_words<'a>(old: &'a str, new: &'a str) -> Vec<(i8, &'a str)> {
+    let (x, y): (Vec<&str>, Vec<&str>) = (old.split_whitespace().collect(), new.split_whitespace().collect());
+    // ponytail: an O(n*m) table, fine for chat messages; past 4M cells show a plain replacement
+    // (Myers' diff if anyone edits novels).
+    if x.len() * y.len() > 4_000_000 { return x.iter().map(|w| (-1, *w)).chain(y.iter().map(|w| (1, *w))).collect(); }
+    let mut l = vec![vec![0u32; y.len() + 1]; x.len() + 1];
+    for i in (0..x.len()).rev() { for j in (0..y.len()).rev() {
+        l[i][j] = if x[i] == y[j] { l[i + 1][j + 1] + 1 } else { l[i + 1][j].max(l[i][j + 1]) };
+    } }
+    let (mut i, mut j, mut out) = (0, 0, Vec::new());
+    while i < x.len() && j < y.len() {
+        if x[i] == y[j] { out.push((0, x[i])); i += 1; j += 1; }
+        else if l[i + 1][j] >= l[i][j + 1] { out.push((-1, x[i])); i += 1; }
+        else { out.push((1, y[j])); j += 1; }
+    }
+    out.extend(x[i..].iter().map(|w| (-1, *w)));
+    out.extend(y[j..].iter().map(|w| (1, *w)));
+    out
+}
+
+#[test]
+fn diff_words_marks_changes() {
+    assert_eq!(diff_words("a b c", "a x c"), [(0, "a"), (-1, "b"), (1, "x"), (0, "c")]);
+    assert_eq!(diff_words("", "new words"), [(1, "new"), (1, "words")]);
+    assert_eq!(diff_words("same text", "same text"), [(0, "same"), (0, "text")]);
+    assert_eq!(diff_words("drop the end", "drop"), [(0, "drop"), (-1, "the"), (-1, "end")]);
 }
 
 /// Only emoji (and whitespace): shown at double size.

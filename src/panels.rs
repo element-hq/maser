@@ -16,20 +16,27 @@ impl Maser {
 
     /// Texture for an avatar we have decoded, uploaded on first use.
     /// A Compound icon (assets/icons, white 48 px rasters of the SVGs) in a 32 px round button.
-    pub(crate) fn icon_button(&mut self, ui: &mut egui::Ui, name: &'static str) -> egui::Response {
-        let tex = self.icons.entry(name).or_insert_with(|| {
+    pub(crate) fn icon(&mut self, ctx: &egui::Context, name: &'static str) -> egui::TextureId {
+        self.icons.entry(name).or_insert_with(|| {
             let png: &[u8] = match name {
                 "close" => include_bytes!("../assets/icons/close.png"),
                 "back" => include_bytes!("../assets/icons/chevron-left.png"),
                 "members" => include_bytes!("../assets/icons/user-profile.png"),
                 "video-call" => include_bytes!("../assets/icons/video-call.png"),
                 "plus" => include_bytes!("../assets/icons/plus.png"),
+                "document" => include_bytes!("../assets/icons/document.png"),
+                "download" => include_bytes!("../assets/icons/download.png"),
                 _ => include_bytes!("../assets/icons/send-solid.png"),
             };
             let img = image::load_from_memory(png).expect("icon").to_rgba8();
             let img = egui::ColorImage::from_rgba_unmultiplied([img.width() as usize, img.height() as usize], &img);
-            ui.ctx().load_texture(name, img, egui::TextureOptions::LINEAR)
-        }).id();
+            ctx.load_texture(name, img, egui::TextureOptions::LINEAR)
+        }).id()
+    }
+
+    /// A Compound icon in a 32 px round button.
+    pub(crate) fn icon_button(&mut self, ui: &mut egui::Ui, name: &'static str) -> egui::Response {
+        let tex = self.icon(ui.ctx(), name);
         let (rect, resp) = ui.allocate_exact_size(Vec2::splat(32.0), Sense::click());
         let v = ui.style().interact(&resp);
         ui.painter().circle_filled(rect.center(), 16.0, if resp.hovered() { v.bg_fill } else { ui.visuals().faint_bg_color });
@@ -45,7 +52,7 @@ impl Maser {
         let inner = ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), h), Layout::left_to_right(Align::Center), add).response.rect;
         let y = inner.bottom().max(top + HEADER - 1.0);
         ui.painter().hline(ui.clip_rect().x_range(), y, ui.visuals().widgets.noninteractive.bg_stroke);
-        ui.add_space(y - inner.bottom());
+        ui.add_space((y - ui.cursor().top()).max(0.0)); // from the cursor, which is an item spacing past `inner`
         y
     }
 
@@ -203,7 +210,7 @@ impl Maser {
                                 ui.vertical(|ui| {
                                     ui.set_max_width(ui.available_width());
                                     ui.add(Label::new(bold(&r.name)).truncate().selectable(false));
-                                    ui.add(Label::new(Text::plain(r.preview.as_deref().unwrap_or(""), 12.0, c(TEXT_SECONDARY)).job).truncate().selectable(false));
+                                    ui.add(Label::new(plain_job(r.preview.as_deref().unwrap_or(""), 12.0, c(TEXT_SECONDARY))).truncate().selectable(false));
                                 });
                             });
                         });
@@ -219,34 +226,9 @@ impl Maser {
         }).response.rect.width();
         self.layout.left = Some(left);
         self.right_panel(ui);
-        egui::Panel::bottom("composer").show(ui, |ui| {
-            ui.add_space(6.0);
-            ui.horizontal(|ui| ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let enabled = self.selected.is_some();
-                ui.add_enabled_ui(enabled, |ui| if !self.draft.trim().is_empty() {
-                    if self.icon_button(ui, "send").clicked() { self.send_draft(); }
-                } else {
-                    let plus = self.icon_button(ui, "plus");
-                    egui::Popup::menu(&plus).show(|ui| {
-                        if ui.button("Send attachment").clicked() && let Some(id) = self.selected.clone()
-                            && let Some(path) = rfd::FileDialog::new().pick_file() { self.upload(id, path); }
-                        if ui.button("Share location").clicked() {
-                            // Start from the newest location in the room, else a default.
-                            let (lat, lon) = self.items.iter().rev().find_map(|i| if let Kind::Msg { loc: Some(l), .. } = &i.kind { Some((l.lat, l.lon)) } else { None }).unwrap_or((51.5074, -0.1278));
-                            self.pick(lat, lon);
-                        }
-                    });
-                });
-                let edit = ui.add_enabled(enabled, TextEdit::singleline(&mut self.draft).margin(egui::Margin::symmetric(8, 6)).hint_text("Message…").desired_width(ui.available_width()));
-                if edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                    self.send_draft();
-                    edit.request_focus();
-                }
-            }));
-            ui.add_space(6.0);
-        });
+        self.composer(ui);
         let room = self.selected.as_ref().and_then(|id| self.rooms.iter().find(|r| &r.id == id)).cloned();
-        egui::Panel::top("header").frame(egui::Frame::NONE.inner_margin(8).fill(ui.visuals().panel_fill)).show_separator_line(false).show(ui, |ui| self.hairline = Self::header(ui, |ui| {
+        egui::Panel::top("header").frame(egui::Frame::NONE.inner_margin(egui::Margin { left: 8, right: 8, top: 8, bottom: 0 }).fill(ui.visuals().panel_fill)).show_separator_line(false).show(ui, |ui| self.hairline = Self::header(ui, |ui| {
                 match &room {
                     Some(r) => {
                         self.avatar(ui, r.avatar.as_ref(), r.id.as_str(), &r.name, 32.0);

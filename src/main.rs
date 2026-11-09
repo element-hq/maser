@@ -11,7 +11,9 @@
 
 use std::{collections::{HashMap, HashSet}, pin::Pin, sync::Arc, time::Duration};
 
+mod actions;
 mod app;
+mod composer;
 mod backend;
 mod geo;
 mod login;
@@ -23,7 +25,7 @@ mod sdk;
 mod text;
 mod timeline;
 
-use {backend::*, media::*, sdk::*, text::*};
+use {actions::*, backend::*, media::*, sdk::*, text::*, timeline::*};
 
 use futures_util::{Stream, StreamExt};
 
@@ -130,10 +132,12 @@ enum Kind {
 #[derive(Clone, PartialEq)]
 struct Loc { lat: f64, lon: f64, live: Option<bool> }
 
-/// An image or video attachment. Thumbnails are cached under `t:<key>`, originals under
+/// An image, video or file attachment. Thumbnails are cached under `t:<key>`, originals under
 /// `f:<key>`, decoded blurhashes under `b:<hash>` in `Maser::images`.
+/// `file`: anything that is not an image or video (a card with a download button); `size` in
+/// bytes (0 unknown) and `mime` as the sender gave them.
 #[derive(Clone)]
-struct Media { key: String, source: MediaSource, blurhash: Option<String>, w: u32, h: u32, video: bool, caption: Option<String>, name: String }
+struct Media { key: String, source: MediaSource, blurhash: Option<String>, w: u32, h: u32, video: bool, file: bool, size: u64, mime: String, caption: Option<String>, name: String }
 impl PartialEq for Media { fn eq(&self, o: &Self) -> bool { self.key == o.key } }
 
 #[derive(Clone, PartialEq)]
@@ -150,7 +154,36 @@ struct Item {
     ts: u64,
     own: bool,
     local: bool,
+    /// Has been edited: shows the "(edited)" link to its history.
+    edited: bool,
+    /// A text message of ours the composer can edit.
+    editable: bool,
 }
+
+impl Item {
+    /// Sent and known to the server (an event id, not a local echo's transaction id): can be
+    /// replied to, linked and removed.
+    fn remote(&self) -> bool { self.id.starts_with('$') }
+}
+
+/// What the composer is writing.
+#[derive(Clone, PartialEq, Default)]
+enum Compose {
+    #[default]
+    New,
+    /// A reply to this event, quoted above the composer: (event id, sender, body).
+    Reply(String, String, String),
+    /// A new version of this event; the draft that was being typed comes back afterwards.
+    Edit { id: String, saved: String },
+}
+
+/// A permalink being followed: scroll to this event once it is in the timeline, paginating
+/// back (`pages` so far) until it is. `settle` frames of scrolling remain once it is found.
+#[derive(Clone)]
+struct Goto { id: String, pages: u8, settle: u8 }
+
+/// The reactions the message menu offers.
+const QUICK_REACTIONS: [&str; 8] = ["👍", "👎", "😄", "🎉", "❤️", "🚀", "👀", "😢"];
 
 // Compound dark-theme semantic tokens (compound-design-tokens, cpd-theme-dark).
 const TEXT_PRIMARY: u32 = 0xebeef2;   // --cpd-color-text-primary (gray-1400)
@@ -202,7 +235,22 @@ enum Cmd {
     /// Does this homeserver advertise OAuth 2.0 (native OIDC) login? Hides the password form.
     Probe { hs: String },
     Open(OwnedRoomId),
-    Send(OwnedRoomId, String),
+    /// Send a text message, as a reply when an event id is given.
+    Send(OwnedRoomId, String, Option<String>),
+    /// Replace a message of ours (timeline item id) with new text.
+    Edit(OwnedRoomId, String, String),
+    /// Remove a message (timeline item id).
+    Redact(OwnedRoomId, String),
+    /// Fetch every version of an edited message for the history modal.
+    History(OwnedRoomId, String),
+    /// Find who sent an event, for the pill of a link to it.
+    Sender(OwnedRoomId, String),
+    /// Fetch an event's JSON for the source viewer.
+    Source(OwnedRoomId, String),
+    /// Copy a `matrix:` permalink to the event to the clipboard.
+    Link(OwnedRoomId, String),
+    /// Download an attachment to a path the user picked.
+    Save(MediaSource, std::path::PathBuf),
     /// Upload a file picked from disk as an attachment.
     Attach(OwnedRoomId, std::path::PathBuf, String),
     /// Send an m.location (lat, lon).
@@ -311,6 +359,22 @@ struct Maser {
     selected: Option<OwnedRoomId>,
     items: Vec<Item>,
     draft: String,
+    compose: Compose,
+    /// Give the composer keyboard focus on the next frame (a reply or edit was just started).
+    focus_composer: bool,
+    /// The message menu: (item id, where it was opened).
+    menu: Option<(String, egui::Pos2)>,
+    /// A message (item id) waiting for "Remove?" to be confirmed.
+    removing: Option<String>,
+    /// The edit-history modal: the event and its versions (timestamp, body), oldest first; None while loading.
+    history: Option<(String, Option<Vec<(u64, String)>>)>,
+    /// The source viewer: the event and its JSON (None while loading).
+    source: Option<(String, Option<String>)>,
+    goto: Option<Goto>,
+    /// The message a permalink landed on, highlighted until this time (`t()`).
+    flash: Option<(String, f64)>,
+    /// May we remove other people's messages in the open room?
+    can_redact: bool,
     /// Decoded images (avatars, thumbnails, originals, blurhashes) by cache key; uploaded as textures on first use.
     images: HashMap<String, Arc<Image>>,
     textures: HashMap<String, egui::TextureHandle>,
