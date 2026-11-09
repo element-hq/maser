@@ -71,7 +71,8 @@ struct Member {
 
 #[derive(Clone)]
 /// Pick: a map whose centre is the location to share, started at (lat, lon).
-enum Lightbox { Image(String), Map(String), Pick(f64, f64) }
+/// Upload: preview of a file about to be sent, with its caption being typed.
+enum Lightbox { Image(String), Map(String), Pick(f64, f64), Upload(std::path::PathBuf, String) }
 
 /// The right panel.
 #[derive(Clone, PartialEq)]
@@ -129,6 +130,23 @@ fn tiles(ctx: &egui::Context) -> walkers::HttpTiles {
 }
 
 /// A marker at `at`: accent for a static or live point, grey once a share has ended.
+/// Image info plus a JPEG thumbnail and blurhash for an outgoing image; None if it isn't a decodable image.
+fn thumbnail(path: &std::path::Path) -> Option<(matrix_sdk::attachment::BaseImageInfo, matrix_sdk::attachment::Thumbnail)> {
+    use matrix_sdk::attachment::{BaseImageInfo, Thumbnail};
+    let img = image::open(path).ok()?;
+    let size = std::fs::metadata(path).ok().map(|m| m.len());
+    let (w, h) = (img.width(), img.height());
+    let t = if w > 800 || h > 800 { img.thumbnail(800, 800) } else { img };
+    let rgba = t.to_rgba8();
+    let blurhash = blurhash::encode(4, 3, rgba.width(), rgba.height(), &rgba).ok();
+    let mut data = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::ImageRgba8(rgba).to_rgb8().write_to(&mut data, image::ImageFormat::Jpeg).ok()?;
+    let data = data.into_inner();
+    let u = |n: u64| matrix_sdk::ruma::UInt::try_from(n).ok();
+    Some((BaseImageInfo { height: u(h.into()), width: u(w.into()), size: size.and_then(u), blurhash, is_animated: None },
+        Thumbnail { size: u(data.len() as u64)?, height: u(t.height().into())?, width: u(t.width().into())?, data, content_type: mime::IMAGE_JPEG }))
+}
+
 fn pin(p: &egui::Painter, at: egui::Pos2, live: Option<bool>) {
     let fill = if live == Some(false) { c(TEXT_SECONDARY) } else { c(ACCENT) };
     p.circle(at, 9.0, fill, Stroke::new(2.0, Color32::WHITE));
@@ -214,7 +232,7 @@ enum Cmd {
     Open(OwnedRoomId),
     Send(OwnedRoomId, String),
     /// Upload a file picked from disk as an attachment.
-    Attach(OwnedRoomId, std::path::PathBuf),
+    Attach(OwnedRoomId, std::path::PathBuf, String),
     /// Send an m.location (lat, lon).
     Location(OwnedRoomId, f64, f64),
     Paginate(OwnedRoomId),
@@ -444,6 +462,23 @@ impl Maser {
             let body = std::mem::take(&mut self.draft);
             self.rescroll = 3;
             self.send(Cmd::Send(id.clone(), body));
+        }
+    }
+
+    /// Preview a file before sending: decodes images for the thumbnail (synchronously; local files).
+    fn upload(&mut self, _id: OwnedRoomId, path: std::path::PathBuf) {
+        // ponytail: decodes on the UI thread; move to a task if huge files stall a frame.
+        if let Ok(img) = image::open(&path) {
+            let rgba = img.thumbnail(512, 512).to_rgba8();
+            self.images.insert(format!("u:{}", path.display()), Arc::new(Image::from_rgba_unmultiplied([rgba.width() as usize, rgba.height() as usize], &rgba)));
+        }
+        self.lightbox = Some(Lightbox::Upload(path, String::new()));
+    }
+
+    fn send_upload(&mut self) {
+        if let (Some(id), Some(Lightbox::Upload(path, caption))) = (self.selected.clone(), self.lightbox.take()) {
+            self.rescroll = 3;
+            self.send(Cmd::Attach(id, path, caption));
         }
     }
 
@@ -689,6 +724,7 @@ impl Maser {
             Lightbox::Image(key) => { let full = self.tex(ctx, &format!("f:{key}")); (full, full.or_else(|| self.tex(ctx, &format!("t:{key}"))), None) }
             Lightbox::Map(id) => (None, None, self.items.iter().find(|i| i.id == *id).and_then(|i| if let Kind::Msg { loc, .. } = &i.kind { loc.clone() } else { None })),
             Lightbox::Pick(lat, lon) => (None, None, Some(Loc { lat: *lat, lon: *lon, live: None })),
+            Lightbox::Upload(path, _) => (None, self.tex(ctx, &format!("u:{}", path.display())), None),
         };
         let pick = matches!(lb, Lightbox::Pick(..));
         let screen = ctx.content_rect();
@@ -696,8 +732,11 @@ impl Maser {
             let (rect, resp) = ui.allocate_exact_size(screen.size(), Sense::click());
             ui.painter().rect_filled(rect, 0.0, Color32::from_black_alpha(235));
             let inner = rect.shrink(24.0);
+            // Upload: the preview sits above a caption row with Cancel / Send.
+            let upload = matches!(lb, Lightbox::Upload(..));
+            let inner = if upload { Rect::from_min_max(inner.min, pos2(inner.max.x, inner.max.y - 56.0)) } else { inner };
             if let Some((t, size)) = tex {
-                let s = (inner.width() / size.x).min(inner.height() / size.y).min(if full.is_some() { f32::INFINITY } else { 1.0 });
+                let s = (inner.width() / size.x).min(inner.height() / size.y).min(if full.is_some() || upload { f32::INFINITY } else { 1.0 });
                 let r = egui::Rect::from_center_size(inner.center(), size * s);
                 ui.painter().image(t, r, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::WHITE);
             }
@@ -720,6 +759,22 @@ impl Maser {
                     }
                 }
             } else if matches!(lb, Lightbox::Image(_)) && full.is_none() { ui.put(egui::Rect::from_center_size(inner.center(), Vec2::splat(32.0)), egui::Spinner::new()); }
+            if let Lightbox::Upload(path, _) = &lb {
+                let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                if tex.is_none() { ui.put(Rect::from_center_size(inner.center(), Vec2::new(inner.width(), 24.0)), Label::new(RichText::new(&name).color(Color32::WHITE).size(16.0))); }
+                let row = Rect::from_min_max(pos2(inner.min.x, inner.max.y + 12.0), pos2(inner.max.x, inner.max.y + 44.0));
+                let mut send = false;
+                let mut caption = if let Some(Lightbox::Upload(_, c)) = &self.lightbox { c.clone() } else { String::new() };
+                ui.scope_builder(egui::UiBuilder::new().max_rect(row), |ui| ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    send |= ui.add(egui::Button::new(RichText::new("Send").color(Color32::WHITE)).fill(c(ACCENT))).clicked();
+                    if ui.button("Cancel").clicked() { self.lightbox = None; }
+                    let edit = ui.add(TextEdit::singleline(&mut caption).margin(egui::Margin::symmetric(8, 6)).hint_text(format!("Caption for {name}…")).desired_width(ui.available_width()));
+                    if !edit.has_focus() && !send && ui.ctx().memory(|m| m.focused().is_none()) { edit.request_focus(); }
+                    send |= edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                }));
+                if let Some(Lightbox::Upload(_, c)) = &mut self.lightbox { *c = caption; }
+                if send { self.send_upload(); }
+            }
             resp.clicked()
         }).inner;
         if clicked || ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) { self.lightbox = None; }
@@ -865,7 +920,7 @@ impl Maser {
                     let plus = self.icon_button(ui, "plus");
                     egui::Popup::menu(&plus).show(|ui| {
                         if ui.button("Send attachment").clicked() && let Some(id) = self.selected.clone()
-                            && let Some(path) = rfd::FileDialog::new().pick_file() { self.send(Cmd::Attach(id, path)); }
+                            && let Some(path) = rfd::FileDialog::new().pick_file() { self.upload(id, path); }
                         if ui.button("Share location").clicked() {
                             // Start from the newest location in the room, else a default.
                             let (lat, lon) = self.items.iter().rev().find_map(|i| if let Kind::Msg { loc: Some(l), .. } = &i.kind { Some((l.lat, l.lon)) } else { None }).unwrap_or((51.5074, -0.1278));
@@ -1360,7 +1415,8 @@ impl eframe::App for Maser {
                     Some(("bootstrap", pw)) => self.send(Cmd::Bootstrap(pw.to_owned())),
                     Some(("say", text)) => { self.draft = text.replace('_', " "); self.send_draft(); },
                     // Attachments: attach:<path> sends a file; pick opens the location picker.
-                    Some(("attach", path)) => if let Some(id) = self.selected.clone() { self.send(Cmd::Attach(id, path.into())); },
+                    Some(("attach", path)) => if let Some(id) = self.selected.clone() { self.upload(id, path.into()); },
+                    None if k == "upload" => self.send_upload(),
                     Some(("loc", ll)) => if let Some(id) = self.selected.clone() && let Some((lat, lon)) = ll.split_once(',') { self.send(Cmd::Location(id, lat.parse().unwrap_or(0.0), lon.parse().unwrap_or(0.0))); },
                     None if k == "pick" => { self.map_mem = walkers::MapMemory::default(); let _ = self.map_mem.set_zoom(15.0); self.lightbox = Some(Lightbox::Pick(51.5074, -0.1278)); },
                     None if k == "call" => if let Some(id) = self.selected.clone() { self.call(id); },
@@ -1383,7 +1439,11 @@ impl eframe::App for Maser {
                 unsafe { if next.trim().is_empty() { std::env::remove_var("MASER_KEYS") } else { std::env::set_var("MASER_KEYS", next.trim()) } };
                 ctx.request_repaint();
             }
+            // Drag and drop onto the window: the first file goes to the open room's upload preview.
+            let (dropped, hovering) = ctx.input(|i| (i.raw.dropped_files.first().map(|f| f.path().to_path_buf()), !i.raw.hovered_files.is_empty()));
+            if let Some(path) = dropped && let Some(id) = self.selected.clone() { self.upload(id, path); }
             self.main(ui);
+            if hovering && self.selected.is_some() { ui.painter().rect_stroke(ctx.content_rect().shrink(2.0), 6.0, Stroke::new(3.0, c(ACCENT)), egui::StrokeKind::Inside); }
             self.lightbox(ctx);
             self.switcher(ctx);
             self.verify_modal(ctx);
@@ -1885,7 +1945,9 @@ async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                 ui.send(move |m| { m.images.insert(key, img); });
             },
             Some(diffs) = diffs => if let Some(s) = &mut sdk && let Some((items, _, tl)) = &mut s.live {
+                if std::env::var_os("MASER_TRACE").is_some() { eprintln!("diffs: t {:.3} {}", t(), diffs.iter().map(|d| match d { VectorDiff::PushBack { .. } => "push".to_owned(), VectorDiff::Set { index, .. } => format!("set {index}"), VectorDiff::Remove { index } => format!("remove {index}"), VectorDiff::Insert { index, .. } => format!("insert {index}"), VectorDiff::Reset { values } => format!("reset {}", values.len()), VectorDiff::PushFront { .. } => "pushfront".into(), VectorDiff::Clear => "clear".into(), VectorDiff::Append { values } => format!("append {}", values.len()), _ => "other".into() }).collect::<Vec<_>>().join(" ")); }
                 for d in diffs { d.apply(items); }
+                if std::env::var_os("MASER_TRACE").is_some() { eprintln!("items: {}", items.iter().filter_map(|i| i.as_event()).map(|e| format!("{}{}", if e.is_local_echo() { "L:" } else { "" }, format!("{:?}", e.identifier()))).collect::<Vec<_>>().join(" ")); }
                 // The open room is read: a receipt on the newest event (no-op when unchanged).
                 let tl = tl.clone();
                 tokio::spawn(async move { let _ = tl.mark_as_read(matrix_sdk::ruma::api::client::receipt::create_receipt::v3::ReceiptType::Read).await; });
@@ -1969,9 +2031,18 @@ async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                 Cmd::Send(id, body) => if let Some(s) = &mut sdk && let Some(tl) = s.timeline(&id).await {
                     let _ = tl.send(RoomMessageEventContent::text_plain(body).into()).await;
                 }
-                Cmd::Attach(id, path) => if let Some(s) = &mut sdk && let Some(tl) = s.timeline(&id).await {
+                Cmd::Attach(id, path, caption) => if let Some(s) = &mut sdk && let Some(tl) = s.timeline(&id).await {
                     let mime = mime_guess2::from_path(&path).first_or_octet_stream();
-                    let _ = tl.send_attachment(path, mime, matrix_sdk_ui::timeline::AttachmentConfig::default()).use_send_queue().await;
+                    let mut cfg = matrix_sdk_ui::timeline::AttachmentConfig::default();
+                    if !caption.trim().is_empty() { cfg.caption = Some(matrix_sdk::ruma::events::room::message::TextMessageEventContent::plain(caption)); }
+                    // Images: a JPEG thumbnail (<= 800 px) and a blurhash of it, both from a blocking decode.
+                    if let Some((info, thumb)) = tokio::task::spawn_blocking({ let path = path.clone(); move || thumbnail(&path) }).await.ok().flatten() {
+                        cfg.info = Some(matrix_sdk::attachment::AttachmentInfo::Image(info));
+                        cfg.thumbnail = Some(thumb);
+                    }
+                    // Off the loop: reading and storing the file can take a while for a big photo.
+                    let tl = tl.clone();
+                    tokio::spawn(async move { let _ = tl.send_attachment(path, mime, cfg).use_send_queue().await; });
                 }
                 Cmd::Location(id, lat, lon) => if let Some(s) = &mut sdk && let Some(tl) = s.timeline(&id).await {
                     use matrix_sdk::ruma::events::room::message::{LocationMessageEventContent, MessageType};
@@ -1979,6 +2050,9 @@ async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                     let _ = tl.send(RoomMessageEventContent::new(MessageType::Location(LocationMessageEventContent::new(geo.clone(), geo))).into()).await;
                 }
                 Cmd::Paginate(id) => if let Some(s) = &mut sdk && let Some(tl) = s.timeline(&id).await {
+                    // Off the loop: a slow page must not hold up diffs and sends (no local echoes).
+                    let ui = ui.clone();
+                    tokio::spawn(async move {
                     // An error is not "reached the start": leave at_start false so a scroll retries.
                     let res = tl.paginate_backwards(40).await;
                     if let Err(e) = &res { eprintln!("maser: paginate: {e}"); }
@@ -1989,6 +2063,7 @@ async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                             // ask again. Not after an error, or a dead session would loop on the server.
                             if res.is_ok() { m.anchor = None; }
                         }
+                    });
                     });
                 }
                 Cmd::React(room, item, key) => if let Some(s) = &mut sdk && let Some(tl) = s.timeline(&room).await {
