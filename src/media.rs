@@ -53,6 +53,31 @@ pub(crate) fn thumbnail(path: &std::path::Path) -> Option<(matrix_sdk::attachmen
         Thumbnail { size: u(data.len() as u64)?, height: u(t.height().into())?, width: u(t.width().into())?, data, content_type: mime::IMAGE_JPEG }))
 }
 
+/// A video's poster frame and details for sending it. ponytail: asks Quick Look (`qlmanage`)
+/// for the frame and Spotlight (`mdls`) for size and length, so macOS only (None elsewhere:
+/// the video then goes without a thumbnail); decode a frame ourselves to cover other platforms.
+pub(crate) fn video_thumbnail(path: &std::path::Path) -> Option<(matrix_sdk::attachment::BaseVideoInfo, matrix_sdk::attachment::Thumbnail)> {
+    use std::process::Command;
+    let dir = std::env::temp_dir().join("maser").join(format!("poster-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).ok()?;
+    Command::new("qlmanage").args(["-t", "-s", "800", "-o"]).arg(&dir).arg(path).output().ok()?;
+    let png = dir.join(format!("{}.png", path.file_name()?.to_string_lossy()));
+    let poster = thumbnail(&png);
+    let _ = std::fs::remove_file(&png);
+    let (image, thumb) = poster?;
+    let md = |key: &str| Command::new("mdls").args(["-raw", "-name", key]).arg(path).output().ok().and_then(|o| String::from_utf8_lossy(&o.stdout).trim().parse::<f64>().ok());
+    let u = |n: f64| matrix_sdk::ruma::UInt::try_from(n as u64).ok();
+    let info = matrix_sdk::attachment::BaseVideoInfo {
+        duration: md("kMDItemDurationSeconds").map(Duration::from_secs_f64),
+        // Spotlight may not know the file (yet): the poster has the right shape at least.
+        width: md("kMDItemPixelWidth").and_then(u).or(image.width),
+        height: md("kMDItemPixelHeight").and_then(u).or(image.height),
+        size: std::fs::metadata(path).ok().and_then(|m| u(m.len() as f64)),
+        blurhash: image.blurhash,
+    };
+    Some((info, thumb))
+}
+
 pub(crate) fn pin(p: &egui::Painter, at: egui::Pos2, live: Option<bool>) {
     let fill = if live == Some(false) { c(TEXT_SECONDARY) } else { c(ACCENT) };
     p.circle(at, 9.0, fill, Stroke::new(2.0, Color32::WHITE));
@@ -131,12 +156,16 @@ impl Maser {
             Some((t, _)) => { ui.painter().image(t, rect, uv, Color32::WHITE); }
             None => { ui.painter().rect_filled(rect, 4.0, Color32::from_white_alpha(16)); }
         }
+        let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+        // The video playing here takes over its thumbnail (and its clicks).
+        if m.video && self.video.as_ref().is_some_and(|v| v.key == m.key) { return self.video_view(ui, rect, &resp); }
         if m.video {
+            let play = self.icon(ui.ctx(), "play");
             ui.painter().circle_filled(rect.center(), 24.0, Color32::from_black_alpha(160));
-            ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, "▶", FontId::proportional(22.0), Color32::WHITE);
+            egui::Image::from_texture((play, Vec2::splat(48.0))).paint_at(ui, Rect::from_center_size(rect.center(), Vec2::splat(28.0)));
         }
-        if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-            if m.video { self.send(Cmd::OpenExternal(m.source.clone(), m.name.clone())); } else { self.open_lightbox(&m.key, m.source.clone()); }
+        if resp.clicked() {
+            if m.video { self.play_video(m, false); } else { self.open_lightbox(&m.key, m.source.clone()); }
         }
     }
 

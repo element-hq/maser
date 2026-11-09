@@ -260,8 +260,14 @@ low priority, mark it unread or copy its link; clicking an invitation offers acc
 A green count is missed notifications, a grey dot a room that is merely unread. Clicking
 the header title opens the space switcher (filterable tree of joined spaces, read from
 `m.space.child` state every 5 s); choosing a space narrows the list to its rooms, through
-subspaces. Cmd/Ctrl-K finds spaces too. Hooks: `roomact:fav|low|unread|link|menu`,
+subspaces. Cmd/Ctrl-K finds spaces too. When in any spaces, a rail at the far left shows
+"All chats" and each space (tree order) with a badge of the notifications missed in its rooms. Hooks: `roomact:fav|low|unread|link|menu`,
 `space:<name prefix>`, `spaces`, `collapse:<section label>`.
+
+Video (`video.rs`): sending one attaches a poster frame, size and length (Quick Look and
+Spotlight, so macOS only); clicking one in the timeline downloads it and plays it in place
+(AVPlayer, frames pulled into a texture) with play/pause, time, seek and mute. Other platforms
+open it in the OS player. Hook: `play` (newest video, muted).
 
 Hooks for those: `act:menu|reply|edit|remove|history|source|link|react` (on the newest
 message each applies to), `cancel`, `goto:<matrix URI>`, `dialog:dm|create|invite|settings|explore`,

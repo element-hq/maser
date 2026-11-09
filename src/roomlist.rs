@@ -53,6 +53,32 @@ impl Maser {
         self.layout.left = Some(left);
     }
 
+    /// The rail at the far left (when in any spaces): "All chats" and each joined space in
+    /// tree order, badged with the notifications missed in its rooms; click to switch to it.
+    pub(crate) fn space_panel(&mut self, ui: &mut egui::Ui) {
+        if self.spaces.is_empty() { return; }
+        let missed = |m: &Maser, within: Option<&HashSet<OwnedRoomId>>| m.rooms.iter().filter(|r| within.is_none_or(|w| w.contains(&r.id))).map(|r| r.notifs).sum::<u64>();
+        let mut entries = vec![(None, "All chats".to_owned(), None, missed(self, None))];
+        entries.extend(self.space_tree().into_iter().map(|(_, s)| { let n = missed(self, Some(&self.space_rooms(&s.id))); (Some(s.id), s.name, s.avatar, n) }));
+        egui::Panel::left("spaces").resizable(false).default_size(56.0).min_size(56.0).max_size(56.0).show(ui, |ui| {
+            egui::ScrollArea::vertical().auto_shrink(false).scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(ui, |ui| ui.vertical_centered(|ui| {
+                ui.add_space(6.0);
+                for (id, name, avatar, n) in entries {
+                    let resp = self.avatar(ui, avatar.as_ref(), id.as_ref().map_or("all chats", |i| i.as_str()), &name, 36.0).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(&name);
+                    if self.space == id { ui.painter().circle_stroke(resp.rect.center(), 21.0, Stroke::new(2.0, c(ACCENT))); }
+                    if n > 0 {
+                        let count = ui.painter().layout_no_wrap(n.to_string(), FontId::proportional(10.0), Color32::WHITE);
+                        let b = Rect::from_center_size(resp.rect.right_top() + Vec2::new(-4.0, 4.0), Vec2::new((count.size().x + 8.0).max(16.0), 16.0));
+                        ui.painter().rect_filled(b, 8.0, c(ACCENT));
+                        ui.painter().galley(b.center() - count.size() / 2.0, count, Color32::PLACEHOLDER);
+                    }
+                    if resp.clicked() { self.space = id; }
+                    ui.add_space(10.0);
+                }
+            }));
+        });
+    }
+
     pub(crate) fn toggle_section(&mut self, label: &str) {
         match self.layout.collapsed.iter().position(|c| c == label) {
             Some(i) => { self.layout.collapsed.remove(i); }
