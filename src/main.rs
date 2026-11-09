@@ -108,7 +108,8 @@ impl Persisted {
 enum Kind {
     /// A message: plain body, `formatted_body` when it has an HTML one, an image/video, or a
     /// location (static `m.location`, or a live share's latest beacon).
-    Msg { body: String, html: Option<String>, media: Option<Media>, loc: Option<Loc> },
+    /// `emote`: an `m.emote`, shown as "* sender body".
+    Msg { body: String, html: Option<String>, media: Option<Media>, loc: Option<Loc>, emote: bool },
     /// A state change, as one line ("alice joined the room").
     State(String),
 }
@@ -902,12 +903,15 @@ impl Maser {
     fn reactions(&mut self, ui: &mut egui::Ui, i: &Item) {
         if i.reactions.is_empty() { return; }
         let Some(room) = self.selected.clone() else { return };
+        ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.y = 4.0;
             for (key, count, mine) in &i.reactions {
                 let chip = egui::Button::new(Text::plain(&format!("{key} {count}"), 12.0, ui.visuals().text_color()).job).corner_radius(10.0).selected(*mine);
                 if ui.add(chip).clicked() { self.send(Cmd::React(room.clone(), i.id.clone(), key.clone())); }
             }
         });
+        ui.add_space(4.0);
     }
 
     fn right_panel(&mut self, ui: &mut egui::Ui) {
@@ -1047,7 +1051,7 @@ impl Maser {
                             if topic.is_none() { ui.add_space((ui.available_height() - ui.fonts_mut(|f| f.row_height(&FontId::proportional(16.0)))).max(0.0) / 2.0); }
                             ui.label(bold(&r.name).size(16.0));
                             if let Some((plain, html)) = topic {
-                                let text = match html { Some(h) => rich(&h, 12.0, c(TEXT_SECONDARY)), None => Text::plain(&plain, 12.0, c(TEXT_SECONDARY)) };
+                                let text = match html { Some(h) => rich(&h, "", 12.0, c(TEXT_SECONDARY)), None => Text::plain(&plain, 12.0, c(TEXT_SECONDARY)) };
                                 // ponytail: collapsed = one truncated line; click (not on a link) toggles the full topic
                                 let (resp, opened) = text.show(ui, !self.topic_open, Sense::click());
                                 if resp.clicked() && !opened { self.topic_open = !self.topic_open; }
@@ -1076,7 +1080,7 @@ impl Maser {
         let mut first = None;
         let mut pills: Vec<(Rect, String)> = Vec::new();
         let out = sa.show(ui, |ui| {
-            ui.spacing_mut().item_spacing.y = 2.0;
+            ui.spacing_mut().item_spacing.y = 0.0;
             if let Some(d) = self.inject_scroll.take() { ui.scroll_with_delta(Vec2::new(0.0, d)); }
             if self.pad > 0.0 { ui.add_space(self.pad); }
             let items = self.items[self.items.len().saturating_sub(self.shown)..].to_vec();
@@ -1085,8 +1089,10 @@ impl Maser {
             let mut run: Vec<(String, u64, bool)> = Vec::new();
             let last_id = items.last().map(|i| i.id.clone());
             let system = |ui: &mut egui::Ui, t: &str, ts: u64, last: bool| {
-                let row = ui.horizontal(|ui| { ui.add_space(GUTTER); ui.label(RichText::new(t).size(12.0).color(c(TEXT_SECONDARY))); }).response.rect;
-                stamp(ui, row, ts, last);
+                ui.add_space(LINE_PAD.0);
+                let row = ui.horizontal(|ui| { ui.add_space(GUTTER); ui.label(RichText::new(t).size(13.0).line_height(Some(LINE)).color(c(TEXT_SECONDARY))); }).response.rect;
+                ui.add_space(LINE_PAD.1);
+                stamp(ui, row, row.center().y, ts, last);
             };
             let flush = |ui: &mut egui::Ui, run: &mut Vec<(String, u64, bool)>| {
                 match run.len() { 0 => {}, 1..=3 => for (t, ts, last) in run.iter() { system(ui, t, *ts, *last) }, n => system(ui, &format!("{}, and {} more changes", run[0].0, n - 1), run[0].1, run[n - 1].2) }
@@ -1106,12 +1112,15 @@ impl Maser {
                 let last = last_id.as_ref() == Some(&i.id);
                 if let Kind::State(t) = &i.kind { run.push((t.clone(), i.ts, last)); prev = None; continue; }
                 flush(ui, &mut run);
-                let Kind::Msg { body, html, media, loc } = &i.kind else { continue };
+                let Kind::Msg { body, html, media, loc, emote } = &i.kind else { continue };
                 let grouped = prev.as_ref().is_some_and(|(s, t)| *s == i.sender_id && i.ts.saturating_sub(*t) < 5 * 60_000);
                 prev = Some((i.sender_id.clone(), i.ts));
                 let colour = if i.local { c(TEXT_SECONDARY) } else { ui.visuals().text_color() };
-                let text = match html { Some(h) => rich(h, 14.0, colour), None => Text::plain(body, 14.0, colour) };
-                if !grouped { ui.add_space(8.0); }
+                let lead = if *emote { format!("* {} ", i.sender) } else { String::new() };
+                let text = if !*emote && media.is_none() && loc.is_none() && emoji_only(body) { Text::plain(body, 2.0 * BODY, colour) }
+                    else { match html { Some(h) => rich(h, &lead, BODY, colour), None => Text::plain(&format!("{lead}{body}"), BODY, colour) }.leading(LINE) };
+                // Element Web's group layout: 18 px above a new sender's name, the avatar 4 px higher.
+                if !grouped { ui.add_space(14.0); }
                 let row = ui.horizontal_top(|ui| {
                     ui.add_space(GUTTER);
                     if grouped {
@@ -1122,27 +1131,32 @@ impl Maser {
                     }
                     ui.vertical(|ui| {
                         if !grouped {
-                            ui.label(bold(&i.sender).size(14.0).color(c(decorative(&i.sender_id).1)));
+                            ui.add_space(4.0);
+                            if !*emote { ui.label(bold(&i.sender).size(BODY).line_height(Some(20.0)).color(c(decorative(&i.sender_id).1))); }
                         }
+                        ui.add_space(LINE_PAD.0);
                         if let Some((who, what)) = &i.reply {
                             let quote = if who.is_empty() { format!("│ {what}") } else { format!("│ {who}: {what}") };
                             ui.add(Label::new(Text::plain(&quote, 12.0, c(TEXT_SECONDARY)).job).truncate());
+                            ui.add_space(8.0);
                         }
                         match (media, loc) {
                             (Some(m), _) => {
                                 self.media(ui, m);
-                                if let Some(cap) = &m.caption { Text::plain(cap, 14.0, colour).show(ui, false, Sense::hover()); }
+                                if let Some(cap) = &m.caption { ui.add_space(4.0); Text::plain(cap, BODY, colour).leading(LINE).show(ui, false, Sense::hover()); }
                             }
                             (None, Some(l)) => {
                                 self.map_thumb(ui, l, &i.id);
-                                if !body.is_empty() { text.show(ui, false, Sense::hover()); }
+                                if !body.is_empty() { ui.add_space(4.0); text.show(ui, false, Sense::hover()); }
                             }
                             (None, None) => { text.show(ui, false, Sense::hover()); }
                         }
+                        ui.add_space(LINE_PAD.1);
                         self.reactions(ui, i);
                     });
                 }).response.rect;
-                stamp(ui, row, i.ts, last);
+                // Level with the first line: the name (4 + 20/2) or, grouped, the body (1 + 22/2).
+                stamp(ui, row, row.top() + if grouped { LINE_PAD.0 + LINE / 2.0 } else { 14.0 }, i.ts, last);
             }
             flush(ui, &mut run);
             // Room just opened: jump to the newest message once there is content.
@@ -1217,6 +1231,12 @@ impl Text {
         t
     }
 
+    /// Fixed line height (CSS `line-height`), so rows keep their pitch whatever font a glyph falls back to.
+    fn leading(mut self, h: f32) -> Text {
+        for s in &mut self.job.sections { s.format.line_height = Some(h); }
+        self
+    }
+
     /// Append, linkifying bare http(s) URLs.
     fn append(&mut self, text: &str, f: &TextFormat) {
         let mut rest = text;
@@ -1259,6 +1279,24 @@ fn link_format(f: &TextFormat) -> TextFormat {
     TextFormat { color: c(0x60a5fa), underline: Stroke::new(1.0, c(0x60a5fa)), ..f.clone() }
 }
 
+/// Only emoji (and whitespace): shown at double size.
+/// ponytail: code-point blocks, not the Unicode emoji table, so keycaps (1️⃣) miss and a few
+/// text dingbats (✓) hit; switch to the `emojis` crate (already in the lock file) if it matters.
+fn emoji_only(s: &str) -> bool {
+    let mut any = false;
+    s.chars().filter(|c| !c.is_whitespace()).all(|c| {
+        let e = matches!(c as u32, 0x1F000..=0x1FAFF | 0x2600..=0x27BF | 0x231A..=0x231B | 0x23E9..=0x23FA | 0x2B05..=0x2B55 | 0xE0020..=0xE007F);
+        any |= e;
+        e || matches!(c, '\u{200D}' | '\u{FE0F}')
+    }) && any
+}
+
+#[test]
+fn emoji_only_lines() {
+    for s in ["👍", "🎉 🎉", "❤️", "👨‍👩‍👧", "🇬🇧", "👋🏽"] { assert!(emoji_only(s), "{s}"); }
+    for s in ["", " ", "ok 👍", "123", "\u{FE0F}"] { assert!(!emoji_only(s), "{s}"); }
+}
+
 fn emoji_family() -> egui::FontFamily { egui::FontFamily::Name("emoji".into()) }
 
 /// `job.append`, but emoji-presentation sequences (`X\u{FE0F}`) go to the "emoji" family so the
@@ -1280,8 +1318,9 @@ fn append(job: &mut LayoutJob, text: &str, f: &TextFormat) {
 /// A Matrix HTML body as one egui text layout: ruma-html parses and sanitises it (spec
 /// allowlist, reply fallback stripped); inline tags map to text formats, block tags to
 /// line breaks. ponytail: no clickable links or images; egui's fonts have no bold face,
-/// so <b> is rendered brighter.
-fn rich(html: &str, size: f32, colour: Color32) -> Text {
+/// so <b> is rendered brighter. `lead` is plain text put before it on the first line (an
+/// emote's "* sender ").
+fn rich(html: &str, lead: &str, size: f32, colour: Color32) -> Text {
     use matrix_sdk::ruma::html::{Html, NodeData, NodeRef};
     struct W { t: Text, at_line_start: bool, prefix: String }
     impl W {
@@ -1334,8 +1373,10 @@ fn rich(html: &str, size: f32, colour: Color32) -> Text {
     }
     let doc = Html::parse(html);
     doc.sanitize();
-    let mut w = W { t: Text::default(), at_line_start: true, prefix: String::new() };
     let base = TextFormat { font_id: FontId::proportional(size), color: colour, ..Default::default() };
+    // at_line_start stays true so a leading <p> doesn't break the line after `lead`.
+    let mut w = W { t: Text::default(), at_line_start: true, prefix: String::new() };
+    w.t.append(lead, &base);
     for ch in doc.children() { walk(&mut w, ch, &base, size); }
     w.t
 }
@@ -1798,7 +1839,7 @@ impl Sdk {
                         (true, None) => "Live location: waiting for the first update".to_owned(),
                         (false, _) => "Live location ended".to_owned(),
                     };
-                    Kind::Msg { body, html: None, media: None, loc }
+                    Kind::Msg { body, html: None, media: None, loc, emote: false }
                 }
                 C::MsgLike(_) => match e.content().as_message() {
                     Some(m) => {
@@ -1822,9 +1863,9 @@ impl Sdk {
                             MessageType::Location(l) => l.location.as_ref().and_then(|c| c.description.clone()).or_else(|| Some(l.body.clone()).filter(|b| !b.starts_with("geo:") && b != "Location")).unwrap_or_default(),
                             _ => strip_reply_fallback(m.body()),
                         };
-                        Kind::Msg { body, html: formatted.filter(|f| f.format == MessageFormat::Html).map(|f| f.body.clone()), media: att, loc }
+                        Kind::Msg { body, html: formatted.filter(|f| f.format == MessageFormat::Html).map(|f| f.body.clone()), media: att, loc, emote: matches!(m.msgtype(), MessageType::Emote(_)) }
                     }
-                    None => Kind::Msg { body: e.content().as_unable_to_decrypt().map(|_| "🔒 Unable to decrypt".to_owned())?, html: None, media: None, loc: None },
+                    None => Kind::Msg { body: e.content().as_unable_to_decrypt().map(|_| "🔒 Unable to decrypt".to_owned())?, html: None, media: None, loc: None, emote: false },
                 },
                 C::MembershipChange(m) => {
                     let who = m.display_name().unwrap_or_else(|| m.user_id().localpart().to_owned());
@@ -2153,7 +2194,8 @@ async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                     s.push_items(&ui);
                 }
                 Cmd::Send(id, body) => if let Some(s) = &mut sdk && let Some(tl) = s.timeline(&id).await {
-                    let _ = tl.send(RoomMessageEventContent::text_plain(body).into()).await;
+                    let content = match body.strip_prefix("/me ") { Some(e) => RoomMessageEventContent::emote_plain(e), None => RoomMessageEventContent::text_plain(body) };
+                    let _ = tl.send(content.into()).await;
                 }
                 Cmd::Attach(id, path, caption) => if let Some(s) = &mut sdk && let Some(tl) = s.timeline(&id).await {
                     let mime = mime_guess2::from_path(&path).first_or_octet_stream();
@@ -2316,11 +2358,17 @@ const DAY_PILL: f32 = 24.0;
 /// Left margin of every timeline row: its hh:mm, shown while the row is hovered, always on the
 /// newest item.
 const GUTTER: f32 = 44.0;
+/// Element Web's group layout (EventTileView.module.css): body-md text on a 22 px line with
+/// 1 px above and 3 px below, so single lines pitch at 26 px and wrapped ones at 22 px.
+const BODY: f32 = 15.0;
+const LINE: f32 = 22.0;
+const LINE_PAD: (f32, f32) = (1.0, 3.0);
 
-fn stamp(ui: &egui::Ui, row: Rect, ts: u64, always: bool) {
+/// `y`: centre of the row's first line; shown while the pointer is on that line's tile.
+fn stamp(ui: &egui::Ui, row: Rect, y: f32, ts: u64, always: bool) {
     let full = Rect::from_min_max(pos2(ui.max_rect().left(), row.top()), pos2(ui.max_rect().right(), row.bottom()));
     if always || ui.rect_contains_pointer(full) {
-        ui.painter().text(pos2(row.left(), row.top() + 2.0), egui::Align2::LEFT_TOP, clock(ts), FontId::proportional(11.0), c(TEXT_DISABLED));
+        ui.painter().text(pos2(row.left(), y), egui::Align2::LEFT_CENTER, clock(ts), FontId::proportional(11.0), c(TEXT_DISABLED));
     }
 }
 
