@@ -61,12 +61,19 @@ pub enum Up {
 /// A call we are in; dropping it hangs up.
 pub struct Call {
     stop: Option<tokio::sync::oneshot::Sender<()>>,
+    done: Option<JoinHandle<()>>,
     mute: watch::Sender<bool>,
     video_mute: watch::Sender<bool>,
     tile: mpsc::UnboundedSender<(String, u32, u32)>,
 }
 
 impl Call {
+    /// Hang up and wait (bounded) for the teardown: the SFU session closed, the membership left.
+    pub async fn hangup(mut self) {
+        if let Some(stop) = self.stop.take() { let _ = stop.send(()); }
+        if let Some(done) = self.done.take() { let _ = tokio::time::timeout(Duration::from_secs(3), done).await; }
+    }
+
     pub fn set_muted(&self, muted: bool) {
         let _ = self.mute.send(muted);
     }
@@ -106,12 +113,12 @@ pub fn start(client: matrix_sdk::Client, room_id: String, authority: String, ui:
     let (mute, mute_rx) = watch::channel(false);
     let (video_mute, video_mute_rx) = watch::channel(false);
     let (tile, tile_rx) = mpsc::unbounded_channel();
-    tokio::spawn(async move {
+    let done = tokio::spawn(async move {
         if let Err(e) = run(client, room_id, authority, ui.clone(), stop_rx, mute_rx, video_mute_rx, tile_rx).await {
             ui(Up::State(CallState { status: format!("Call failed: {e}"), ended: true, ..Default::default() }));
         }
     });
-    Call { stop: Some(stop_tx), mute, video_mute, tile }
+    Call { stop: Some(stop_tx), done: Some(done), mute, video_mute, tile }
 }
 
 async fn run(
@@ -520,7 +527,8 @@ impl TransportConnection for Conn {
         inner.tracks.lock().unwrap().clear();
         inner.remotes.lock().unwrap().clear();
         let _ = inner.epoch.send(None);
-        *inner.sfu.lock().unwrap() = Some(sfu.clone());
+        let old = inner.sfu.lock().unwrap().replace(sfu.clone());
+        if let Some(old) = old { old.close().await; }
         let (tx, rx) = mpsc::unbounded_channel();
         *inner.events.lock().unwrap() = Some(tx);
         inner.spawn(recv_loop(inner.clone(), sfu.clone()));
@@ -534,7 +542,9 @@ impl TransportConnection for Conn {
 
     async fn close(&self) -> Result<(), TransportError> {
         self.0.abort_all();
-        *self.0.sfu.lock().unwrap() = None;
+        // Tell the SFU: its session would otherwise sit there until the idle timeout.
+        let sfu = self.0.sfu.lock().unwrap().take();
+        if let Some(sfu) = sfu { sfu.close().await; }
         let _ = self.0.epoch.send(None);
         self.0.emit(ConnectionEvent::Closed { message: "left".into() });
         Ok(())

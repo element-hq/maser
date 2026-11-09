@@ -165,7 +165,7 @@ override (needs a newer ruma), `JoinTransport::Custom` to publish an untyped tra
 room-state dialect offering a non-LiveKit focus verbatim. Calls need an encrypted room (keys are
 only exchanged there) and a key sender whose device is cross-signed (the core's default). No
 screen share or key-rotation aliasing, no reconnect beyond the engine's, no
-active-speaker levels. Hook steps `call`, `mute`, `video`, `hangup`, `sleep:<secs>`.
+active-speaker levels. Hanging up, and quitting during a call, close the SFU session (`SfuClient::close`, a second local csfu-client commit) and leave the membership before the process goes. Hook steps `call`, `mute`, `video`, `hangup`, `quit` (as closing the window), `sleep:<secs>`.
 Key backup: the client is built with `BackupDownloadStrategy::AfterDecryptionFailure` (the SDK
 default is `Manual`, under which recovery restores the backup key but no event ever asks the
 backup for anything). Each undecryptable event then triggers one key download; the event cache's

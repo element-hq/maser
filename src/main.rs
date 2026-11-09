@@ -344,6 +344,8 @@ enum Cmd {
     /// Join the room's voice call (needs an encrypted room and an SFU, `MASER_SFU`).
     Call(OwnedRoomId),
     Hangup,
+    /// The app is exiting: hang up, then acknowledge.
+    Quit(std::sync::mpsc::Sender<()>),
     Mute(bool),
     /// Camera off (true) or on.
     Video(bool),
@@ -1458,6 +1460,16 @@ impl Maser {
 }
 
 impl eframe::App for Maser {
+    /// Leave a live call before the process goes, so the SFU session is closed and the
+    /// membership left now (not at the idle timeout or the dead man's switch).
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        if self.call.as_ref().is_some_and(|c| !c.ended) {
+            let (ack, done) = std::sync::mpsc::channel();
+            self.send(Cmd::Quit(ack));
+            let _ = done.recv_timeout(Duration::from_secs(4));
+        }
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         let ctx = &ctx;
@@ -1516,6 +1528,8 @@ impl eframe::App for Maser {
                     None if k == "pick" => self.pick(51.5074, -0.1278),
                     None if k == "call" => if let Some(id) = self.selected.clone() { self.call(id); },
                     None if k == "hangup" => self.send(Cmd::Hangup),
+                    // As closing the window does.
+                    None if k == "quit" => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
                     None if k == "video" => { let m = !self.call.as_ref().is_some_and(|c| c.video_muted); if let Some(c) = &mut self.call { c.video_muted = m; } self.send(Cmd::Video(m)); },
                     None if k == "mute" => { let m = !self.call.as_ref().is_some_and(|c| c.muted); if let Some(c) = &mut self.call { c.muted = m; } self.send(Cmd::Mute(m)); },
                     None if k == "map" => if let Some(i) = self.items.iter().rev().find(|i| matches!(&i.kind, Kind::Msg { loc: Some(_), .. })) { self.lightbox = Some(Lightbox::Map(i.id.clone())); },
@@ -2111,6 +2125,10 @@ async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                     }
                 }
                 Cmd::Hangup => if let Some(s) = &mut sdk { s.call = None; },
+                Cmd::Quit(ack) => {
+                    if let Some(c) = sdk.as_mut().and_then(|s| s.call.take()) { c.hangup().await; }
+                    let _ = ack.send(());
+                }
                 Cmd::Mute(muted) => if let Some(c) = sdk.as_ref().and_then(|s| s.call.as_ref()) { c.set_muted(muted); },
                 Cmd::Video(muted) => if let Some(c) = sdk.as_ref().and_then(|s| s.call.as_ref()) { c.set_video_muted(muted); },
                 Cmd::Tile(member, w, h) => if let Some(c) = sdk.as_ref().and_then(|s| s.call.as_ref()) { c.set_tile(member, w, h); },
