@@ -151,7 +151,8 @@ impl Sdk {
 
     pub(crate) fn rooms(&mut self) -> Vec<RoomSummary> {
         let me = self.client.user_id().map(|u| u.to_owned());
-        let mut rooms: Vec<RoomSummary> = self.client.joined_rooms().into_iter().filter(|r| !r.is_space()).map(|r| {
+        let all = self.client.joined_rooms().into_iter().map(|r| (r, false)).chain(self.client.invited_rooms().into_iter().map(|r| (r, true)));
+        let mut rooms: Vec<RoomSummary> = all.filter(|(r, _)| !r.is_space()).map(|(r, invite)| {
             let latest = matrix_sdk::BaseRoom::latest_event(&r); // the sync one, not Room::latest_event().await
             let preview = match &latest {
                 LatestEventValue::Remote(ev) => ev.raw().get_field::<serde_json::Value>("content").ok().flatten()
@@ -173,6 +174,9 @@ impl Sdk {
                 preview,
                 at: ts,
                 encrypted: r.encryption_state().is_encrypted(),
+                section: if invite { Section::Invite } else if r.is_favourite() { Section::Fav } else if r.is_low_priority() { Section::Low } else if r.direct_targets_length() > 0 { Section::Dm } else { Section::Room },
+                notifs: r.num_unread_notifications(),
+                marked: r.is_marked_unread(),
                 members: r.joined_members_count(),
                 ts: ts.max(r.recency_stamp().map(u64::from).unwrap_or(0)),
             }
@@ -182,6 +186,27 @@ impl Sdk {
             self.fetch_avatar(r.avatar.as_ref());
         }
         rooms
+    }
+
+    /// Joined spaces with their children, from each one's `m.space.child` state.
+    pub(crate) async fn spaces(&mut self) -> Vec<Space> {
+        use matrix_sdk::{deserialized_responses::RawAnySyncOrStrippedState as State, ruma::events::StateEventType};
+        let mut out = vec![];
+        for r in self.client.joined_rooms().into_iter().filter(|r| r.is_space()) {
+            let children = r.get_state_events(StateEventType::SpaceChild).await.unwrap_or_default().into_iter().filter_map(|e| {
+                let (key, content) = match &e {
+                    State::Sync(e) => (e.get_field::<String>("state_key"), e.get_field::<serde_json::Value>("content")),
+                    State::Stripped(e) => (e.get_field::<String>("state_key"), e.get_field::<serde_json::Value>("content")),
+                };
+                // A child with no `via` has been removed.
+                content.ok().flatten().filter(|c| c.get("via").and_then(|v| v.as_array()).is_some_and(|v| !v.is_empty()))?;
+                OwnedRoomId::try_from(key.ok().flatten()?).ok()
+            }).collect();
+            self.fetch_avatar(r.avatar_url().as_ref());
+            out.push(Space { id: r.room_id().to_owned(), name: r.cached_display_name().map(|n| n.to_string()).unwrap_or_else(|| r.room_id().to_string()), avatar: r.avatar_url(), children });
+        }
+        out.sort_by_key(|s| s.name.to_lowercase());
+        out
     }
 
     pub(crate) fn items(&mut self) -> Vec<Item> {

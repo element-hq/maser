@@ -7,7 +7,7 @@ impl Maser {
         Maser {
             tx, rx, logged_in: false, restoring: data_dir().join("session.json").exists(),
             restore_room: std::fs::read_to_string(data_dir().join("last_room")).ok().and_then(|s| s.trim().parse().ok()), layout: Persisted::default(), seen: Persisted::default(), layout_dirty: None, probed: None, verified: None, verify: Verify::Idle, recovery_key: String::new(), verify_later: false, hairline: 0.0, hs: std::env::var("MASER_HS").unwrap_or_default(), status: String::new(), user: String::new(), pass: String::new(),
-            rooms: vec![], selected: None, items: vec![], draft: String::new(), compose: Compose::New, focus_composer: false, menu: None, removing: None, history: None, source: None, dialog: None, dialog_busy: false, dialog_err: None, goto: None, flash: None, can_redact: false, images: HashMap::new(), textures: HashMap::new(), lightbox: None, tiles: None, map_mem: walkers::MapMemory::default(), inject_scroll: None, pad: 0.0, icons: HashMap::new(), member_filter: String::new(), switcher: None, call: None, call_frames: HashMap::new(), call_tex: HashMap::new(), call_tile_h: HashMap::new(), geo: None,
+            rooms: vec![], selected: None, items: vec![], draft: String::new(), compose: Compose::New, focus_composer: false, menu: None, removing: None, history: None, source: None, spaces: vec![], space: None, space_filter: String::new(), space_open: false, room_menu: None, dialog: None, dialog_busy: false, dialog_err: None, goto: None, flash: None, can_redact: false, images: HashMap::new(), textures: HashMap::new(), lightbox: None, tiles: None, map_mem: walkers::MapMemory::default(), inject_scroll: None, pad: 0.0, icons: HashMap::new(), member_filter: String::new(), switcher: None, call: None, call_frames: HashMap::new(), call_tex: HashMap::new(), call_tile_h: HashMap::new(), geo: None,
             topic: None, topic_open: false, panel: Panel::None, members: vec![], shown: WINDOW, rescroll: 0, last: None, anchor: None,
             set_offset: None, last_off: 0.0, paginating: false, at_start: false, shot: None, shot_n: 0,
         }
@@ -67,6 +67,7 @@ impl Maser {
         self.cancel_compose();
         (self.menu, self.removing, self.history, self.source, self.goto, self.flash, self.can_redact) = (None, None, None, None, None, None, false);
         self.focus_composer = true; // typing goes to the room just opened
+        if self.rooms.iter().any(|r| r.id == id && r.marked) { self.send(Cmd::Rooms(RoomCmd::Unread(id.clone(), false))); }
         let _ = std::fs::write(data_dir().join("last_room"), id.as_str());
         self.selected = Some(id.clone());
         self.items.clear();
@@ -178,6 +179,20 @@ impl eframe::App for Maser {
                         ("settings", _) => self.room_settings(),
                         _ => self.show_dialog(Dialog::Directory(String::new(), None)),
                     },
+                    // Room list: roomact:fav|low|unread|link|menu (on the open room), space:<name prefix> (none: all
+                    // chats), spaces (opens the switcher), collapse:<section label, _ for spaces> (toggles it).
+                    Some(("roomact", what)) => if let Some(r) = self.selected.as_ref().and_then(|id| self.rooms.iter().find(|r| &r.id == id)).cloned() {
+                        match what {
+                            "fav" => self.send(Cmd::Rooms(RoomCmd::Tag(r.id, true, r.section != Section::Fav))),
+                            "low" => self.send(Cmd::Rooms(RoomCmd::Tag(r.id, false, r.section != Section::Low))),
+                            "unread" => self.send(Cmd::Rooms(RoomCmd::Unread(r.id, !r.marked))),
+                            "link" => self.send(Cmd::Rooms(RoomCmd::Link(r.id))),
+                            _ => self.room_menu = Some((r.id, ctx.content_rect().left_center() + Vec2::new(120.0, 0.0))),
+                        }
+                    },
+                    Some(("space", n)) => self.space = self.spaces.iter().find(|s| !n.is_empty() && s.name.starts_with(&n.replace('_', " "))).map(|s| s.id.clone()),
+                    None if k == "spaces" => self.space_open = true,
+                    Some(("collapse", label)) => self.toggle_section(&label.replace('_', " ")),
                     Some(("find", q)) => self.dialog_find(&q.replace('_', " ")),
                     None if k == "choose" => self.dialog_choose(),
                     None if k == "submit" => self.dialog_submit(),
@@ -216,6 +231,7 @@ impl eframe::App for Maser {
             if let Some(path) = dropped && let Some(id) = self.selected.clone() { self.upload(id, path); }
             if let Some(url) = ctx.data_mut(|d| d.remove_temp::<String>(egui::Id::unique("follow"))) { self.follow(&url); }
             self.message_menu(ctx);
+            self.room_menu(ctx);
             self.main(ui);
             self.remove_modal(ctx);
             self.history_modal(ctx);

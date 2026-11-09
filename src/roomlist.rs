@@ -1,0 +1,215 @@
+//! The room list: the space switcher in its header, sections that collapse and resize, room
+//! rows and their right-click menu.
+
+use super::*;
+
+const SECTION_LABEL: f32 = 28.0;
+/// The strip under a section that drags its height.
+const GRIP: f32 = 6.0;
+
+impl Maser {
+    pub(crate) fn room_list(&mut self, ui: &mut egui::Ui, max: f32) {
+        let left = egui::Panel::left("rooms").default_size(self.layout.left.unwrap_or(300.0)).min_size(200.0).max_size(max).show(ui, |ui| {
+            self.room_list_header(ui);
+            let gap = std::mem::replace(&mut ui.spacing_mut().item_spacing.y, 0.0);
+            let within = self.space.clone().map(|s| self.space_rooms(&s));
+            let rooms: Vec<RoomSummary> = self.rooms.iter().filter(|r| within.as_ref().is_none_or(|w| w.contains(&r.id))).cloned().collect();
+            // Sections with nothing in them are left out (bar Rooms, so the list is never bare).
+            let groups: Vec<(&str, Vec<RoomSummary>)> = SECTIONS.iter().map(|(s, label)| (*label, rooms.iter().filter(|r| r.section == *s).cloned().collect::<Vec<_>>()))
+                .filter(|(label, list)| !list.is_empty() || *label == "Rooms").collect();
+            let open: Vec<bool> = groups.iter().map(|(l, _)| !self.layout.collapsed.iter().any(|c| c == l)).collect();
+            let last_open = open.iter().rposition(|o| *o);
+            for (n, (label, list)) in groups.iter().enumerate() {
+                let (rect, head) = ui.allocate_exact_size(Vec2::new(ui.available_width(), SECTION_LABEL), Sense::click());
+                let chevron = self.icon(ui.ctx(), if open[n] { "chevron-down" } else { "chevron-right" });
+                egui::Image::from_texture((chevron, Vec2::splat(48.0))).tint(c(TEXT_SECONDARY)).paint_at(ui, Rect::from_center_size(pos2(rect.left() + 8.0, rect.center().y), Vec2::splat(16.0)));
+                ui.painter().text(pos2(rect.left() + 20.0, rect.center().y), egui::Align2::LEFT_CENTER, label, FontId::proportional(12.0), c(TEXT_SECONDARY));
+                if head.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() { self.toggle_section(label); }
+                if !open[n] { continue; }
+                // Each section scrolls on its own. All but the last open one have a height (dragged,
+                // remembered, never more than their content); the last takes what is left.
+                let below: f32 = (n + 1..groups.len()).map(|m| SECTION_LABEL + if open[m] { 56.0 + GRIP } else { 0.0 }).sum();
+                let room = (ui.available_height() - below).max(56.0);
+                let key = egui::Id::unique(*label);
+                let content: f32 = ui.ctx().data(|d| d.get_temp(key)).unwrap_or(list.len() as f32 * 56.0);
+                let last = last_open == Some(n);
+                let h = if last { room } else { self.layout.sections.get(*label).copied().unwrap_or(content).min(content).min(room) };
+                let measured = ui.allocate_ui(Vec2::new(ui.available_width(), h), |ui| {
+                    egui::ScrollArea::vertical().id_salt(*label).auto_shrink(false).show(ui, |ui| {
+                        ui.spacing_mut().item_spacing.y = gap;
+                        ui.add_space(4.0);
+                        for r in list { self.room_row(ui, r); }
+                    }).content_size.y
+                }).inner;
+                ui.ctx().data_mut(|d| d.insert_temp(key, measured));
+                if !last {
+                    let (grip, drag) = ui.allocate_exact_size(Vec2::new(ui.available_width(), GRIP), Sense::drag());
+                    let drag = drag.on_hover_cursor(egui::CursorIcon::ResizeVertical);
+                    if drag.hovered() || drag.dragged() { ui.painter().hline(grip.x_range(), grip.center().y, Stroke::new(2.0, c(BORDER))); }
+                    if drag.dragged() { self.layout.sections.insert((*label).to_owned(), (h + drag.drag_delta().y).clamp(56.0, content.max(56.0))); }
+                }
+            }
+        }).response.rect.width();
+        self.layout.left = Some(left);
+    }
+
+    pub(crate) fn toggle_section(&mut self, label: &str) {
+        match self.layout.collapsed.iter().position(|c| c == label) {
+            Some(i) => { self.layout.collapsed.remove(i); }
+            None => self.layout.collapsed.push(label.to_owned()),
+        }
+    }
+
+    /// The selected space (or "All chats"), which opens the space switcher, then the directory
+    /// and new-chat buttons.
+    fn room_list_header(&mut self, ui: &mut egui::Ui) {
+        let space = self.space.as_ref().and_then(|id| self.spaces.iter().find(|s| &s.id == id)).cloned();
+        Self::header(ui, |ui| {
+            let title = ui.scope_builder(egui::UiBuilder::new().sense(Sense::click()), |ui| {
+                ui.set_max_width(ui.available_width() - 84.0); // room for the two buttons
+                if let Some(s) = &space { self.avatar(ui, s.avatar.as_ref(), s.id.as_str(), &s.name, 24.0); }
+                ui.add(Label::new(bold(space.as_ref().map_or("All chats", |s| &s.name)).size(16.0)).truncate().selectable(false));
+                let chevron = self.icon(ui.ctx(), "chevron-down");
+                ui.add(egui::Image::from_texture((chevron, Vec2::splat(16.0))).tint(c(TEXT_SECONDARY)));
+            }).response.on_hover_cursor(egui::CursorIcon::PointingHand);
+            if std::mem::take(&mut self.space_open) { egui::Popup::open_id(ui.ctx(), egui::Popup::default_response_id(&title)); }
+            egui::Popup::menu(&title).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| self.space_menu(ui));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let plus = self.icon_button(ui, "plus").on_hover_text("New chat or room");
+                egui::Popup::menu(&plus).show(|ui| {
+                    if ui.button("Start a chat").clicked() { self.show_dialog(Dialog::Dm(Picker::default())); }
+                    if ui.button("Create a room").clicked() { self.show_dialog(Dialog::Create(RoomForm::default(), Picker::default())); }
+                });
+                if self.icon_button(ui, "explore").on_hover_text("Explore rooms").clicked() { self.show_dialog(Dialog::Directory(String::new(), None)); }
+            });
+        });
+    }
+
+    /// The space switcher: a filter (Enter takes the first match), "All chats", then the tree of
+    /// joined spaces (or the flat matches while filtering).
+    fn space_menu(&mut self, ui: &mut egui::Ui) {
+        ui.set_width(280.0);
+        let edit = ui.add(TextEdit::singleline(&mut self.space_filter).margin(egui::Margin::symmetric(8, 6)).hint_text("Filter spaces").desired_width(f32::INFINITY));
+        edit.request_focus(); // the only thing to type into while the switcher is open
+        let q = self.space_filter.trim().to_lowercase();
+        let rows: Vec<(usize, Space)> = if q.is_empty() { self.space_tree() } else { self.spaces.iter().filter(|s| s.name.to_lowercase().contains(&q)).map(|s| (0, s.clone())).collect() };
+        let mut pick = None;
+        if edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && let Some((_, s)) = rows.first() { pick = Some(Some(s.id.clone())); }
+        ui.add_space(4.0);
+        egui::ScrollArea::vertical().max_height(360.0).min_scrolled_height(360.0).show(ui, |ui| {
+            if q.is_empty() && self.space_row(ui, 0, None, "all chats", "All chats", self.space.is_none()) { pick = Some(None); }
+            for (depth, s) in &rows {
+                if self.space_row(ui, *depth, s.avatar.as_ref(), s.id.as_str(), &s.name, self.space.as_ref() == Some(&s.id)) { pick = Some(Some(s.id.clone())); }
+            }
+            if rows.is_empty() { ui.label(RichText::new(if q.is_empty() { "You are not in any spaces" } else { "No spaces match" }).color(c(TEXT_SECONDARY))); }
+        });
+        if let Some(space) = pick { self.space = space; self.space_filter.clear(); ui.close(); }
+    }
+
+    fn space_row(&mut self, ui: &mut egui::Ui, depth: usize, avatar: Option<&OwnedMxcUri>, id: &str, name: &str, selected: bool) -> bool {
+        let bg = ui.painter().add(egui::Shape::Noop);
+        let resp = ui.scope_builder(egui::UiBuilder::new().sense(Sense::click()), |ui| {
+            ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), 32.0), Layout::left_to_right(Align::Center), |ui| {
+                ui.set_min_width(ui.available_width());
+                ui.add_space(4.0 + depth as f32 * 16.0);
+                self.avatar(ui, avatar, id, name, 24.0);
+                ui.add(Label::new(RichText::new(name).size(14.0)).truncate().selectable(false));
+            });
+        }).response;
+        if selected || resp.hovered() { ui.painter().set(bg, egui::Shape::rect_filled(resp.rect, 6.0, if selected { c(SELECTED) } else { Color32::from_white_alpha(8) })); }
+        resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+    }
+
+    /// Joined spaces as a tree, depth first: (depth, space). Top level are those no joined
+    /// space lists as a child.
+    fn space_tree(&self) -> Vec<(usize, Space)> {
+        let children: HashSet<&OwnedRoomId> = self.spaces.iter().flat_map(|s| &s.children).collect();
+        let mut stack: Vec<(usize, &Space)> = self.spaces.iter().rev().filter(|s| !children.contains(&s.id)).map(|s| (0, s)).collect();
+        let (mut out, mut seen) = (vec![], HashSet::new());
+        while let Some((depth, s)) = stack.pop() {
+            if !seen.insert(&s.id) { continue; } // a space can sit in several, or in a loop: list it once
+            out.push((depth, s.clone()));
+            stack.extend(self.spaces.iter().rev().filter(|c| s.children.contains(&c.id)).map(|c| (depth + 1, c)));
+        }
+        out.extend(self.spaces.iter().filter(|s| !seen.contains(&s.id)).map(|s| (0, s.clone()))); // only reachable through a loop
+        out
+    }
+
+    /// Every room in a space, through its subspaces.
+    fn space_rooms(&self, space: &OwnedRoomId) -> HashSet<OwnedRoomId> {
+        let (mut out, mut stack) = (HashSet::new(), vec![space.clone()]);
+        while let Some(id) = stack.pop() {
+            if let Some(s) = self.spaces.iter().find(|s| s.id == id) { stack.extend(s.children.iter().filter(|c| out.insert((*c).clone())).cloned()); }
+        }
+        out
+    }
+
+    fn room_row(&mut self, ui: &mut egui::Ui, r: &RoomSummary) {
+        let sel = self.selected.as_ref() == Some(&r.id);
+        // Background goes in a placeholder shape and is sized from the row's final rect:
+        // `max_rect` inside a scroll area is everything below, not the row.
+        let bg = ui.painter().add(egui::Shape::Noop);
+        let resp = ui.scope_builder(egui::UiBuilder::new().sense(Sense::click()), |ui| {
+            // Fixed-height row (a nested layout would otherwise take the whole scroll area);
+            // the right column first (right to left) so the text column truncates to what is left.
+            ui.allocate_ui_with_layout(Vec2::new(ui.available_width() - 8.0, 40.0), Layout::right_to_left(Align::Center), |ui| {
+                // Right column: when the previewed message was sent, over a count of missed
+                // notifications (green) or, for a room that is merely unread, a grey dot.
+                let when = ui.painter().layout_no_wrap(if r.at > 0 { brief(r.at) } else { String::new() }, FontId::proportional(11.0), c(TEXT_SECONDARY));
+                let count = ui.painter().layout_no_wrap(if r.notifs > 0 { r.notifs.to_string() } else { String::new() }, FontId::proportional(11.0), Color32::WHITE);
+                let badge = Vec2::new((count.size().x + 10.0).max(18.0), 18.0);
+                let (side, _) = ui.allocate_exact_size(Vec2::new(when.size().x.max(badge.x), 40.0), Sense::hover());
+                ui.painter().galley(pos2(side.right() - when.size().x, side.top() + 2.0), when, Color32::PLACEHOLDER);
+                let b = Rect::from_min_size(pos2(side.right() - badge.x, side.bottom() - badge.y), badge);
+                if r.notifs > 0 {
+                    ui.painter().rect_filled(b, 9.0, c(ACCENT));
+                    ui.painter().galley(b.center() - count.size() / 2.0, count, Color32::PLACEHOLDER);
+                } else if r.unread > 0 || r.marked {
+                    ui.painter().circle_filled(pos2(b.right() - 9.0, b.center().y), 4.0, c(TEXT_SECONDARY));
+                }
+                ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), 40.0), Layout::left_to_right(Align::Center), |ui| {
+                    self.avatar(ui, r.avatar.as_ref(), r.id.as_str(), &r.name, 40.0);
+                    ui.vertical(|ui| {
+                        ui.set_max_width(ui.available_width());
+                        ui.add(Label::new(bold(&r.name)).truncate().selectable(false));
+                        ui.add(Label::new(plain_job(r.preview.as_deref().unwrap_or(""), 12.0, c(TEXT_SECONDARY))).truncate().selectable(false));
+                    });
+                });
+            });
+        }).response;
+        if sel || resp.hovered() {
+            let colour = if sel { c(SELECTED) } else { Color32::from_white_alpha(8) };
+            ui.painter().set(bg, egui::Shape::rect_filled(resp.rect.expand2(Vec2::new(4.0, 4.0)), 8.0, colour));
+        }
+        let invite = r.section == Section::Invite;
+        // An invitation is answered from its menu; any other room opens.
+        if resp.secondary_clicked() || (invite && resp.clicked()) { self.room_menu = resp.interact_pointer_pos().map(|p| (r.id.clone(), p)); }
+        else if resp.clicked() { self.open(r.id.clone()); }
+        ui.add_space(8.0);
+    }
+
+    /// The menu opened by right-clicking a room (or clicking an invitation). Called before the
+    /// list is laid out, as `message_menu` is.
+    pub(crate) fn room_menu(&mut self, ctx: &egui::Context) {
+        let Some((id, pos)) = self.room_menu.clone() else { return };
+        let Some(r) = self.rooms.iter().find(|r| r.id == id).cloned() else { self.room_menu = None; return };
+        let mut open = true;
+        let menu = egui::Id::unique("room menu");
+        egui::Popup::new(menu, ctx.clone(), egui::PopupAnchor::Position(pos), egui::LayerId::new(egui::Order::Foreground, menu))
+            .kind(egui::PopupKind::Menu).layout(Layout::top_down_justified(Align::Min)).style(egui::containers::menu::menu_style).open_bool(&mut open)
+            .show(|ui| {
+                let mut ask = |m: &mut Maser, cmd: RoomCmd| m.send(Cmd::Rooms(cmd));
+                if r.section == Section::Invite {
+                    if ui.button("Accept invitation").clicked() { ask(self, RoomCmd::Join(id.to_string())); }
+                    if ui.button(RichText::new("Decline").color(c(CRITICAL))).clicked() { ask(self, RoomCmd::Leave(id.clone())); }
+                    return;
+                }
+                let (fav, low) = (r.section == Section::Fav, r.section == Section::Low);
+                if ui.button(if fav { "Remove from favourites" } else { "Favourite" }).clicked() { ask(self, RoomCmd::Tag(id.clone(), true, !fav)); }
+                if ui.button(if low { "Not low priority" } else { "Low priority" }).clicked() { ask(self, RoomCmd::Tag(id.clone(), false, !low)); }
+                if ui.button(if r.marked { "Mark as read" } else { "Mark as unread" }).clicked() { ask(self, RoomCmd::Unread(id.clone(), !r.marked)); }
+                if ui.button("Copy link").clicked() { ask(self, RoomCmd::Link(id.clone())); }
+            });
+        if !open { self.room_menu = None; }
+    }
+}

@@ -42,6 +42,7 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
 
     // The timeline is live (Timeline::subscribe diffs); the room list is a 1 s poll + diff.
     let mut tick = tokio::time::interval(Duration::from_secs(1));
+    let (mut ticks, mut last_spaces) = (0u32, Vec::<Space>::new());
     loop {
         let diffs = async {
             match sdk.as_mut().and_then(|s| s.live.as_mut()) {
@@ -353,6 +354,19 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                 if rooms != s.last_rooms {
                     s.last_rooms = rooms.clone();
                     ui.send(move |m| { m.set_rooms(rooms); });
+                }
+                // ponytail: spaces re-read from the store every 5 s; follow their state events if that lags or costs.
+                ticks += 1;
+                if ticks % 5 == 1 {
+                    let spaces = s.spaces().await;
+                    if spaces != last_spaces {
+                        last_spaces = spaces.clone();
+                        ui.send(move |m| {
+                            name_ids(spaces.iter().map(|s| (s.id.to_string(), s.name.clone(), s.avatar.as_ref().map(|u| u.to_string()))));
+                            if m.space.as_ref().is_some_and(|id| !spaces.iter().any(|s| &s.id == id)) { m.space = None; }
+                            m.spaces = spaces;
+                        });
+                    }
                 }
             },
         }

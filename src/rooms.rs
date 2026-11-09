@@ -60,6 +60,14 @@ pub(crate) enum RoomCmd {
     StartDm(Vec<OwnedUserId>),
     Create { name: String, avatar: Option<PathBuf>, public: bool, invite: Vec<OwnedUserId> },
     Invite(OwnedRoomId, Vec<OwnedUserId>),
+    /// Favourite (true) or low priority (false), on or off.
+    Tag(OwnedRoomId, bool, bool),
+    /// Mark as unread, or not.
+    Unread(OwnedRoomId, bool),
+    /// Copy a `matrix:` link to the room to the clipboard.
+    Link(OwnedRoomId),
+    /// Leave a room, or decline an invitation to it.
+    Leave(OwnedRoomId),
     /// Change what is given; `encrypt` turns encryption on.
     Set { room: OwnedRoomId, name: Option<String>, topic: Option<String>, avatar: Option<PathBuf>, encrypt: bool },
 }
@@ -336,6 +344,23 @@ pub(crate) fn run(client: Client, ui: UiSender, cmd: RoomCmd) {
                     alias: r.canonical_alias.map(|a| a.to_string()), topic: r.topic, avatar: r.avatar_url, members: r.num_joined_members.into(), id: r.room_id,
                 }).collect();
                 return ui.send(move |m| if let Some(Dialog::Directory(cur, res)) = &mut m.dialog && cur.trim() == q { *res = Some(found); m.dialog_err = failed; });
+            }
+            RoomCmd::Tag(room, fav, on) => {
+                let Some(r) = client.get_room(&room) else { return };
+                if let Err(e) = if fav { r.set_is_favourite(on, None).await } else { r.set_is_low_priority(on, None).await } { eprintln!("maser: tagging {room}: {e}"); }
+                return;
+            }
+            RoomCmd::Unread(room, on) => {
+                if let Some(r) = client.get_room(&room) && let Err(e) = r.set_unread_flag(on).await { eprintln!("maser: unread flag on {room}: {e}"); }
+                return;
+            }
+            RoomCmd::Link(room) => {
+                if let Some(r) = client.get_room(&room) && let Ok(uri) = r.matrix_permalink(false).await { ui.ctx.copy_text(uri.to_string()); }
+                return;
+            }
+            RoomCmd::Leave(room) => {
+                if let Some(r) = client.get_room(&room) && let Err(e) = r.leave().await { eprintln!("maser: leaving {room}: {e}"); }
+                return;
             }
             RoomCmd::Join(target) => match matrix_sdk::ruma::OwnedRoomOrAliasId::try_from(target) {
                 Ok(id) => client.join_room_by_id_or_alias(&id, &[]).await.map(|r| Some(r.room_id().to_owned())).map_err(err),

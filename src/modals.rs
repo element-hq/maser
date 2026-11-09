@@ -7,9 +7,11 @@ impl Maser {
     pub(crate) fn switcher(&mut self, ctx: &egui::Context) {
         let Some((mut q, mut sel)) = self.switcher.take() else { return };
         let ql = q.to_lowercase();
-        let hits: Vec<(OwnedRoomId, String, Option<String>, Option<OwnedMxcUri>)> = self.rooms.iter()
+        let mut hits: Vec<(OwnedRoomId, String, Option<String>, Option<OwnedMxcUri>)> = self.rooms.iter()
             .filter(|r| ql.is_empty() || r.name.to_lowercase().contains(&ql) || r.alias.as_ref().is_some_and(|a| a.to_lowercase().contains(&ql)))
             .map(|r| (r.id.clone(), r.name.clone(), r.alias.clone(), r.avatar.clone())).collect();
+        // Spaces too (after the rooms): picking one narrows the room list to it.
+        hits.extend(self.spaces.iter().filter(|s| !ql.is_empty() && s.name.to_lowercase().contains(&ql)).map(|s| (s.id.clone(), s.name.clone(), Some("Space".to_owned()), s.avatar.clone())));
         sel = sel.min(hits.len().saturating_sub(1));
         let (esc, enter, up, down) = ctx.input_mut(|i| (
             i.consume_key(egui::Modifiers::NONE, egui::Key::Escape), i.consume_key(egui::Modifiers::NONE, egui::Key::Enter),
@@ -46,7 +48,7 @@ impl Maser {
             });
         // Click outside the window closes it.
         if let Some(w) = win && let Some(p) = ctx.input(|i| i.pointer.interact_pos().filter(|_| i.pointer.any_click())) && !w.response.rect.contains(p) { keep = false; }
-        if let Some(id) = pick { self.open(id); }
+        if let Some(id) = pick { if self.spaces.iter().any(|s| s.id == id) { self.space = Some(id); } else { self.open(id); } }
         if keep { self.switcher = Some((q, sel)); }
     }
     /// First launch of an unverified device: recovery key or emoji comparison with another device.
