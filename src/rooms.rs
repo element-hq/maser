@@ -1,0 +1,380 @@
+//! Finding, making and managing rooms: the directory, new chats and rooms, inviting people and
+//! room settings. One modal (`Dialog`) at a time; the SDK side of each is `run`.
+
+use super::*;
+use std::path::{Path, PathBuf};
+
+/// Choosing people: what is typed, what the user directory found for it, and who is chosen.
+#[derive(Clone, Default)]
+pub(crate) struct Picker {
+    pub(crate) query: String,
+    pub(crate) results: Vec<Member>,
+    pub(crate) chosen: Vec<Member>,
+}
+
+/// A room's editable details, for creating one or changing an existing one.
+#[derive(Clone, Default)]
+pub(crate) struct RoomForm {
+    pub(crate) name: String,
+    pub(crate) topic: String,
+    /// A newly picked avatar image.
+    pub(crate) avatar: Option<PathBuf>,
+    pub(crate) public: bool,
+    /// Encrypted already (settings only): it cannot be turned off again.
+    pub(crate) encrypted: bool,
+    /// Turn encryption on (settings only).
+    pub(crate) encrypt: bool,
+}
+
+/// A room in the public directory.
+#[derive(Clone)]
+pub(crate) struct DirRoom {
+    pub(crate) id: OwnedRoomId,
+    pub(crate) name: String,
+    pub(crate) alias: Option<String>,
+    pub(crate) topic: Option<String>,
+    pub(crate) avatar: Option<OwnedMxcUri>,
+    pub(crate) members: u64,
+}
+
+#[derive(Clone)]
+pub(crate) enum Dialog {
+    /// Start a chat with the chosen people.
+    Dm(Picker),
+    Create(RoomForm, Picker),
+    /// Invite more people to a room.
+    Invite(OwnedRoomId, Picker),
+    Settings(OwnedRoomId, RoomForm),
+    /// The public room directory: search text, results (None while loading).
+    Directory(String, Option<Vec<DirRoom>>),
+}
+
+/// What the dialogs ask of the SDK.
+pub(crate) enum RoomCmd {
+    /// Search the user directory.
+    Users(String),
+    /// Search the public room directory.
+    Directory(String),
+    /// Join a room by id or alias.
+    Join(String),
+    StartDm(Vec<OwnedUserId>),
+    Create { name: String, avatar: Option<PathBuf>, public: bool, invite: Vec<OwnedUserId> },
+    Invite(OwnedRoomId, Vec<OwnedUserId>),
+    /// Change what is given; `encrypt` turns encryption on.
+    Set { room: OwnedRoomId, name: Option<String>, topic: Option<String>, avatar: Option<PathBuf>, encrypt: bool },
+}
+
+impl Picker {
+    /// The chosen, or failing that whoever's Matrix id is typed in full.
+    fn users(&self) -> Vec<OwnedUserId> {
+        let typed = self.query.trim();
+        let ids: Vec<&str> = if self.chosen.is_empty() { vec![typed] } else { self.chosen.iter().map(|m| m.id.as_str()).collect() };
+        ids.into_iter().filter_map(|id| OwnedUserId::try_from(id).ok()).collect()
+    }
+
+    /// Who could be added: the directory's matches, led by the typed Matrix id if it is one.
+    fn candidates(&self) -> Vec<Member> {
+        let mut rows = self.results.clone();
+        if let Ok(u) = <&UserId>::try_from(self.query.trim()) && !rows.iter().any(|m| m.id == u.as_str()) {
+            rows.insert(0, Member { id: u.to_string(), name: u.localpart().to_owned(), avatar: None, resolved: true });
+        }
+        rows.retain(|m| !self.chosen.iter().any(|c| c.id == m.id));
+        rows
+    }
+
+    fn choose(&mut self, m: Member) {
+        self.chosen.push(m);
+        self.query.clear();
+        self.results.clear();
+    }
+}
+
+impl Maser {
+    pub(crate) fn show_dialog(&mut self, d: Dialog) {
+        if let Dialog::Directory(q, _) = &d { self.send(Cmd::Rooms(RoomCmd::Directory(q.clone()))); }
+        (self.dialog, self.dialog_busy, self.dialog_err) = (Some(d), false, None);
+    }
+
+    /// The settings dialog for the open room, filled in with how it is now.
+    pub(crate) fn room_settings(&mut self) {
+        let Some(r) = self.selected.as_ref().and_then(|id| self.rooms.iter().find(|r| &r.id == id)).cloned() else { return };
+        let topic = self.topic.as_ref().map(|t| t.0.clone()).unwrap_or_default();
+        self.show_dialog(Dialog::Settings(r.id, RoomForm { name: r.name, topic, encrypted: r.encrypted, ..Default::default() }));
+    }
+
+    /// The picker of whichever dialog is open, for search results to land in.
+    pub(crate) fn picker_mut(&mut self) -> Option<&mut Picker> {
+        match self.dialog.as_mut()? { Dialog::Dm(p) | Dialog::Create(_, p) | Dialog::Invite(_, p) => Some(p), _ => None }
+    }
+
+    /// Set the open dialog's search text (as typing it would) and search.
+    pub(crate) fn dialog_find(&mut self, q: &str) {
+        match &mut self.dialog {
+            Some(Dialog::Directory(cur, res)) => { *cur = q.to_owned(); *res = None; self.send(Cmd::Rooms(RoomCmd::Directory(q.to_owned()))); }
+            _ => if let Some(p) = self.picker_mut() { p.query = q.to_owned(); p.results.clear(); self.send(Cmd::Rooms(RoomCmd::Users(q.to_owned()))); },
+        }
+    }
+
+    /// Pick the first candidate (person, or directory room to join).
+    pub(crate) fn dialog_choose(&mut self) {
+        if let Some(Dialog::Directory(_, Some(found))) = &self.dialog && let Some(r) = found.first().cloned() { self.join(&r); }
+        else if let Some(p) = self.picker_mut() && let Some(m) = p.candidates().into_iter().next() { p.choose(m); }
+    }
+
+    fn join(&mut self, r: &DirRoom) {
+        if self.rooms.iter().any(|x| x.id == r.id) { self.dialog = None; self.open(r.id.clone()); return; }
+        self.dialog_busy = true;
+        self.send(Cmd::Rooms(RoomCmd::Join(r.alias.clone().unwrap_or_else(|| r.id.to_string()))));
+    }
+
+    /// Do what the open dialog's main button does, if it is filled in enough.
+    pub(crate) fn dialog_submit(&mut self) {
+        let cmd = match self.dialog.as_ref() {
+            Some(Dialog::Dm(p)) if !p.users().is_empty() => RoomCmd::StartDm(p.users()),
+            Some(Dialog::Create(f, p)) if !f.name.trim().is_empty() => RoomCmd::Create { name: f.name.trim().to_owned(), avatar: f.avatar.clone(), public: f.public, invite: p.users() },
+            Some(Dialog::Invite(room, p)) if !p.users().is_empty() => RoomCmd::Invite(room.clone(), p.users()),
+            Some(Dialog::Settings(room, f)) => {
+                let was = self.rooms.iter().find(|r| &r.id == room).map(|r| r.name.clone()).unwrap_or_default();
+                let topic = self.topic.as_ref().map(|t| t.0.clone()).unwrap_or_default();
+                RoomCmd::Set {
+                    room: room.clone(),
+                    name: Some(f.name.trim().to_owned()).filter(|n| !n.is_empty() && *n != was),
+                    topic: Some(f.topic.trim().to_owned()).filter(|t| *t != topic.trim()),
+                    avatar: f.avatar.clone(),
+                    encrypt: f.encrypt && !f.encrypted,
+                }
+            }
+            _ => return,
+        };
+        (self.dialog_busy, self.dialog_err) = (true, None);
+        self.send(Cmd::Rooms(cmd));
+    }
+
+    pub(crate) fn dialog(&mut self, ctx: &egui::Context) {
+        let Some(mut d) = self.dialog.take() else { return };
+        let (title, action) = match &d {
+            Dialog::Dm(_) => ("Start a chat", "Start chat"),
+            Dialog::Create(..) => ("Create a room", "Create room"),
+            Dialog::Invite(..) => ("Invite people", "Invite"),
+            Dialog::Settings(..) => ("Room settings", "Save"),
+            Dialog::Directory(..) => ("Explore rooms", ""),
+        };
+        let ready = match &d {
+            Dialog::Dm(p) | Dialog::Invite(_, p) => !p.users().is_empty(),
+            Dialog::Create(f, _) => !f.name.trim().is_empty(),
+            _ => true,
+        };
+        let (mut close, mut submit, mut join) = (false, false, None);
+        let resp = egui::Modal::new(egui::Id::unique("dialog")).show(ctx, |ui| {
+            ui.set_width(420.0);
+            ui.label(bold(title).size(18.0));
+            ui.add_space(8.0);
+            match &mut d {
+                Dialog::Dm(p) | Dialog::Invite(_, p) => self.picker(ui, p, true),
+                Dialog::Create(f, p) => {
+                    self.room_form(ui, f, None);
+                    ui.add_space(8.0);
+                    ui.radio_value(&mut f.public, false, "Private: by invitation only, encrypted");
+                    ui.radio_value(&mut f.public, true, "Public: anyone can find and join it");
+                    ui.add_space(8.0);
+                    ui.label(RichText::new("Invite people").size(12.0).color(c(TEXT_SECONDARY)));
+                    self.picker(ui, p, false);
+                }
+                Dialog::Settings(room, f) => {
+                    let summary = self.rooms.iter().find(|r| &r.id == room).cloned();
+                    self.room_form(ui, f, summary.as_ref());
+                    ui.add_space(8.0);
+                    ui.add(TextEdit::multiline(&mut f.topic).margin(egui::Margin::symmetric(8, 6)).hint_text("Topic").desired_rows(3).desired_width(f32::INFINITY));
+                    ui.add_space(8.0);
+                    if f.encrypted { ui.label(RichText::new("Messages in this room are end-to-end encrypted.").color(c(TEXT_SECONDARY))); }
+                    else { ui.checkbox(&mut f.encrypt, "Turn on end-to-end encryption (it cannot be turned off again)"); }
+                }
+                Dialog::Directory(q, found) => {
+                    let edit = ui.add(TextEdit::singleline(q).margin(egui::Margin::symmetric(8, 6)).hint_text("Search public rooms").desired_width(f32::INFINITY));
+                    if ui.ctx().memory(|m| m.focused().is_none()) { edit.request_focus(); }
+                    if edit.changed() { *found = None; self.send(Cmd::Rooms(RoomCmd::Directory(q.trim().to_owned()))); }
+                    ui.add_space(4.0);
+                    egui::ScrollArea::vertical().max_height(320.0).min_scrolled_height(320.0).auto_shrink([false, true]).show(ui, |ui| match found {
+                        None => { ui.spinner(); }
+                        Some(f) if f.is_empty() => { ui.label(RichText::new("No rooms found").color(c(TEXT_SECONDARY))); }
+                        Some(f) => for r in f.iter() {
+                            let people = format!("{} {}", r.members, if r.members == 1 { "member" } else { "members" });
+                            let detail = [r.alias.clone(), Some(people), r.topic.clone()].into_iter().flatten().collect::<Vec<_>>().join(" · ");
+                            if self.row(ui, r.avatar.as_ref(), r.id.as_str(), &r.name, &detail) { join = Some(r.clone()); }
+                        },
+                    });
+                }
+            }
+            if let Some(e) = &self.dialog_err { ui.add_space(4.0); ui.label(RichText::new(e).color(c(CRITICAL))); }
+            ui.add_space(12.0);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if !action.is_empty() && ui.add_enabled(ready && !self.dialog_busy, egui::Button::new(RichText::new(action).color(Color32::WHITE)).fill(c(ACCENT))).clicked() { submit = true; }
+                if ui.button(if action.is_empty() { "Close" } else { "Cancel" }).clicked() { close = true; }
+                if self.dialog_busy { ui.spinner(); }
+            });
+        });
+        if close || resp.should_close() { (self.dialog_busy, self.dialog_err) = (false, None); return; }
+        self.dialog = Some(d);
+        if let Some(r) = join { self.join(&r); }
+        if submit { self.dialog_submit(); }
+    }
+
+    /// The people picker: the chosen as chips (click to drop one), a search field, and matches
+    /// from the user directory (or the typed Matrix id) to click.
+    fn picker(&mut self, ui: &mut egui::Ui, p: &mut Picker, focus: bool) {
+        if !p.chosen.is_empty() {
+            let chosen = p.chosen.clone();
+            ui.horizontal_wrapped(|ui| for m in &chosen { if self.chip(ui, m) { p.chosen.retain(|c| c.id != m.id); } });
+            ui.add_space(4.0);
+        }
+        let edit = ui.add(TextEdit::singleline(&mut p.query).margin(egui::Margin::symmetric(8, 6)).hint_text("Name or @user:server").desired_width(f32::INFINITY));
+        if focus && ui.ctx().memory(|m| m.focused().is_none()) { edit.request_focus(); }
+        if edit.changed() {
+            p.results.clear();
+            if p.query.trim().chars().count() >= 2 { self.send(Cmd::Rooms(RoomCmd::Users(p.query.trim().to_owned()))); }
+        }
+        ui.add_space(4.0);
+        let mut pick = None;
+        egui::ScrollArea::vertical().id_salt("people").max_height(200.0).min_scrolled_height(200.0).auto_shrink([false, true]).show(ui, |ui| for m in p.candidates() {
+            if self.row(ui, m.avatar.as_ref(), &m.id, &m.name, &m.id) { pick = Some(m); }
+        });
+        if let Some(m) = pick { p.choose(m); edit.request_focus(); }
+    }
+
+    /// A chosen person, as the pill a mention of them is in the timeline, with a cross: click to drop.
+    fn chip(&mut self, ui: &mut egui::Ui, m: &Member) -> bool {
+        let label = ui.painter().layout_no_wrap(format!("{} ×", m.name), FontId::proportional(BODY), c(TEXT_PRIMARY));
+        let (rect, resp) = ui.allocate_exact_size(Vec2::new(22.0 + label.size().x + 8.0, LINE), Sense::click());
+        let tex = m.avatar.as_ref().and_then(|u| self.tex(ui.ctx(), u.as_str())).map(|t| t.0);
+        ui.painter().rect_filled(rect.shrink2(Vec2::new(0.0, 1.0)), 10.0, c(BORDER));
+        paint_avatar(ui.painter(), Rect::from_center_size(pos2(rect.left() + 10.0, rect.center().y), Vec2::splat(16.0)), tex, &m.id, &m.name);
+        ui.painter().galley(pos2(rect.left() + 22.0, rect.center().y - label.size().y / 2.0), label, Color32::PLACEHOLDER);
+        resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(&m.id).clicked()
+    }
+
+    /// The avatar (click to pick a new one) and name of a room being made or changed.
+    fn room_form(&mut self, ui: &mut egui::Ui, f: &mut RoomForm, room: Option<&RoomSummary>) {
+        ui.horizontal(|ui| {
+            let (rect, resp) = ui.allocate_exact_size(Vec2::splat(64.0), Sense::click());
+            let picked = f.avatar.as_ref().map(|p| format!("u:avatar:{}", p.display()));
+            let tex = picked.and_then(|k| self.tex(ui.ctx(), &k)).or_else(|| room.and_then(|r| r.avatar.as_ref()).and_then(|u| self.tex(ui.ctx(), u.as_str()))).map(|t| t.0);
+            paint_avatar(ui.painter(), rect, tex, room.map_or("new", |r| r.id.as_str()), if f.name.trim().is_empty() { "+" } else { &f.name });
+            if resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Choose a picture").clicked()
+                && let Some(path) = rfd::FileDialog::new().add_filter("Images", &["png", "jpg", "jpeg", "gif", "webp"]).pick_file() { self.form_avatar(f, path); }
+            ui.add(TextEdit::singleline(&mut f.name).margin(egui::Margin::symmetric(8, 6)).hint_text("Room name").desired_width(f32::INFINITY));
+        });
+    }
+
+    /// Take a picked image as the form's avatar, with a round preview of it.
+    pub(crate) fn form_avatar(&mut self, f: &mut RoomForm, path: PathBuf) {
+        let Some(img) = load_image(&path) else { self.dialog_err = Some("That file is not an image.".into()); return };
+        let s = img.width().min(img.height());
+        let mut rgba = img.crop_imm((img.width() - s) / 2, (img.height() - s) / 2, s, s).thumbnail(128, 128).to_rgba8();
+        let r = rgba.width() as f32 / 2.0;
+        for (x, y, p) in rgba.enumerate_pixels_mut() {
+            let d = ((x as f32 + 0.5 - r).powi(2) + (y as f32 + 0.5 - r).powi(2)).sqrt();
+            p.0[3] = (p.0[3] as f32 * (r - d + 0.5).clamp(0.0, 1.0)) as u8;
+        }
+        self.images.insert(format!("u:avatar:{}", path.display()), Arc::new(Image::from_rgba_unmultiplied([rgba.width() as usize, rgba.height() as usize], &rgba)));
+        f.avatar = Some(path);
+    }
+
+    /// A clickable row: avatar, name, a line of detail.
+    fn row(&mut self, ui: &mut egui::Ui, avatar: Option<&OwnedMxcUri>, id: &str, name: &str, detail: &str) -> bool {
+        if let Some(u) = avatar && !self.images.contains_key(u.as_str()) { self.send(Cmd::Avatar(u.clone())); }
+        let bg = ui.painter().add(egui::Shape::Noop);
+        let resp = ui.scope_builder(egui::UiBuilder::new().sense(Sense::click()), |ui| {
+            ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), 40.0), Layout::left_to_right(Align::Center), |ui| {
+                ui.set_min_width(ui.available_width());
+                self.avatar(ui, avatar, id, name, 32.0);
+                ui.vertical(|ui| {
+                    ui.add(Label::new(RichText::new(name).size(14.0)).truncate().selectable(false));
+                    ui.add(Label::new(RichText::new(detail).size(11.0).color(c(TEXT_SECONDARY))).truncate().selectable(false));
+                });
+            });
+        }).response;
+        if resp.hovered() { ui.painter().set(bg, egui::Shape::rect_filled(resp.rect.expand(2.0), 6.0, Color32::from_white_alpha(8))); }
+        resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+    }
+}
+
+/// A room creation request: private rooms are encrypted from the start, public ones are listed.
+fn new_room(name: Option<String>, public: bool, direct: bool, invite: Vec<OwnedUserId>) -> matrix_sdk::ruma::api::client::room::create_room::v3::Request {
+    use matrix_sdk::ruma::{api::client::room::{Visibility, create_room::v3::{Request, RoomPreset}}, events::{InitialStateEvent, room::encryption::RoomEncryptionEventContent}};
+    let mut r = Request::new();
+    (r.name, r.invite, r.is_direct) = (name, invite, direct);
+    r.preset = Some(if public { RoomPreset::PublicChat } else if direct { RoomPreset::TrustedPrivateChat } else { RoomPreset::PrivateChat });
+    if public { r.visibility = Visibility::Public; }
+    else { r.initial_state = vec![InitialStateEvent::with_empty_state_key(RoomEncryptionEventContent::with_recommended_defaults()).to_raw_any()]; }
+    r
+}
+
+async fn set_avatar(room: &Room, path: &Path) -> Result<(), String> {
+    let data = std::fs::read(path).map_err(|e| e.to_string())?;
+    room.upload_avatar(&mime_guess2::from_path(path).first_or_octet_stream(), data, None).await.map(|_| ()).map_err(|e| e.to_string())
+}
+
+/// Carry out a dialog's request off the command loop. Searches fill the dialog in (if it still
+/// asks for the same thing); the rest close it on success (opening the room they made or
+/// joined) or show their error in it.
+pub(crate) fn run(client: Client, ui: UiSender, cmd: RoomCmd) {
+    tokio::spawn(async move {
+        let err = |e: matrix_sdk::Error| e.to_string();
+        let done: Result<Option<OwnedRoomId>, String> = match cmd {
+            RoomCmd::Users(q) => {
+                let Ok(r) = client.search_users(&q, 10).await else { return };
+                let found: Vec<Member> = r.results.into_iter().filter(|u| Some(&*u.user_id) != client.user_id()).map(|u| Member { name: u.display_name.unwrap_or_else(|| u.user_id.localpart().to_owned()), id: u.user_id.to_string(), avatar: u.avatar_url, resolved: true }).collect();
+                return ui.send(move |m| if let Some(p) = m.picker_mut() && p.query.trim() == q { p.results = found; });
+            }
+            RoomCmd::Directory(q) => {
+                let mut req = matrix_sdk::ruma::api::client::directory::get_public_rooms_filtered::v3::Request::new();
+                req.limit = Some(30u32.into());
+                req.filter.generic_search_term = Some(q.clone()).filter(|q| !q.is_empty());
+                let (chunk, failed) = match client.public_rooms_filtered(req).await { Ok(r) => (r.chunk, None), Err(e) => (vec![], Some(e.to_string())) };
+                let found: Vec<DirRoom> = chunk.into_iter().map(|r| DirRoom {
+                    name: r.name.or(r.canonical_alias.as_ref().map(|a| a.to_string())).unwrap_or_else(|| r.room_id.to_string()),
+                    alias: r.canonical_alias.map(|a| a.to_string()), topic: r.topic, avatar: r.avatar_url, members: r.num_joined_members.into(), id: r.room_id,
+                }).collect();
+                return ui.send(move |m| if let Some(Dialog::Directory(cur, res)) = &mut m.dialog && cur.trim() == q { *res = Some(found); m.dialog_err = failed; });
+            }
+            RoomCmd::Join(target) => match matrix_sdk::ruma::OwnedRoomOrAliasId::try_from(target) {
+                Ok(id) => client.join_room_by_id_or_alias(&id, &[]).await.map(|r| Some(r.room_id().to_owned())).map_err(err),
+                Err(e) => Err(e.to_string()),
+            },
+            // One person: the chat we already have with them, if any.
+            RoomCmd::StartDm(users) => match users.as_slice() {
+                [u] => match client.get_dm_room(u) { Some(r) => Ok(r), None => client.create_dm(u).await },
+                _ => client.create_room(new_room(None, false, true, users)).await,
+            }.map(|r| Some(r.room_id().to_owned())).map_err(err),
+            RoomCmd::Create { name, avatar, public, invite } => match client.create_room(new_room(Some(name), public, false, invite)).await {
+                Ok(r) => {
+                    // The room exists either way: a failed avatar is not worth losing it over.
+                    if let Some(p) = &avatar && let Err(e) = set_avatar(&r, p).await { eprintln!("maser: room avatar: {e}"); }
+                    Ok(Some(r.room_id().to_owned()))
+                }
+                Err(e) => Err(err(e)),
+            },
+            RoomCmd::Invite(room, users) => async {
+                let r = client.get_room(&room).ok_or("Not in that room")?;
+                for u in &users { r.invite_user_by_id(u).await.map_err(|e| format!("{u}: {e}"))?; }
+                Ok(None)
+            }.await,
+            RoomCmd::Set { room, name, topic, avatar, encrypt } => async {
+                let r = client.get_room(&room).ok_or("Not in that room")?;
+                if let Some(n) = name { r.set_name(n).await.map_err(err)?; }
+                if let Some(t) = &topic { r.set_room_topic(t).await.map_err(err)?; }
+                if let Some(p) = &avatar { set_avatar(&r, p).await?; }
+                if encrypt { r.enable_encryption().await.map_err(err)?; }
+                if let Some(t) = topic { ui.send(move |m| if m.selected.as_ref() == Some(&room) { m.topic = Some((t, None)).filter(|t| !t.0.is_empty()); }); }
+                Ok(None)
+            }.await,
+        };
+        ui.send(move |m| {
+            m.dialog_busy = false;
+            match done {
+                Ok(room) => { m.dialog = None; if let Some(id) = room { m.open(id); } }
+                Err(e) => m.dialog_err = Some(e),
+            }
+        });
+    });
+}

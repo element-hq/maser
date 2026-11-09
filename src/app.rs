@@ -7,7 +7,7 @@ impl Maser {
         Maser {
             tx, rx, logged_in: false, restoring: data_dir().join("session.json").exists(),
             restore_room: std::fs::read_to_string(data_dir().join("last_room")).ok().and_then(|s| s.trim().parse().ok()), layout: Persisted::default(), seen: Persisted::default(), layout_dirty: None, probed: None, verified: None, verify: Verify::Idle, recovery_key: String::new(), verify_later: false, hairline: 0.0, hs: std::env::var("MASER_HS").unwrap_or_default(), status: String::new(), user: String::new(), pass: String::new(),
-            rooms: vec![], selected: None, items: vec![], draft: String::new(), compose: Compose::New, focus_composer: false, menu: None, removing: None, history: None, source: None, goto: None, flash: None, can_redact: false, images: HashMap::new(), textures: HashMap::new(), lightbox: None, tiles: None, map_mem: walkers::MapMemory::default(), inject_scroll: None, pad: 0.0, icons: HashMap::new(), member_filter: String::new(), switcher: None, call: None, call_frames: HashMap::new(), call_tex: HashMap::new(), call_tile_h: HashMap::new(), geo: None,
+            rooms: vec![], selected: None, items: vec![], draft: String::new(), compose: Compose::New, focus_composer: false, menu: None, removing: None, history: None, source: None, dialog: None, dialog_busy: false, dialog_err: None, goto: None, flash: None, can_redact: false, images: HashMap::new(), textures: HashMap::new(), lightbox: None, tiles: None, map_mem: walkers::MapMemory::default(), inject_scroll: None, pad: 0.0, icons: HashMap::new(), member_filter: String::new(), switcher: None, call: None, call_frames: HashMap::new(), call_tex: HashMap::new(), call_tile_h: HashMap::new(), geo: None,
             topic: None, topic_open: false, panel: Panel::None, members: vec![], shown: WINDOW, rescroll: 0, last: None, anchor: None,
             set_offset: None, last_off: 0.0, paginating: false, at_start: false, shot: None, shot_n: 0,
         }
@@ -169,6 +169,27 @@ impl eframe::App for Maser {
                         }
                     },
                     Some(("goto", url)) => self.follow(url),
+                    // Room dialogs: dialog:dm|create|invite|settings|explore, then find:<search text>, choose (the
+                    // first match), roomname:<name>, roomtopic:<topic>, roomavatar:<path>, public, encrypt, submit.
+                    Some(("dialog", which)) => match (which, self.selected.clone()) {
+                        ("dm", _) => self.show_dialog(Dialog::Dm(Picker::default())),
+                        ("create", _) => self.show_dialog(Dialog::Create(RoomForm::default(), Picker::default())),
+                        ("invite", Some(room)) => self.show_dialog(Dialog::Invite(room, Picker::default())),
+                        ("settings", _) => self.room_settings(),
+                        _ => self.show_dialog(Dialog::Directory(String::new(), None)),
+                    },
+                    Some(("find", q)) => self.dialog_find(&q.replace('_', " ")),
+                    None if k == "choose" => self.dialog_choose(),
+                    None if k == "submit" => self.dialog_submit(),
+                    Some((field @ ("roomname" | "roomtopic" | "roomavatar"), v)) => if let Some(mut d) = self.dialog.take() {
+                        if let Dialog::Create(f, _) | Dialog::Settings(_, f) = &mut d { match field {
+                            "roomname" => f.name = v.replace('_', " "),
+                            "roomtopic" => f.topic = v.replace('_', " "),
+                            _ => self.form_avatar(f, v.into()),
+                        } }
+                        self.dialog = Some(d);
+                    },
+                    None if k == "public" || k == "encrypt" => if let Some(Dialog::Create(f, _) | Dialog::Settings(_, f)) = &mut self.dialog { if k == "public" { f.public = true; } else { f.encrypt = true; } },
                     None if k == "cancel" => self.cancel_compose(),
                     // As closing the window does.
                     None if k == "quit" => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
@@ -199,6 +220,7 @@ impl eframe::App for Maser {
             self.remove_modal(ctx);
             self.history_modal(ctx);
             self.source_modal(ctx);
+            self.dialog(ctx);
             // What pills were drawn without this frame: textures we have go in next frame, the
             // rest is asked of the SDK (which fetches each thing once).
             for w in pill_wants() { match w {
