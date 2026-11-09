@@ -1,0 +1,425 @@
+//! The SDK side's state: client, sync, the open room's timeline and its snapshot for the view.
+
+use super::*;
+
+pub(crate) async fn build_client(hs: &str) -> anyhow_lite::Result<Client> {
+    use matrix_sdk::{config::StoreConfig, cross_process_lock::CrossProcessLockConfig};
+    // Persist state, crypto, the event cache and media (avatars, thumbnails, originals).
+    let dir = data_dir();
+    let media = matrix_sdk_sqlite::SqliteMediaStore::open(&dir, None).await.map_err(|e| e.to_string())?;
+    let state = matrix_sdk_sqlite::SqliteStateStore::open(&dir, None).await.map_err(|e| e.to_string())?;
+    let crypto = matrix_sdk_sqlite::SqliteCryptoStore::open(&dir, None).await.map_err(|e| e.to_string())?;
+    let events = matrix_sdk_sqlite::SqliteEventCacheStore::open(&dir, None).await.map_err(|e| e.to_string())?;
+    let client = Client::builder()
+        .server_name_or_homeserver_url(hs)
+        .store_config(StoreConfig::new(CrossProcessLockConfig::SingleProcess).state_store(state).crypto_store(crypto).event_cache_store(events).media_store(media))
+        // OAuth (MAS) access tokens are short-lived: refresh them, and persist the new ones.
+        .handle_refresh_tokens()
+        // Default is Manual: UTDs would never ask the key backup. Fetch a key per failed decryption.
+        .with_encryption_settings(matrix_sdk::encryption::EncryptionSettings {
+            backup_download_strategy: matrix_sdk::encryption::BackupDownloadStrategy::AfterDecryptionFailure,
+            ..Default::default()
+        })
+        .build()
+        .await
+        .map_err(|e| e.to_string())?;
+    let (c, mut changes) = (client.clone(), client.subscribe_to_session_changes());
+    tokio::spawn(async move {
+        while let Ok(change) = changes.recv().await {
+            match (change, c.session()) {
+                (matrix_sdk::SessionChange::TokensRefreshed, Some(matrix_sdk::AuthSession::OAuth(s))) =>
+                    save_session(&dir.join("session.json"), &c, Saved::OAuth { client_id: s.client_id.to_string(), user: s.user }),
+                (matrix_sdk::SessionChange::TokensRefreshed, Some(matrix_sdk::AuthSession::Matrix(s))) => save_session(&dir.join("session.json"), &c, Saved::Matrix(s)),
+                (matrix_sdk::SessionChange::UnknownToken { .. }, _) => eprintln!("maser: session invalid; log out and in again"),
+                _ => {}
+            }
+        }
+    });
+    Ok(client)
+}
+
+pub(crate) struct Sdk {
+    pub(crate) client: Client,
+    pub(crate) sync: SyncService,
+    pub(crate) timelines: HashMap<OwnedRoomId, Arc<Timeline>>,
+    /// The open room's live timeline: current items + the diff stream feeding them.
+    pub(crate) live: Option<(Vector<Arc<TimelineItem>>, Pin<Box<dyn Stream<Item = Vec<VectorDiff<Arc<TimelineItem>>>> + Send>>, Arc<Timeline>)>,
+    /// Replied-to events we've asked the timeline to fetch details for.
+    pub(crate) replies_fetched: HashSet<String>,
+    pub(crate) last_rooms: Vec<RoomSummary>,
+    /// Avatar URIs already requested (the results go to the view's cache).
+    pub(crate) fetched: HashSet<String>,
+    /// Member rows whose profile has been resolved (reset per member list).
+    pub(crate) profiled: HashSet<OwnedUserId>,
+    pub(crate) avatar_tx: UnboundedSender<(String, Arc<Image>)>,
+    /// The verification in progress (request, and SAS once started), for the modal's buttons.
+    pub(crate) sas: Flow,
+    pub(crate) call: Option<rtc::Call>,
+}
+
+impl Sdk {
+    pub(crate) async fn start(client: Client, avatar_tx: UnboundedSender<(String, Arc<Image>)>, ui: UiSender) -> anyhow_lite::Result<Sdk> {
+        let sas: Flow = Default::default();
+        // Our own device's cross-signing state feeds the verify modal.
+        let mut vs = client.encryption().verification_state();
+        let ui2 = ui.clone();
+        tokio::spawn(async move { loop {
+            let v = match vs.get() { VerificationState::Unknown => None, VerificationState::Verified => Some(true), VerificationState::Unverified => Some(false) };
+            if std::env::var_os("MASER_TRACE").is_some() { eprintln!("verified: t {:.3} {v:?}", t()); }
+            ui2.send(move |m| m.verified = v);
+            if vs.next().await.is_none() { break; }
+        } });
+        if std::env::var_os("MASER_TRACE").is_some() {
+            let (c, mut bs) = (client.clone(), client.encryption().backups().state_stream());
+            tokio::spawn(async move {
+                eprintln!("backup: t {:.3} {:?} recovery {:?}", t(), c.encryption().backups().state(), c.encryption().recovery().state());
+                while let Some(s) = bs.next().await { eprintln!("backup: t {:.3} {s:?}", t()); }
+            });
+            let c = client.clone();
+            tokio::spawn(async move { let mut reports = c.event_cache().subscribe_to_decryption_reports(); while let Some(r) = reports.next().await { eprintln!("redecrypt: t {:.3} {r:?}", t()); } });
+        }
+        // Another of our devices asks to verify us: accept and run the flow in the modal.
+        let (ui2, sas2) = (ui.clone(), sas.clone());
+        client.add_event_handler(move |ev: ToDeviceKeyVerificationRequestEvent, client: Client| { let (ui, sas) = (ui2.clone(), sas2.clone()); async move {
+            if std::env::var_os("MASER_TRACE").is_some() { eprintln!("verify: t {:.3} request from {} {}", t(), ev.sender, ev.content.from_device); }
+            // Off the handler: looking the request up takes the crypto lock the sync loop holds while dispatching.
+            tokio::spawn(async move {
+                if let Some(req) = client.encryption().get_verification_request(&ev.sender, &ev.content.transaction_id).await && req.is_self_verification() {
+                    ui.send(|m| m.verify = Verify::Busy("Verifying from your other device…".into()));
+                    match req.accept().await { Ok(()) => verify_flow(req, ui, sas).await, Err(e) => ui.send(move |m| m.verify = Verify::Failed(e.to_string())) }
+                }
+            });
+        } });
+        let sync = SyncService::builder(client.clone()).build().await.map_err(|e| e.to_string())?;
+        sync.start().await;
+        Ok(Sdk { client, sync, timelines: HashMap::new(), live: None, last_rooms: vec![], fetched: HashSet::new(), profiled: HashSet::new(), replies_fetched: HashSet::new(), avatar_tx, sas, call: None })
+    }
+
+    /// Fetch + decode an avatar thumbnail once; the UI gets it through `avatar_tx`.
+    /// Fetch + decode media once, downscaled to fit `max` (0 = as is); the UI gets it through `avatar_tx`.
+    pub(crate) fn fetch_media(&mut self, key: String, source: MediaSource, format: MediaFormat, max: (u32, u32)) {
+        if !self.fetched.insert(key.clone()) { return; }
+        let (media, tx) = (self.client.media(), self.avatar_tx.clone());
+        tokio::spawn(async move {
+            let Ok(bytes) = media.get_media_content(&MediaRequestParameters { source, format }, true).await else { return };
+            let Ok(mut decoded) = image::load_from_memory(&bytes) else { return };
+            if max.0 > 0 && (decoded.width() > max.0 || decoded.height() > max.1) { decoded = decoded.thumbnail(max.0, max.1); }
+            let rgba = decoded.to_rgba8();
+            let _ = tx.send((key, Arc::new(Image::from_rgba_unmultiplied([rgba.width() as usize, rgba.height() as usize], &rgba))));
+        });
+    }
+
+    pub(crate) fn fetch_avatar(&mut self, uri: Option<&OwnedMxcUri>) {
+        let Some(uri) = uri else { return };
+        if !self.fetched.insert(uri.to_string()) {
+            return;
+        }
+        let (media, uri, tx) = (self.client.media(), uri.clone(), self.avatar_tx.clone());
+        tokio::spawn(async move {
+            let req = MediaRequestParameters {
+                source: MediaSource::Plain(uri.clone()),
+                format: MediaFormat::Thumbnail(MediaThumbnailSettings::with_method(Method::Crop, 80u32.into(), 80u32.into())),
+            };
+            let Ok(bytes) = media.get_media_content(&req, true).await else { return };
+            let Ok(decoded) = image::load_from_memory(&bytes) else { return };
+            // Cover, don't squash: centre-crop to a square (servers don't always honour `crop`).
+            let s = decoded.width().min(decoded.height());
+            let mut rgba = decoded.crop_imm((decoded.width() - s) / 2, (decoded.height() - s) / 2, s, s).to_rgba8();
+            // Round it here: the layout engine doesn't clip images to border-radius.
+            let (w, h) = (rgba.width() as f32, rgba.height() as f32);
+            let (cx, cy, r) = (w / 2.0, h / 2.0, w.min(h) / 2.0);
+            for (x, y, p) in rgba.enumerate_pixels_mut() {
+                let d = ((x as f32 + 0.5 - cx).powi(2) + (y as f32 + 0.5 - cy).powi(2)).sqrt();
+                p.0[3] = (p.0[3] as f32 * (r - d + 0.5).clamp(0.0, 1.0)) as u8;
+            }
+            let img = Image::from_rgba_unmultiplied([rgba.width() as usize, rgba.height() as usize], &rgba);
+            let _ = tx.send((uri.to_string(), Arc::new(img)));
+        });
+    }
+
+    pub(crate) async fn timeline(&mut self, id: &OwnedRoomId) -> Option<Arc<Timeline>> {
+        if let Some(t) = self.timelines.get(id) {
+            return Some(t.clone());
+        }
+        let room: Room = self.client.get_room(id)?;
+        let t = Arc::new(room.timeline().await.ok()?);
+        // Fetch some history when a room is first opened.
+        let _ = t.paginate_backwards(20).await;
+        self.timelines.insert(id.clone(), t.clone());
+        Some(t)
+    }
+
+    pub(crate) fn rooms(&mut self) -> Vec<RoomSummary> {
+        let mut rooms: Vec<RoomSummary> = self.client.joined_rooms().into_iter().filter(|r| !r.is_space()).map(|r| {
+            let latest = matrix_sdk::BaseRoom::latest_event(&r); // the sync one, not Room::latest_event().await
+            let preview = match &latest {
+                LatestEventValue::Remote(ev) => ev.raw().get_field::<serde_json::Value>("content").ok().flatten()
+                    .and_then(|c| c.get("body")?.as_str().map(|s| s.chars().take(80).collect())),
+                _ => None,
+            };
+            let ts: u64 = latest.timestamp().map(|t| t.0.into()).unwrap_or(0);
+            RoomSummary {
+                id: r.room_id().to_owned(),
+                name: r.cached_display_name().map(|n| n.to_string()).unwrap_or_else(|| r.room_id().to_string()),
+                avatar: r.avatar_url(),
+                alias: r.canonical_alias().map(|a| a.to_string()),
+                unread: r.num_unread_messages(),
+                preview,
+                members: r.joined_members_count(),
+                ts: ts.max(r.recency_stamp().map(u64::from).unwrap_or(0)),
+            }
+        }).collect();
+        rooms.sort_by(|a, b| b.ts.cmp(&a.ts).then_with(|| a.id.cmp(&b.id)));
+        for r in &rooms {
+            self.fetch_avatar(r.avatar.as_ref());
+        }
+        rooms
+    }
+
+    pub(crate) fn items(&mut self) -> Vec<Item> {
+        use matrix_sdk::ruma::events::room::message::{MessageFormat, MessageType};
+        use matrix_sdk_ui::timeline::{AnyOtherStateEventContentChange as S, MembershipChange as M, TimelineItemContent as C};
+        let me = self.client.user_id().map(|u| u.to_owned());
+        let Some((items, _, tl)) = &self.live else { return vec![] };
+        let tl = tl.clone();
+        let mut to_fetch: Vec<matrix_sdk::ruma::OwnedEventId> = Vec::new();
+        let mut thumbs: Vec<(String, MediaSource, MediaFormat)> = Vec::new();
+        // Thumbnail: the sender's one for encrypted media (servers can't make one), else a server scale.
+        let mut media = |source: &MediaSource, tsrc: Option<&MediaSource>, blurhash: Option<&String>, w: Option<matrix_sdk::ruma::UInt>, h: Option<matrix_sdk::ruma::UInt>, video: bool, body: &str, filename: Option<&String>| {
+            let key = match source { MediaSource::Plain(u) => u.to_string(), MediaSource::Encrypted(f) => f.url.to_string() };
+            let fmt = MediaFormat::Thumbnail(MediaThumbnailSettings::with_method(Method::Scale, 800u32.into(), 600u32.into()));
+            match (source, tsrc) {
+                (_, Some(t @ MediaSource::Encrypted(_))) => thumbs.push((format!("t:{key}"), t.clone(), MediaFormat::File)),
+                (_, Some(t)) => thumbs.push((format!("t:{key}"), t.clone(), fmt)),
+                (MediaSource::Plain(_), None) if !video => thumbs.push((format!("t:{key}"), source.clone(), fmt)),
+                (MediaSource::Encrypted(_), None) if !video => thumbs.push((format!("t:{key}"), source.clone(), MediaFormat::File)),
+                _ => {}
+            }
+            let caption = filename.filter(|f| *f != body).map(|_| body.to_owned());
+            Media { key, source: source.clone(), blurhash: blurhash.cloned(), w: w.map(u64::from).unwrap_or(0) as u32, h: h.map(u64::from).unwrap_or(0) as u32, video, caption, name: filename.cloned().unwrap_or_else(|| body.to_owned()) }
+        };
+        let out: Vec<Item> = items.iter().filter_map(|i| {
+            let e = i.as_event()?;
+            let profile = match e.sender_profile() { TimelineDetails::Ready(p) => Some(p), _ => None };
+            let sender = profile.and_then(|p| p.display_name.clone()).unwrap_or_else(|| e.sender().localpart().to_owned());
+            let kind = match e.content() {
+                // A live share: one item per beacon_info, the beacons aggregate onto it.
+                C::MsgLike(ml) if let matrix_sdk_ui::timeline::MsgLikeKind::LiveLocation(s) = &ml.kind => {
+                    let live = s.is_live();
+                    let loc = s.latest_location().and_then(|l| geo(l.geo_uri())).map(|(lat, lon)| Loc { lat, lon, live: Some(live) });
+                    let body = match (live, s.latest_location()) {
+                        (true, Some(l)) => format!("Live location, updated {}", clock(l.ts().0.into())),
+                        (true, None) => "Live location: waiting for the first update".to_owned(),
+                        (false, _) => "Live location ended".to_owned(),
+                    };
+                    Kind::Msg { body, html: None, media: None, loc, emote: false }
+                }
+                C::MsgLike(_) => match e.content().as_message() {
+                    Some(m) => {
+                        let formatted = match m.msgtype() {
+                            MessageType::Text(t) => t.formatted.as_ref(),
+                            MessageType::Notice(t) => t.formatted.as_ref(),
+                            MessageType::Emote(t) => t.formatted.as_ref(),
+                            _ => None,
+                        };
+                        let att = match m.msgtype() {
+                            MessageType::Image(c) => { let i = c.info.as_deref(); Some(media(&c.source, i.and_then(|i| i.thumbnail_source.as_ref()), i.and_then(|i| i.blurhash.as_ref()), i.and_then(|i| i.width), i.and_then(|i| i.height), false, &c.body, c.filename.as_ref())) }
+                            MessageType::Video(c) => { let i = c.info.as_deref(); Some(media(&c.source, i.and_then(|i| i.thumbnail_source.as_ref()), i.and_then(|i| i.blurhash.as_ref()), i.and_then(|i| i.width), i.and_then(|i| i.height), true, &c.body, c.filename.as_ref())) }
+                            _ => None,
+                        };
+                        let loc = match m.msgtype() {
+                            MessageType::Location(l) => geo(&l.geo_uri).map(|(lat, lon)| Loc { lat, lon, live: None }),
+                            _ => None,
+                        };
+                        // A location's body is the geo URI or a description; show only the latter.
+                        let body = match m.msgtype() {
+                            MessageType::Location(l) => l.location.as_ref().and_then(|c| c.description.clone()).or_else(|| Some(l.body.clone()).filter(|b| !b.starts_with("geo:") && b != "Location")).unwrap_or_default(),
+                            _ => strip_reply_fallback(m.body()),
+                        };
+                        Kind::Msg { body, html: formatted.filter(|f| f.format == MessageFormat::Html).map(|f| f.body.clone()), media: att, loc, emote: matches!(m.msgtype(), MessageType::Emote(_)) }
+                    }
+                    None => Kind::Msg { body: e.content().as_unable_to_decrypt().map(|_| "🔒 Unable to decrypt".to_owned())?, html: None, media: None, loc: None, emote: false },
+                },
+                C::MembershipChange(m) => {
+                    let who = m.display_name().unwrap_or_else(|| m.user_id().localpart().to_owned());
+                    Kind::State(match m.change() {
+                        Some(M::Joined) => format!("{who} joined the room"),
+                        Some(M::Left) => format!("{who} left the room"),
+                        Some(M::Invited) => format!("{sender} invited {who}"),
+                        Some(M::Banned) | Some(M::KickedAndBanned) => format!("{sender} banned {who}"),
+                        Some(M::Unbanned) => format!("{sender} unbanned {who}"),
+                        Some(M::Kicked) => format!("{sender} removed {who}"),
+                        Some(M::InvitationAccepted) => format!("{who} accepted the invitation"),
+                        Some(M::InvitationRejected) => format!("{who} rejected the invitation"),
+                        Some(M::InvitationRevoked) => format!("{sender} withdrew {who}'s invitation"),
+                        Some(M::Knocked) => format!("{who} knocked"),
+                        _ => format!("{who}'s membership changed"),
+                    })
+                }
+                C::ProfileChange(p) => Kind::State(match (p.displayname_change().is_some(), p.avatar_url_change().is_some()) {
+                    (true, _) => format!("{sender} changed their display name"),
+                    (_, true) => format!("{sender} changed their avatar"),
+                    _ => format!("{sender} changed their profile"),
+                }),
+                C::OtherState(o) => Kind::State(match o.content() {
+                    S::RoomCreate(_) => format!("{sender} created the room"),
+                    S::RoomName(_) => format!("{sender} changed the room name"),
+                    S::RoomTopic(_) => format!("{sender} changed the topic"),
+                    S::RoomAvatar(_) => format!("{sender} changed the room avatar"),
+                    S::RoomEncryption(_) => format!("{sender} enabled encryption"),
+                    S::RoomJoinRules(_) => format!("{sender} changed who can join"),
+                    S::RoomHistoryVisibility(_) => format!("{sender} changed history visibility"),
+                    S::RoomPowerLevels(_) => format!("{sender} changed power levels"),
+                    S::RoomCanonicalAlias(_) => format!("{sender} changed the room address"),
+                    S::RoomPinnedEvents(_) => format!("{sender} changed pinned messages"),
+                    S::RoomTombstone(_) => format!("{sender} upgraded the room"),
+                    _ => format!("{sender} changed {}", o.content().event_type()),
+                }),
+                _ => return None,
+            };
+            Some(Item {
+                id: match e.identifier() {
+                    TimelineEventItemId::EventId(id) => id.to_string(),
+                    TimelineEventItemId::TransactionId(id) => id.to_string(),
+                },
+                sender_id: e.sender().to_string(),
+                sender, avatar: profile.and_then(|p| p.avatar_url.clone()),
+                reply: e.content().in_reply_to().map(|r| match &r.event {
+                    TimelineDetails::Ready(ev) => {
+                        let who = match &ev.sender_profile { TimelineDetails::Ready(p) => p.display_name.clone(), _ => None }.unwrap_or_else(|| ev.sender.localpart().to_owned());
+                        let what = ev.content.as_message().map(|m| strip_reply_fallback(m.body())).unwrap_or_else(|| "…".to_owned());
+                        (who, what)
+                    }
+                    // fetch_details_for_event takes the *reply* item's id, not the parent's
+                    _ => { to_fetch.extend(e.event_id().map(|id| id.to_owned())); (String::new(), "…".to_owned()) }
+                }),
+                kind,
+                reactions: e.reactions().iter().map(|(k, by)| (k.clone(), by.len(), me.as_ref().is_some_and(|m| by.contains_key(m)))).collect(),
+                ts: e.timestamp().0.into(), own: e.is_own(), local: e.is_local_echo(),
+            })
+        }).collect();
+        for i in &out {
+            self.fetch_avatar(i.avatar.as_ref());
+        }
+        for (key, src, fmt) in thumbs { self.fetch_media(key, src, fmt, (800, 600)); }
+        for id in to_fetch {
+            if self.replies_fetched.insert(id.to_string()) {
+                let tl = tl.clone();
+                tokio::spawn(async move { let _ = tl.fetch_details_for_event(&id).await; });
+            }
+        }
+        out
+    }
+
+    pub(crate) fn push_items(&mut self, ui: &UiSender) {
+        let items = self.items();
+        ui.send(move |m| { m.set_items(items); });
+    }
+}
+
+/// The room topic as (plain, html): MSC3765 `m.topic` blocks carry a text/html version.
+pub(crate) async fn room_topic(room: &Room) -> Option<(String, Option<String>)> {
+    let plain = room.topic()?;
+    let html = match room.get_state_event_static::<RoomTopicEventContent>().await {
+        Ok(Some(RawSyncOrStrippedState::Sync(raw))) => match raw.deserialize() {
+            Ok(SyncStateEvent::Original(ev)) => ev.content.topic_block.text.find_html().map(str::to_owned),
+            _ => None,
+        },
+        _ => None,
+    };
+    Some((plain, html))
+}
+
+pub(crate) fn save_session(file: &std::path::Path, client: &Client, saved: Saved) {
+    if let Ok(bytes) = serde_json::to_vec(&(client.homeserver().to_string(), saved)) {
+        let _ = std::fs::write(file, bytes);
+    }
+}
+
+/// OIDC authorization-code login: register as a native app with a loopback
+/// redirect, open the browser, catch the one redirect request, finish login.
+pub(crate) async fn oidc_login(client: &Client) -> anyhow_lite::Result<()> {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.map_err(|e| e.to_string())?;
+    let redirect = Url::parse(&format!("http://127.0.0.1:{}/", listener.local_addr().map_err(|e| e.to_string())?.port())).map_err(|e| e.to_string())?;
+    let metadata = ClientMetadata {
+        client_name: Some(Localized::new("maser".to_owned(), [])),
+        ..ClientMetadata::new(
+            ApplicationType::Native,
+            vec![OAuthGrantType::AuthorizationCode { redirect_uris: vec![redirect.clone()] }],
+            Localized::new(Url::parse("https://github.com/element-hq/maser").unwrap(), None),
+        )
+    };
+    let registration = ClientRegistrationData { metadata: Raw::new(&metadata).map_err(|e| e.to_string())?, static_registrations: None };
+    let oauth = client.oauth();
+    let data = oauth.login(redirect.clone(), None, Some(registration), None).build().await.map_err(|e| e.to_string())?;
+    eprintln!("maser: opening {}", data.url);
+    match std::env::var("BROWSER") { // BROWSER=true for tests
+        Ok(browser) => { let _ = std::process::Command::new(browser).arg(data.url.as_str()).spawn(); }
+        Err(_) => open_external(data.url.as_str()),
+    }
+    // One HTTP request: "GET /?code=...&state=... HTTP/1.1".
+    let (mut sock, _) = listener.accept().await.map_err(|e| e.to_string())?;
+    let mut buf = vec![0u8; 8192];
+    let n = tokio::io::AsyncReadExt::read(&mut sock, &mut buf).await.map_err(|e| e.to_string())?;
+    let path = String::from_utf8_lossy(&buf[..n]).split_whitespace().nth(1).unwrap_or("/").to_owned();
+    let _ = tokio::io::AsyncWriteExt::write_all(&mut sock, b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nConnection: close\r\n\r\n<p>Logged in to maser, you can close this tab.</p>").await;
+    let url = redirect.join(&path).map_err(|e| e.to_string())?;
+    oauth.finish_login(UrlOrQuery::Url(url)).await.map_err(|e| e.to_string())
+}
+
+/// Hand a URL or file path to the platform's default handler (browser, viewer).
+pub(crate) fn open_external(target: &str) {
+    // Windows: rundll32 rather than `cmd /C start`, whose parser mangles `&` in query strings.
+    let (cmd, args): (&str, &[&str]) = if cfg!(target_os = "macos") { ("open", &[]) }
+        else if cfg!(windows) { ("rundll32", &["url.dll,FileProtocolHandler"]) }
+        else { ("xdg-open", &[]) };
+    let _ = std::process::Command::new(cmd).args(args).arg(target).spawn();
+}
+
+/// Drive one verification request to its end, mirroring it into the modal. The side that did
+/// not send the request starts SAS once both are ready (what Element does too). Current state
+/// first: the change streams only carry later transitions, and accepting moves us to Ready at once.
+pub(crate) async fn verify_flow(req: VerificationRequest, ui: UiSender, slot: Flow) {
+    *slot.lock().unwrap() = (Some(req.clone()), None);
+    let set = |v: Verify| { if std::env::var_os("MASER_TRACE").is_some() { eprintln!("verify: t {:.3} {}", t(), match &v { Verify::Idle => "idle", Verify::Busy(_) => "busy", Verify::Emoji(_) => "emoji", Verify::Done => "done", Verify::Failed(e) => e }); } ui.send(move |m| m.verify = v) };
+    let mut states = req.changes();
+    let mut st = req.state();
+    let mut started = false;
+    let trace = std::env::var_os("MASER_TRACE").is_some();
+    loop {
+        if trace { eprintln!("verify: t {:.3} request state {} (we started {})", t(), match &st { VerificationRequestState::Created { .. } => "created", VerificationRequestState::Requested { .. } => "requested", VerificationRequestState::Ready { .. } => "ready", VerificationRequestState::Transitioned { .. } => "transitioned", VerificationRequestState::Done => "done", VerificationRequestState::Cancelled(_) => "cancelled" }, req.we_started()); }
+        match st {
+            VerificationRequestState::Ready { .. } => if !req.we_started() && !started {
+                started = true;
+                match req.start_sas().await {
+                    Ok(Some(_)) => {}
+                    Ok(None) => { if trace { eprintln!("verify: t {:.3} start_sas: nothing started", t()); } }
+                    Err(e) => { set(Verify::Failed(e.to_string())); return; }
+                }
+            },
+            VerificationRequestState::Transitioned { verification: Verification::SasV1(sas) } => {
+                slot.lock().unwrap().1 = Some(sas.clone());
+                let mut states = sas.changes();
+                let mut st = sas.state();
+                loop {
+                    if trace { eprintln!("verify: t {:.3} sas state {}", t(), match &st { SasState::Created { .. } => "created", SasState::Started { .. } => "started", SasState::Accepted { .. } => "accepted", SasState::KeysExchanged { .. } => "keys exchanged", SasState::Confirmed => "confirmed", SasState::Done { .. } => "done", SasState::Cancelled(_) => "cancelled" }); }
+                    match st {
+                        // The other side started SAS (`we_started` on a SAS is about the request, not this).
+                        SasState::Started { .. } => if let Err(e) = sas.accept().await { set(Verify::Failed(e.to_string())); return; },
+                        SasState::KeysExchanged { emojis: Some(e), .. } => set(Verify::Emoji(e.emojis.iter().map(|e| (e.symbol, e.description)).collect())),
+                        SasState::KeysExchanged { emojis: None, .. } => { let _ = sas.cancel().await; set(Verify::Failed("The other device doesn't support emoji verification.".into())); return; }
+                        SasState::Done { .. } => { set(Verify::Done); return; }
+                        SasState::Cancelled(c) => { set(Verify::Failed(format!("Cancelled: {}", c.reason()))); return; }
+                        _ => {}
+                    }
+                    st = match states.next().await { Some(s) => s, None => return };
+                }
+            }
+            VerificationRequestState::Transitioned { .. } => { let _ = req.cancel().await; set(Verify::Failed("Only emoji verification is supported.".into())); return; }
+            VerificationRequestState::Done => { set(Verify::Done); return; }
+            VerificationRequestState::Cancelled(c) => { set(Verify::Failed(format!("Cancelled: {}", c.reason()))); return; }
+            _ => {}
+        }
+        st = match states.next().await { Some(s) => s, None => return };
+    }
+}

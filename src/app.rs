@@ -1,0 +1,204 @@
+//! The app state's core operations and the per-frame entry point (with the smoke-test hooks).
+
+use super::*;
+
+impl Maser {
+    pub(crate) fn fresh(tx: UnboundedSender<Cmd>, rx: std::sync::mpsc::Receiver<Box<dyn FnOnce(&mut Maser) + Send>>) -> Maser {
+        Maser {
+            tx, rx, logged_in: false, restoring: data_dir().join("session.json").exists(),
+            restore_room: std::fs::read_to_string(data_dir().join("last_room")).ok().and_then(|s| s.trim().parse().ok()), layout: Persisted::default(), seen: Persisted::default(), layout_dirty: None, probed: None, verified: None, verify: Verify::Idle, recovery_key: String::new(), verify_later: false, hairline: 0.0, hs: std::env::var("MASER_HS").unwrap_or_default(), status: String::new(), user: String::new(), pass: String::new(),
+            rooms: vec![], selected: None, items: vec![], draft: String::new(), images: HashMap::new(), textures: HashMap::new(), lightbox: None, tiles: None, map_mem: walkers::MapMemory::default(), inject_scroll: None, pad: 0.0, icons: HashMap::new(), member_filter: String::new(), switcher: None, call: None, call_frames: HashMap::new(), call_tex: HashMap::new(), call_tile_h: HashMap::new(), geo: None,
+            topic: None, topic_open: false, panel: Panel::None, members: vec![], shown: WINDOW, rescroll: 0, last: None, anchor: None,
+            set_offset: None, last_off: 0.0, paginating: false, at_start: false, shot: None, shot_n: 0,
+        }
+    }
+
+    pub(crate) fn send(&self, cmd: Cmd) {
+        let _ = self.tx.send(cmd);
+    }
+
+    pub(crate) fn paginate(&mut self) {
+        if let (Some(id), false, false) = (&self.selected, self.paginating, self.at_start) {
+            self.paginating = true;
+            self.send(Cmd::Paginate(id.clone()));
+        }
+    }
+
+    /// New timeline snapshot. Busy rooms' recent events are mostly joins/leaves we don't
+    /// show, so keep paginating until there is a screenful of messages.
+    pub(crate) fn set_items(&mut self, items: Vec<Item>) {
+        self.shown += items.len().saturating_sub(self.items.len());
+        self.items = items;
+        if self.items.iter().filter(|i| matches!(i.kind, Kind::Msg { .. })).count() < 15 {
+            self.paginate();
+        }
+    }
+
+    /// Write `~/.maser/layout` when the window or panels change (after they have been still for 0.5 s).
+    pub(crate) fn persist(&mut self, ctx: &egui::Context) {
+        // Outer position (what `with_position` takes) and inner size (what `with_inner_size` takes).
+        self.layout.win = ctx.input(|i| i.viewport().outer_rect.zip(i.viewport().inner_rect)).map(|(o, r)| [o.min.x, o.min.y, r.width(), r.height()]).or(self.layout.win);
+        self.layout.panel = match &self.panel { Panel::None => None, Panel::Members => Some("members".into()), Panel::Member(m) => Some(format!("member:{}", m.id)) };
+        if self.layout != self.seen {
+            if std::env::var_os("MASER_TRACE").is_some() { eprintln!("layout: {:?} {:?} -> {:?}", ctx.input(|i| i.viewport().outer_rect), ctx.input(|i| i.viewport().inner_rect), self.layout); }
+            self.seen = self.layout.clone(); self.layout_dirty = Some(std::time::Instant::now());
+        }
+        if let Some(t) = self.layout_dirty {
+            if t.elapsed().as_millis() > 500 {
+                self.layout_dirty = None;
+                if let Ok(json) = serde_json::to_vec(&self.layout) { let _ = std::fs::write(data_dir().join("layout"), json); }
+            } else {
+                ctx.request_repaint_after(Duration::from_millis(550));
+            }
+        }
+    }
+
+    pub(crate) fn open(&mut self, id: OwnedRoomId) {
+        if self.selected.as_ref() == Some(&id) { return; } // re-opening would blank the room for a frame
+        let _ = std::fs::write(data_dir().join("last_room"), id.as_str());
+        self.selected = Some(id.clone());
+        self.items.clear();
+        self.topic = None;
+        self.topic_open = false;
+        self.members.clear();
+        self.member_filter.clear();
+        self.shown = WINDOW;
+        if self.panel != Panel::None { self.panel = Panel::Members; self.send(Cmd::Members(id.clone())); }
+        self.rescroll = 3;
+        self.pad = 0.0;
+        self.at_start = false;
+        self.paginating = false;
+        self.send(Cmd::Open(id));
+    }
+
+    pub(crate) fn send_draft(&mut self) {
+        if let (Some(id), false) = (&self.selected, self.draft.trim().is_empty()) {
+            let body = std::mem::take(&mut self.draft);
+            self.rescroll = 3;
+            self.send(Cmd::Send(id.clone(), body));
+        }
+    }
+}
+
+impl eframe::App for Maser {
+    /// Leave a live call before the process goes, so the SFU session is closed and the
+    /// membership left now (not at the idle timeout or the dead man's switch).
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        if self.call.as_ref().is_some_and(|c| !c.ended) {
+            let (ack, done) = std::sync::mpsc::channel();
+            self.send(Cmd::Quit(ack));
+            let _ = done.recv_timeout(Duration::from_secs(4));
+        }
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        let ctx = &ctx;
+        // Only on the first pass: a snapshot landing between passes would need yet another re-run.
+        if ui.ctx().current_pass_index() == 0 { while let Ok(f) = self.rx.try_recv() { f(self); } }
+        let room = self.selected.as_ref().and_then(|id| self.rooms.iter().find(|r| &r.id == id));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Title(room.map_or_else(|| "maser".to_owned(), |r| format!("{} — maser", r.name))));
+        if self.logged_in {
+            // Smoke test hooks: MASER_OPEN=<room name substring>, MASER_PANEL=members.
+            if self.selected.is_none() && let Ok(want) = std::env::var("MASER_OPEN") && let Some(r) = self.rooms.iter().find(|r| r.name.contains(&want)) {
+                let id = r.id.clone();
+                self.open(id.clone());
+                if std::env::var("MASER_PANEL").is_ok() { self.panel = Panel::Members; self.send(Cmd::Members(id)); }
+            }
+            // Relaunch lands in the room that was open last.
+            if self.selected.is_none() && let Some(id) = self.restore_room.clone() && self.rooms.iter().any(|r| r.id == id) {
+                let saved = self.panel.clone();
+                self.open(id.clone());
+                // `open` resets a profile to the member list; the saved one comes back and resolves.
+                if let Panel::Member(m) = saved {
+                    if let Ok(uid) = m.id.parse::<OwnedUserId>() { self.send(Cmd::Profile(id, uid)); }
+                    self.panel = Panel::Member(m);
+                }
+            }
+            if !self.rooms.is_empty() { self.restore_room = None; }
+            if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::K)) {
+                self.switcher = if self.switcher.is_some() { None } else { Some((String::new(), 0)) };
+            }
+            if self.switcher.is_none() && let Ok(q) = std::env::var("MASER_SWITCHER") { self.switcher = Some((q, 0)); unsafe { std::env::remove_var("MASER_SWITCHER") }; }
+            // Smoke test: MASER_KEYS="down up enter wait:30 wheel:400" injects one step per frame once a
+            // room is open and settled (wheel scrolls the timeline up by logical px).
+            if self.rescroll == 0 && (!self.items.is_empty() || (self.selected.is_none() && self.restore_room.is_none())) && let Ok(keys) = std::env::var("MASER_KEYS") {
+                ctx.request_repaint(); // steps are per frame; an idle app paints none
+                let (k, rest) = keys.trim().split_once(' ').unwrap_or((keys.trim(), ""));
+                if std::env::var_os("MASER_TRACE").is_some() && !k.starts_with("wait") && !k.starts_with("until") && !(k.starts_with("sas") && !matches!(self.verify, Verify::Emoji(_))) { eprintln!("hook: t {:.3} {k}", t()); }
+                let m = egui::Modifiers::NONE;
+                let mut next = rest.to_owned();
+                // (Nothing here may take another context lock while inside `input_mut`.)
+                match k.split_once(':') {
+                    Some(("wait", n)) => if let Some(n) = n.parse::<u32>().ok().filter(|n| *n > 1) { next = format!("wait:{} {rest}", n - 1); },
+                    // sleep:<secs> pauses by the clock (wait counts frames, which run at any rate).
+                    Some(("sleep", secs)) => next = format!("until:{} {rest}", t() + secs.parse::<f64>().unwrap_or(0.0)),
+                    Some(("until", d)) => if t() < d.parse().unwrap_or(0.0) { next = keys.trim().to_owned(); ctx.request_repaint_after(Duration::from_millis(50)); },
+                    Some(("wheel", d)) => self.inject_scroll = d.parse().ok(),
+                    Some(("open", n)) => if let Some(r) = self.rooms.iter().find(|r| r.name.starts_with(n)) { let id = r.id.clone(); self.open(id); },
+                    // Verification hooks: recover:<key with _ for spaces>, verify, sas:yes|no, bootstrap:<password>.
+                    Some(("recover", key)) => { self.verify = Verify::Busy("Recovering…".into()); self.send(Cmd::Recover(key.replace('_', " "))); },
+                    // Waits for the emoji to be on screen, so the step can't fire too early.
+                    Some(("sas", yn)) => if matches!(self.verify, Verify::Emoji(_)) { self.send(Cmd::Sas(yn == "yes")); } else { next = keys.trim().to_owned(); },
+                    Some(("bootstrap", pw)) => self.send(Cmd::Bootstrap(pw.to_owned())),
+                    Some(("say", text)) => { self.draft = text.replace('_', " "); self.send_draft(); },
+                    // Attachments: attach:<path> sends a file; pick opens the location picker.
+                    Some(("attach", path)) => if let Some(id) = self.selected.clone() { self.upload(id, path.into()); },
+                    None if k == "upload" => self.send_upload(),
+                    Some(("loc", ll)) => if let Some(id) = self.selected.clone() && let Some((lat, lon)) = ll.split_once(',') { self.send(Cmd::Location(id, lat.parse().unwrap_or(0.0), lon.parse().unwrap_or(0.0))); },
+                    None if k == "pick" => self.pick(51.5074, -0.1278),
+                    None if k == "call" => if let Some(id) = self.selected.clone() { self.call(id); },
+                    None if k == "hangup" => self.send(Cmd::Hangup),
+                    // As closing the window does.
+                    None if k == "quit" => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+                    None if k == "video" => { let m = !self.call.as_ref().is_some_and(|c| c.video_muted); if let Some(c) = &mut self.call { c.video_muted = m; } self.send(Cmd::Video(m)); },
+                    None if k == "mute" => { let m = !self.call.as_ref().is_some_and(|c| c.muted); if let Some(c) = &mut self.call { c.muted = m; } self.send(Cmd::Mute(m)); },
+                    None if k == "map" => if let Some(i) = self.items.iter().rev().find(|i| matches!(&i.kind, Kind::Msg { loc: Some(_), .. })) { self.lightbox = Some(Lightbox::Map(i.id.clone())); },
+                    // Right panel width, as a separator drag would set it: the timeline rewraps.
+                    Some(("right", w)) => if let Some(mut st) = egui::PanelState::load(ctx, ui.scope_id().with("right")) && let Ok(w) = w.parse::<f32>() {
+                        st.outer_rect.min.x = st.outer_rect.max.x - w;
+                        ctx.data_mut(|d| d.insert_persisted(ui.scope_id().with("right"), st));
+                    },
+                    Some(("size", wh)) => if let Some((w, h)) = wh.split_once(',') { ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(Vec2::new(w.parse().unwrap_or(900.0), h.parse().unwrap_or(600.0)))); },
+                    None if k == "verify" => { self.verify = Verify::Busy("Waiting for your other device…".into()); self.send(Cmd::Verify); },
+                    _ => {
+                        let key = match k { "down" => egui::Key::ArrowDown, "up" => egui::Key::ArrowUp, "esc" => egui::Key::Escape, _ => egui::Key::Enter };
+                        ctx.input_mut(|i| i.events.push(egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: m }));
+                    }
+                }
+                unsafe { if next.trim().is_empty() { std::env::remove_var("MASER_KEYS") } else { std::env::set_var("MASER_KEYS", next.trim()) } };
+                ctx.request_repaint();
+            }
+            // Drag and drop onto the window: the first file goes to the open room's upload preview.
+            let (dropped, hovering) = ctx.input(|i| (i.raw.dropped_files.first().map(|f| f.path().to_path_buf()), !i.raw.hovered_files.is_empty()));
+            if let Some(path) = dropped && let Some(id) = self.selected.clone() { self.upload(id, path); }
+            self.main(ui);
+            if hovering && self.selected.is_some() { ui.painter().rect_stroke(ctx.content_rect().shrink(2.0), 6.0, Stroke::new(3.0, c(ACCENT)), egui::StrokeKind::Inside); }
+            self.lightbox(ctx);
+            self.switcher(ctx);
+            self.verify_modal(ctx);
+        } else if self.restoring {
+            self.main(ui); // empty skeleton in the saved layout
+        } else {
+            egui::CentralPanel::default().show(ui, |ui| self.login(ui));
+        }
+        self.persist(ctx);
+        if let Some((path, t0, wait)) = &self.shot {
+            ctx.request_repaint_after(std::time::Duration::from_millis(50));
+            if t0.elapsed().as_secs_f64() > *wait {
+                // MASER_SHOTS=n: a series `path.1.png … path.n.png` 100 ms apart, then exit.
+                let series: u32 = std::env::var("MASER_SHOTS").ok().and_then(|n| n.parse().ok()).unwrap_or(1);
+                let n = self.shot_n + 1;
+                self.shot_n = n;
+                let file = if series > 1 { format!("{path}.{n}.png") } else { path.clone() };
+                self.shot = if n < series { Some((path.clone(), std::time::Instant::now(), 0.1)) } else { None };
+                ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::ScreenshotCallback::new(move |img| {
+                    let [w, h] = img.size;
+                    let _ = image::RgbaImage::from_raw(w as u32, h as u32, img.as_raw().to_vec()).map(|im| im.save(file));
+                    if n >= series { std::process::exit(0); }
+                })));
+            }
+            ctx.request_repaint_after(Duration::from_millis(200));
+        }
+    }
+}
