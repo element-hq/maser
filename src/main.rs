@@ -386,8 +386,8 @@ impl Maser {
                 let pw = ui.add(TextEdit::singleline(&mut self.pass).margin(egui::Margin::symmetric(8, 6)).hint_text("Password").password(true).desired_width(f32::INFINITY));
                 if (pw.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))) || ui.button("Log in").clicked() { self.password_login(); }
             }
-            ui.add_space(4.0);
-            if ui.button(if oidc { "Log in" } else { "Log in with browser" }).clicked() {
+            // Browser (OAuth) login only where the server reported it: elsewhere it can only fail.
+            if oidc && ui.button("Log in").clicked() {
                 self.status = "Continue in your browser…".into();
                 self.send(Cmd::Oidc { hs: self.hs() });
             }

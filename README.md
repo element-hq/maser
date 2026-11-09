@@ -92,7 +92,8 @@ frame is written as a binary PPM (`sips -s format png out.ppm --out out.png`).
 ## Branch `egui`
 
 Login page: once a homeserver is typed (or at first paint for the default) the SDK thread
-probes it for OAuth 2.0 auth metadata; if it has it, only the browser login is offered.
+probes it for OAuth 2.0 auth metadata: with it, only the browser login is offered; without
+it, only username and password.
 `MASER_HS=<url>` prefills the field for smoke tests. Same SDK thread, commands and snapshots; the view is eframe 0.37 (glow backend,
 accesskit, system fonts) instead of blenderui. What it buys: selectable text
 everywhere, native draggable scrollbars, resizable side panels, colour emoji via
