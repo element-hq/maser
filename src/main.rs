@@ -2101,7 +2101,6 @@ async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                     if !encrypted {
                         ui.send(|m| m.call = Some(rtc::CallState { status: "Calls need an encrypted room".into(), ended: true, ..Default::default() }));
                     } else {
-                        let sfu = std::env::var("MASER_SFU").unwrap_or_else(|_| "127.0.0.1:4433".into());
                         let ui2 = ui.clone();
                         s.call = Some(rtc::start(s.client.clone(), id.to_string(), sfu, Arc::new(move |up| match up {
                             rtc::Up::State(state) => ui2.send(move |m| { if state.ended { m.call_frames.clear(); } m.call = Some(state); }),
