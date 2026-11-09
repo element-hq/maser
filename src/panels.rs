@@ -24,6 +24,8 @@ impl Maser {
                 "members" => include_bytes!("../assets/icons/user-profile.png"),
                 "video-call" => include_bytes!("../assets/icons/video-call.png"),
                 "plus" => include_bytes!("../assets/icons/plus.png"),
+                "chevron-down" => include_bytes!("../assets/icons/chevron-down.png"),
+                "chevron-right" => include_bytes!("../assets/icons/chevron-right.png"),
                 "explore" => include_bytes!("../assets/icons/explore.png"),
                 "settings" => include_bytes!("../assets/icons/settings.png"),
                 "user-add" => include_bytes!("../assets/icons/user-add.png"),
@@ -196,62 +198,7 @@ impl Maser {
     pub(crate) fn main(&mut self, ui: &mut egui::Ui) {
         let right = if self.panel == Panel::None { 0.0 } else { self.layout.right.unwrap_or(260.0) };
         let left_max = (ui.available_width() - right - Self::CENTRE_MIN).max(200.0);
-        let left = egui::Panel::left("rooms").default_size(self.layout.left.unwrap_or(300.0)).min_size(200.0).max_size(left_max).show(ui, |ui| {
-            // ponytail: "All chats" until spaces exist; then the selected space's avatar and name.
-            Self::header(ui, |ui| {
-                ui.label(bold("All chats").size(16.0));
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    let plus = self.icon_button(ui, "plus").on_hover_text("New chat or room");
-                    egui::Popup::menu(&plus).show(|ui| {
-                        if ui.button("Start a chat").clicked() { self.show_dialog(Dialog::Dm(Picker::default())); }
-                        if ui.button("Create a room").clicked() { self.show_dialog(Dialog::Create(RoomForm::default(), Picker::default())); }
-                    });
-                    if self.icon_button(ui, "explore").on_hover_text("Explore rooms").clicked() { self.show_dialog(Dialog::Directory(String::new(), None)); }
-                });
-            });
-            egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-                ui.add_space(8.0);
-                let rooms = self.rooms.clone();
-                for r in &rooms {
-                    let sel = self.selected.as_ref() == Some(&r.id);
-                    // Background goes in a placeholder shape and is sized from the row's final rect:
-                    // `max_rect` inside a scroll area is everything below, not the row.
-                    let bg = ui.painter().add(egui::Shape::Noop);
-                    let resp = ui.scope_builder(egui::UiBuilder::new().sense(Sense::click()), |ui| {
-                        // Fixed-height row (a nested layout would otherwise take the whole scroll area);
-                        // badge first (right to left) so the text column truncates to what is left.
-                        ui.allocate_ui_with_layout(Vec2::new(ui.available_width() - 8.0, 40.0), Layout::right_to_left(Align::Center), |ui| {
-                            // Right column: when the previewed message was sent, over the unread badge.
-                            let when = ui.painter().layout_no_wrap(if r.at > 0 { brief(r.at) } else { String::new() }, FontId::proportional(11.0), c(TEXT_SECONDARY));
-                            let count = ui.painter().layout_no_wrap(if r.unread > 0 { r.unread.to_string() } else { String::new() }, FontId::proportional(11.0), Color32::WHITE);
-                            let badge = Vec2::new((count.size().x + 10.0).max(18.0), 18.0);
-                            let (side, _) = ui.allocate_exact_size(Vec2::new(when.size().x.max(if r.unread > 0 { badge.x } else { 0.0 }), 40.0), Sense::hover());
-                            ui.painter().galley(pos2(side.right() - when.size().x, side.top() + 2.0), when, Color32::PLACEHOLDER);
-                            if r.unread > 0 {
-                                let b = Rect::from_min_size(pos2(side.right() - badge.x, side.bottom() - badge.y), badge);
-                                ui.painter().rect_filled(b, 9.0, c(ACCENT));
-                                ui.painter().galley(b.center() - count.size() / 2.0, count, Color32::PLACEHOLDER);
-                            }
-                            ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), 40.0), Layout::left_to_right(Align::Center), |ui| {
-                                self.avatar(ui, r.avatar.as_ref(), r.id.as_str(), &r.name, 40.0);
-                                ui.vertical(|ui| {
-                                    ui.set_max_width(ui.available_width());
-                                    ui.add(Label::new(bold(&r.name)).truncate().selectable(false));
-                                    ui.add(Label::new(plain_job(r.preview.as_deref().unwrap_or(""), 12.0, c(TEXT_SECONDARY))).truncate().selectable(false));
-                                });
-                            });
-                        });
-                    }).response;
-                    if sel || resp.hovered() {
-                        let colour = if sel { c(SELECTED) } else { Color32::from_white_alpha(8) };
-                        ui.painter().set(bg, egui::Shape::rect_filled(resp.rect.expand2(Vec2::new(4.0, 4.0)), 8.0, colour));
-                    }
-                    if resp.clicked() { self.open(r.id.clone()); }
-                    ui.add_space(8.0);
-                }
-            });
-        }).response.rect.width();
-        self.layout.left = Some(left);
+        self.room_list(ui, left_max);
         self.right_panel(ui);
         self.composer(ui);
         let room = self.selected.as_ref().and_then(|id| self.rooms.iter().find(|r| &r.id == id)).cloned();
@@ -261,7 +208,7 @@ impl Maser {
                         self.avatar(ui, r.avatar.as_ref(), r.id.as_str(), &r.name, 32.0);
                         let topic = self.topic.clone().filter(|(t, _)| !t.trim().is_empty());
                         ui.vertical(|ui| {
-                            ui.set_max_width(ui.available_width() - 48.0); // room for the members button
+                            ui.set_max_width(ui.available_width() - 128.0); // room for the three buttons, so the topic truncates (or wraps) short of them
                             // The column fills the row's height, so without a topic centre the name by hand.
                             if topic.is_none() { ui.add_space((ui.available_height() - ui.fonts_mut(|f| f.row_height(&FontId::proportional(16.0)))).max(0.0) / 2.0); }
                             ui.label(bold(&r.name).size(16.0));

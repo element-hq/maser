@@ -13,6 +13,7 @@ use std::{collections::{HashMap, HashSet}, pin::Pin, sync::Arc, time::Duration};
 
 mod actions;
 mod rooms;
+mod roomlist;
 mod app;
 mod composer;
 mod backend;
@@ -77,6 +78,11 @@ struct RoomSummary {
     /// When the previewed event was sent (0: none).
     at: u64,
     encrypted: bool,
+    section: Section,
+    /// Missed notifications (the green count; merely unread shows a grey dot).
+    notifs: u64,
+    /// Marked as unread by hand.
+    marked: bool,
 }
 
 #[derive(Clone, PartialEq)]
@@ -110,6 +116,11 @@ struct Persisted {
     right: Option<f32>,
     /// `members` or `member:<user id>`.
     panel: Option<String>,
+    /// Room list sections (by label): dragged heights, and which are collapsed.
+    #[serde(default)]
+    sections: HashMap<String, f32>,
+    #[serde(default)]
+    collapsed: Vec<String>,
 }
 
 impl Persisted {
@@ -232,6 +243,17 @@ fn clock(ts: u64) -> String {
     use chrono::TimeZone;
     chrono::Local.timestamp_millis_opt(ts as i64).single().map(|t| t.format("%H:%M").to_string()).unwrap_or_default()
 }
+
+/// Where a room goes in the room list.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Section { Fav, Invite, Dm, Room, Low }
+
+/// The room list's sections, in order, with their labels (which also key their saved layout).
+const SECTIONS: [(Section, &str); 5] = [(Section::Fav, "Favourites"), (Section::Invite, "Invites"), (Section::Dm, "People"), (Section::Room, "Rooms"), (Section::Low, "Low priority")];
+
+/// A joined space and what it lists as children (rooms and spaces).
+#[derive(Clone, PartialEq)]
+struct Space { id: OwnedRoomId, name: String, avatar: Option<OwnedMxcUri>, children: Vec<OwnedRoomId> }
 
 /// When something happened, briefly, for the room list: the time today, the weekday within the
 /// last week, else the date.
@@ -384,6 +406,14 @@ struct Maser {
     removing: Option<String>,
     /// The edit-history modal: the event and its versions (timestamp, body), oldest first; None while loading.
     history: Option<(String, Option<Vec<(u64, String)>>)>,
+    /// Joined spaces, the one the room list is narrowed to, and the switcher's filter text
+    /// (`space_open`: open the switcher this frame).
+    spaces: Vec<Space>,
+    space: Option<OwnedRoomId>,
+    space_filter: String,
+    space_open: bool,
+    /// The room whose right-click menu is open, and where.
+    room_menu: Option<(OwnedRoomId, egui::Pos2)>,
     /// The open room/people dialog, whether its request is under way, and how that failed.
     dialog: Option<Dialog>,
     dialog_busy: bool,

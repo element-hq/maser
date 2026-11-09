@@ -216,6 +216,17 @@ directory or by typing a Matrix id; the same picker invites from the members pan
 settings (cog in the room header) change name, avatar and topic and can turn encryption on.
 Room list rows show the previewed message's author (username, "You" for ours) and time.
 
+Room list (`roomlist.rs`): sections for Favourites, Invites, People (DMs), Rooms and Low
+priority (empty ones are left out), each with a collapsing label and its own scroll; drag
+the strip under a section to size it (the last open one takes the rest; heights and
+collapsed state persist in `~/.maser/layout`). Right-click a room to favourite it, make it
+low priority, mark it unread or copy its link; clicking an invitation offers accept/decline.
+A green count is missed notifications, a grey dot a room that is merely unread. Clicking
+the header title opens the space switcher (filterable tree of joined spaces, read from
+`m.space.child` state every 5 s); choosing a space narrows the list to its rooms, through
+subspaces. Cmd/Ctrl-K finds spaces too. Hooks: `roomact:fav|low|unread|link|menu`,
+`space:<name prefix>`, `spaces`, `collapse:<section label>`.
+
 Hooks for those: `act:menu|reply|edit|remove|history|source|link|react` (on the newest
 message each applies to), `cancel`, `goto:<matrix URI>`, `dialog:dm|create|invite|settings|explore`,
 `find:<text>`, `choose`, `roomname:`/`roomtopic:`/`roomavatar:<value>`, `public`, `encrypt`,
