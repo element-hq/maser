@@ -104,6 +104,11 @@ events in the allowlist. Not covered: an account with no cross-signing identity 
 "verify with another device" path says so), setting up recovery, QR codes. Hook steps:
 `recover:<key, _ for spaces>`, `verify`, `sas:yes|no` (waits for the emoji), `bootstrap:<password>`
 (first device: cross-signing + recovery, prints the recovery key; test-only).
+Day separators follow laser: a pill (11 px, compound subtle background, year only outside the
+current one) above the first item of each local day, computed from timestamps rather than the
+SDK's date dividers, and none above a partial load's first item until the room start is loaded.
+The newest pill scrolled past is repainted stuck at the top of the viewport and fades over 250 ms
+as the next in-flow pill comes within a pill height of it.
 Key backup: the client is built with `BackupDownloadStrategy::AfterDecryptionFailure` (the SDK
 default is `Manual`, under which recovery restores the backup key but no event ever asks the
 backup for anything). Each undecryptable event then triggers one key download; the event cache's

@@ -101,8 +101,6 @@ enum Kind {
     Msg { body: String, html: Option<String>, media: Option<Media> },
     /// A state change, as one line ("alice joined the room").
     State(String),
-    /// The SDK's date divider.
-    Day,
 }
 
 /// An image or video attachment. Thumbnails are cached under `t:<key>`, originals under
@@ -714,12 +712,13 @@ impl Maser {
         let mut sa = egui::ScrollArea::vertical().auto_shrink(false).stick_to_bottom(true).id_salt("timeline");
         if let Some(off) = self.set_offset.take() { sa = sa.vertical_scroll_offset(off); }
         let mut first = None;
+        let mut pills: Vec<(Rect, String)> = Vec::new();
         let out = sa.show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
             if let Some(d) = self.inject_scroll.take() { ui.scroll_with_delta(Vec2::new(0.0, d)); }
             if self.pad > 0.0 { ui.add_space(self.pad); }
             let items = self.items[self.items.len().saturating_sub(self.shown)..].to_vec();
-            first = items.iter().find(|i| !matches!(i.kind, Kind::Day)).map(|i| i.id.clone());
+            first = items.first().map(|i| i.id.clone());
             let mut prev: Option<(String, u64)> = None;
             let mut run: Vec<String> = Vec::new();
             let system = |ui: &mut egui::Ui, t: &str| { ui.label(RichText::new(t).size(12.0).color(c(TEXT_SECONDARY))); };
@@ -727,18 +726,20 @@ impl Maser {
                 match run.len() { 0 => {}, 1..=3 => for t in run.iter() { system(ui, t) }, n => system(ui, &format!("{}, and {} more changes", run[0], n - 1)) }
                 run.clear();
             };
+            // Day pills (laser's rule): above the first item of each day, and above the very first
+            // only once the room start is loaded, so a partial load doesn't begin with one.
+            let mut last_day: Option<i32> = None;
             for i in &items {
+                let (d, label) = day_of(i.ts);
+                if last_day.is_some_and(|l| l != d) || (last_day.is_none() && self.at_start) {
+                    flush(ui, &mut run);
+                    pills.push((day_pill(ui, &label), label));
+                    prev = None;
+                }
+                last_day = Some(d);
                 if let Kind::State(t) = &i.kind { run.push(t.clone()); prev = None; continue; }
                 flush(ui, &mut run);
-                let Kind::Msg { body, html, media } = &i.kind else {
-                    use chrono::TimeZone;
-                    let day = chrono::Local.timestamp_millis_opt(i.ts as i64).single().map(|t| t.format("%A, %-d %B %Y").to_string()).unwrap_or_default();
-                    ui.add_space(6.0);
-                    ui.vertical_centered(|ui| system(ui, &day));
-                    ui.add_space(6.0);
-                    prev = None;
-                    continue;
-                };
+                let Kind::Msg { body, html, media } = &i.kind else { continue };
                 let grouped = prev.as_ref().is_some_and(|(s, t)| *s == i.sender_id && i.ts.saturating_sub(*t) < 5 * 60_000);
                 prev = Some((i.sender_id.clone(), i.ts));
                 let colour = if i.local { c(TEXT_SECONDARY) } else { ui.visuals().text_color() };
@@ -779,6 +780,15 @@ impl Maser {
             ui.min_rect().min.y
         });
         let (off, h) = (out.state.clamped_offset().y, out.content_size.y);
+        // The newest pill scrolled past stays stuck at the top (laser's sticky day), fading out as
+        // the next in-flow pill comes within a pill height of it.
+        let view = out.inner_rect;
+        if let Some((_, label)) = pills.iter().filter(|(r, _)| r.top() <= view.top() + 1.0).last() {
+            let next = pills.iter().find(|(r, _)| r.top() > view.top() + 1.0);
+            let visible = !next.is_some_and(|(r, _)| r.top() - view.top() < DAY_PILL);
+            let a = ui.ctx().animate_bool_with_time(egui::Id::new("stuck day"), visible, 0.25);
+            if a > 0.0 { paint_day_pill(ui.painter(), Rect::from_min_size(view.min, Vec2::new(view.width(), DAY_PILL)), label, a); }
+        }
         // Overlay, not a layout item: in the content it would change the height and the first-item
         // key every time pagination starts or stops, each needing another pass to re-anchor.
         if self.paginating { egui::Spinner::new().paint_at(ui, Rect::from_center_size(pos2(out.inner_rect.center().x, out.inner_rect.top() + 20.0), Vec2::splat(20.0))); }
@@ -1347,7 +1357,7 @@ impl Sdk {
 
     fn items(&mut self) -> Vec<Item> {
         use matrix_sdk::ruma::events::room::message::{MessageFormat, MessageType};
-        use matrix_sdk_ui::timeline::{AnyOtherStateEventContentChange as S, MembershipChange as M, TimelineItemContent as C, VirtualTimelineItem};
+        use matrix_sdk_ui::timeline::{AnyOtherStateEventContentChange as S, MembershipChange as M, TimelineItemContent as C};
         let me = self.client.user_id().map(|u| u.to_owned());
         let Some((items, _, tl)) = &self.live else { return vec![] };
         let tl = tl.clone();
@@ -1368,9 +1378,6 @@ impl Sdk {
             Media { key, source: source.clone(), blurhash: blurhash.cloned(), w: w.map(u64::from).unwrap_or(0) as u32, h: h.map(u64::from).unwrap_or(0) as u32, video, caption, name: filename.cloned().unwrap_or_else(|| body.to_owned()) }
         };
         let out: Vec<Item> = items.iter().filter_map(|i| {
-            if let Some(VirtualTimelineItem::DateDivider(ts)) = i.as_virtual() {
-                return Some(Item { id: format!("day{}", ts.0), sender_id: String::new(), sender: String::new(), avatar: None, kind: Kind::Day, reactions: vec![], reply: None, ts: ts.0.into(), own: false, local: false });
-            }
             let e = i.as_event()?;
             let profile = match e.sender_profile() { TimelineDetails::Ready(p) => Some(p), _ => None };
             let sender = profile.and_then(|p| p.display_name.clone()).unwrap_or_else(|| e.sender().localpart().to_owned());
@@ -1800,6 +1807,33 @@ async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
     }
 }
 
+
+/// Local calendar day (days from CE) of a timestamp and its separator label; the year only
+/// outside the current one.
+fn day_of(ts: u64) -> (i32, String) {
+    use chrono::{Datelike, TimeZone};
+    let Some(t) = chrono::Local.timestamp_millis_opt(ts as i64).single() else { return (0, String::new()) };
+    let label = if t.year() == chrono::Local::now().year() { t.format("%A, %-d %B") } else { t.format("%A, %-d %B %Y") };
+    (t.num_days_from_ce(), label.to_string())
+}
+
+const DAY_PILL: f32 = 24.0;
+
+/// An in-flow day pill: a full-width band (so the stuck copy can take its place), 8 px margins.
+fn day_pill(ui: &mut egui::Ui, label: &str) -> Rect {
+    ui.add_space(8.0);
+    let (band, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), DAY_PILL), Sense::hover());
+    paint_day_pill(ui.painter(), band, label, 1.0);
+    ui.add_space(8.0);
+    band
+}
+
+fn paint_day_pill(p: &egui::Painter, band: Rect, label: &str, alpha: f32) {
+    let galley = p.layout_no_wrap(label.to_owned(), FontId::new(11.0, bold_family()), c(TEXT_SECONDARY).gamma_multiply(alpha));
+    let pill = Rect::from_center_size(band.center(), Vec2::new(galley.size().x + 24.0, DAY_PILL));
+    p.rect_filled(pill, DAY_PILL / 2.0, c(0x26282d).gamma_multiply(alpha)); // compound bg-subtle-secondary
+    p.galley(pill.center() - galley.size() / 2.0, galley, Color32::PLACEHOLDER);
+}
 
 fn bold_family() -> egui::FontFamily { egui::FontFamily::Name("bold".into()) }
 fn bold(text: impl Into<String>) -> RichText { RichText::new(text).family(bold_family()) }
