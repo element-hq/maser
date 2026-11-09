@@ -244,6 +244,8 @@ enum Cmd {
     Mute(bool),
     /// Camera off (true) or on.
     Video(bool),
+    /// A member's tile size in physical pixels (simulcast layer choice).
+    Tile(String, u32, u32),
 }
 
 type Flow = Arc<std::sync::Mutex<(Option<VerificationRequest>, Option<SasVerification>)>>;
@@ -359,6 +361,8 @@ struct Maser {
     /// Latest video frame per tile ("you" = our preview, else member id) and its texture.
     call_frames: HashMap<String, Arc<egui::ColorImage>>,
     call_tex: HashMap<String, (egui::TextureHandle, usize)>,
+    /// The tile height last reported per member, so a layout change reports once.
+    call_tile_h: HashMap<String, u32>,
 }
 
 impl Maser {
@@ -366,7 +370,7 @@ impl Maser {
         Maser {
             tx, rx, logged_in: false, restoring: data_dir().join("session.json").exists(),
             restore_room: std::fs::read_to_string(data_dir().join("last_room")).ok().and_then(|s| s.trim().parse().ok()), layout: Persisted::default(), seen: Persisted::default(), layout_dirty: None, probed: None, verified: None, verify: Verify::Idle, recovery_key: String::new(), verify_later: false, hairline: 0.0, hs: std::env::var("MASER_HS").unwrap_or_default(), status: String::new(), user: String::new(), pass: String::new(),
-            rooms: vec![], selected: None, items: vec![], draft: String::new(), images: HashMap::new(), textures: HashMap::new(), lightbox: None, tiles: None, map_mem: walkers::MapMemory::default(), inject_scroll: None, pad: 0.0, icons: HashMap::new(), member_filter: String::new(), switcher: None, call: None, call_frames: HashMap::new(), call_tex: HashMap::new(),
+            rooms: vec![], selected: None, items: vec![], draft: String::new(), images: HashMap::new(), textures: HashMap::new(), lightbox: None, tiles: None, map_mem: walkers::MapMemory::default(), inject_scroll: None, pad: 0.0, icons: HashMap::new(), member_filter: String::new(), switcher: None, call: None, call_frames: HashMap::new(), call_tex: HashMap::new(), call_tile_h: HashMap::new(),
             topic: None, topic_open: false, panel: Panel::None, members: vec![], shown: WINDOW, rescroll: 0, last: None, anchor: None,
             set_offset: None, last_off: 0.0, paginating: false, at_start: false, shot: None, shot_n: 0,
         }
@@ -531,7 +535,7 @@ impl Maser {
 
     /// The call strip under the room header: status, who is in, video tiles, mute and hang up.
     fn call_bar(&mut self, ui: &mut egui::Ui) {
-        let Some(call) = self.call.clone() else { self.call_frames.clear(); self.call_tex.clear(); return };
+        let Some(call) = self.call.clone() else { self.call_frames.clear(); self.call_tex.clear(); self.call_tile_h.clear(); return };
         // Resizable at its bottom edge; the tiles fill whatever height it has.
         let panel = egui::Panel::top("call").resizable(true).default_size(320.0).min_size(60.0).frame(egui::Frame::NONE.inner_margin(8).fill(c(0x26282d))).show_separator_line(false).show(ui, |ui| {
             ui.horizontal(|ui| {
@@ -566,6 +570,12 @@ impl Maser {
             }
             let th = tw / aspect;
             let grid_w = cols as f32 * tw + gap * (cols - 1) as f32;
+            // Tell the call how big each peer is drawn, so it subscribes a fitting layer.
+            let ppp = ui.ctx().pixels_per_point();
+            for id in ids.iter().filter(|id| *id != "you") {
+                let h = (th * ppp) as u32;
+                if self.call_tile_h.get(id) != Some(&h) { self.call_tile_h.insert(id.clone(), h); self.send(Cmd::Tile(id.clone(), (tw * ppp) as u32, h)); }
+            }
             for row in ids.chunks(cols) {
                 ui.horizontal(|ui| {
                     ui.add_space(((avail.x - grid_w) / 2.0).max(0.0));
@@ -1895,6 +1905,7 @@ async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                 Cmd::Hangup => if let Some(s) = &mut sdk { s.call = None; },
                 Cmd::Mute(muted) => if let Some(c) = sdk.as_ref().and_then(|s| s.call.as_ref()) { c.set_muted(muted); },
                 Cmd::Video(muted) => if let Some(c) = sdk.as_ref().and_then(|s| s.call.as_ref()) { c.set_video_muted(muted); },
+                Cmd::Tile(member, w, h) => if let Some(c) = sdk.as_ref().and_then(|s| s.call.as_ref()) { c.set_tile(member, w, h); },
                 Cmd::Open(id) => if let Some(s) = &mut sdk {
                     // Sliding sync sends one event per room until the room is subscribed to.
                     s.sync.room_list_service().set_room_subscriptions(&[&id]).await;

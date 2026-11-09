@@ -133,11 +133,20 @@ our SFU from the one their membership names. A peer is subscribable once its key
 addresses are `HKDF(key, rtc_backend_identity, label)`, so one reconcile loop joins the key ring
 and the membership list, watches each peer's root for its track list, and subscribes `m.audio`.
 Audio is cpal (default devices, resampled to 48 kHz mono, 20 ms Opus frames two to a payload,
-peers mixed with a 120 ms jitter floor). Video is VP8 through the system libvpx (`brew install
-libvpx`; `env-libvpx-sys` with `generate`, so bindgen runs at build time), one 640x360 layer at
-15 fps on the `m.video` track with csfu's payload framing, sequence reordering and keyframe
-requests on the way in; the camera is nokhwa (AVFoundation, downscaled by an integer factor),
-`MASER_TONE` substitutes a moving test card. Tiles sit under the call strip; "Video off" mutes
+peers mixed with a 120 ms jitter floor). Video is VP8 (libvpx, see below): the camera is captured
+at up to 720p 30 fps (nokhwa, AVFoundation, downscaled by an integer factor) and sent as three
+simulcast layers on csfu's `m.video`, `m.video.h` and `m.video.q` tracks (full, half, quarter;
+the quarter at 15 fps), each announced with its size. A receiver subscribes one layer per peer:
+the smallest at least four fifths of the tile's physical height, re-picked whenever the layout
+changes (the UI reports tile sizes through the engine's `MediaConstraints`; a switch unsubscribes
+the old address and starts the decoder again at a keyframe). Frames go through csfu's payload
+framing, sequence reordering and keyframe requests on the way in.
+`MASER_TONE` substitutes a moving test card. Both codecs are bundled, not system libraries: Opus
+is built from source by opusic-sys (cmake) behind `vendor/audiopus_sys`, a stand-in for the
+`audiopus_sys` crate csfu-client links (the real one needs autotools or a system libopus), and
+libvpx is linked statically from the archive and headers under `vendor/libvpx-1.17.0-macos-arm64`
+(Homebrew's build; `.cargo/config.toml` points `env-libvpx-sys` at it, bindgen runs at build
+time). Other targets need their own libvpx archive there. Tiles sit under the call strip; "Video off" mutes
 the track (peers see the flag). The SFU link is WebTransport, falling back to the server's
 WebSocket endpoint on the same port when QUIC cannot connect within 5 s (`MASER_FORCE_WS=1`
 forces it); csfu-client carries a local commit for the WebSocket client link. Memberships use the pre-sticky room-state format
@@ -146,7 +155,7 @@ which the test server lacks. matrix-rust-rtc carries three local commits: no Liv
 override (needs a newer ruma), `JoinTransport::Custom` to publish an untyped transport, and the
 room-state dialect offering a non-LiveKit focus verbatim. Calls need an encrypted room (keys are
 only exchanged there) and a key sender whose device is cross-signed (the core's default). No
-simulcast, screen share or key-rotation aliasing, no reconnect beyond the engine's, no
+screen share or key-rotation aliasing, no reconnect beyond the engine's, no
 active-speaker levels. Hook steps `call`, `mute`, `video`, `hangup`, `sleep:<secs>`.
 Key backup: the client is built with `BackupDownloadStrategy::AfterDecryptionFailure` (the SDK
 default is `Manual`, under which recovery restores the backup key but no event ever asks the

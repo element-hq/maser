@@ -1,0 +1,9 @@
+[package]
+name = "audiopus_sys"
+version = "0.1.8"
+edition = "2021"
+publish = false
+description = "audiopus_sys stand-in over opusic-sys: Opus built from bundled source (cmake) and linked statically"
+
+[dependencies]
+opusic-sys = "0.7"

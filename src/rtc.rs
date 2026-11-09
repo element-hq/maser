@@ -19,6 +19,7 @@ use async_trait::async_trait;
 use csfu_client::media::{OPUS_BATCH, OPUS_FRAME_SAMPLES, OpusPipeline, pack_opus_batch, unpack_opus_batch};
 use csfu_client::payload::{pack_video_payload, unpack_video_payload};
 use csfu_client::reorder::SeqReorderBuffer;
+use csfu_client::video::{VIDEO_LAYERS, layer_dims, video_bitrate};
 use csfu_client::sframe::Encryptor;
 use csfu_client::transport::{SfuClient, class_for_label, send_priority};
 use csfu_proto::address::{derive_address, derive_track_address, rtc_backend_identity, track};
@@ -33,8 +34,8 @@ use matrix_rtc_core::compat::MembershipFormat;
 use matrix_rtc_core::{EventOrigin, IdentitySubject, JoinedMembership, LeaveSessionParams, RoomOptions, RtcIdentityMapper, RtcTransport, UnsupportedTransport};
 use matrix_rtc_matrix_sdk::SdkMatrixBackend;
 use matrix_rtc_transport::{
-    AudioFrame, ConnectionContext, ConnectionEvent, FrameKeyRing, FrameStream, I420Buffer, LocalTrackHandle, MediaKeyHandler, MediaStreamKind, MediaTransport, OwnFocusTransport,
-    PublishOptions, RemoteTrackHandle, TransportConnection, TransportError, VideoFrame, VideoSourceConfig, pool,
+    AudioFrame, ConnectionContext, ConnectionEvent, Dimensions, FrameKeyRing, FrameStream, I420Buffer, LocalTrackHandle, MediaConstraints, MediaKeyHandler, MediaStreamKind, MediaTransport,
+    OwnFocusTransport, PublishOptions, QualityLimit, RemoteTrackHandle, ResolvedConstraints, StreamDemand, TransportConnection, TransportError, VideoDetail, VideoFrame, VideoSourceConfig, pool,
 };
 use tokio::sync::{Notify, broadcast, mpsc, watch};
 use tokio::task::JoinHandle;
@@ -62,11 +63,17 @@ pub struct Call {
     stop: Option<tokio::sync::oneshot::Sender<()>>,
     mute: watch::Sender<bool>,
     video_mute: watch::Sender<bool>,
+    tile: mpsc::UnboundedSender<(String, u32, u32)>,
 }
 
 impl Call {
     pub fn set_muted(&self, muted: bool) {
         let _ = self.mute.send(muted);
+    }
+
+    /// The size a member's tile is drawn at, in physical pixels: picks their simulcast layer.
+    pub fn set_tile(&self, member_id: String, width: u32, height: u32) {
+        let _ = self.tile.send((member_id, width, height));
     }
 
     pub fn set_video_muted(&self, muted: bool) {
@@ -98,12 +105,13 @@ pub fn start(client: matrix_sdk::Client, room_id: String, authority: String, ui:
     let (stop_tx, stop_rx) = tokio::sync::oneshot::channel();
     let (mute, mute_rx) = watch::channel(false);
     let (video_mute, video_mute_rx) = watch::channel(false);
+    let (tile, tile_rx) = mpsc::unbounded_channel();
     tokio::spawn(async move {
-        if let Err(e) = run(client, room_id, authority, ui.clone(), stop_rx, mute_rx, video_mute_rx).await {
+        if let Err(e) = run(client, room_id, authority, ui.clone(), stop_rx, mute_rx, video_mute_rx, tile_rx).await {
             ui(Up::State(CallState { status: format!("Call failed: {e}"), ended: true, ..Default::default() }));
         }
     });
-    Call { stop: Some(stop_tx), mute, video_mute }
+    Call { stop: Some(stop_tx), mute, video_mute, tile }
 }
 
 async fn run(
@@ -114,6 +122,7 @@ async fn run(
     mut stop: tokio::sync::oneshot::Receiver<()>,
     mut mute: watch::Receiver<bool>,
     mut video_mute: watch::Receiver<bool>,
+    mut tiles_rx: mpsc::UnboundedReceiver<(String, u32, u32)>,
 ) -> Result<(), String> {
     let own_user_id = client.user_id().ok_or("not logged in")?.to_string();
     let own_device_id = client.device_id().ok_or("no device id")?.to_string();
@@ -213,6 +222,9 @@ async fn run(
                     let _ = engine.set_local_muted(MediaStreamKind::Microphone, m).await;
                     state.muted = m;
                     ui(Up::State(state.clone()));
+                }
+                Some((member, w, h)) = tiles_rx.recv() => {
+                    engine.set_constraints(member, MediaStreamKind::Camera, MediaConstraints { detail: VideoDetail::Dimensions(Dimensions { width: w, height: h }), ..Default::default() });
                 }
                 Ok(()) = video_mute.changed() => {
                     let m = *video_mute.borrow() || video.is_none();
@@ -385,8 +397,8 @@ struct Epoch {
     kid: u8,
     key: Vec<u8>,
     audio: Address,
-    /// Published once a camera exists.
-    video: Option<Address>,
+    /// The simulcast layers (`VIDEO_LAYERS` order), published once a camera exists.
+    video: Option<[Address; 3]>,
     sfu: Arc<SfuClient>,
 }
 
@@ -406,6 +418,17 @@ impl Track {
 struct Peer {
     audio: Option<Arc<RemoteAudio>>,
     video: Option<Arc<RemoteVideo>>,
+    /// The key epoch and SFU the peer's tracks were last announced under.
+    key: (u8, Vec<u8>),
+    origin: String,
+    /// The video layers the peer announces.
+    layers: Vec<TrackInfo>,
+    /// The tile height the host wants, in pixels; `None` before it said.
+    want: Option<u32>,
+    /// Whether the host wants video at all (visible, not released).
+    demand: bool,
+    /// The layer subscribed right now.
+    current: Option<(String, Address)>,
 }
 
 impl Inner {
@@ -447,6 +470,22 @@ impl TransportConnection for Conn {
         };
         self.0.keys.changed.notify_one();
         Ok(handle)
+    }
+
+    async fn apply_constraints(&self, identity: &str, kind: MediaStreamKind, resolved: ResolvedConstraints) -> Result<(), TransportError> {
+        if kind != MediaStreamKind::Camera { return Ok(()) }
+        if let Some(peer) = self.0.remotes.lock().unwrap().get_mut(identity) {
+            peer.demand = resolved.demand == StreamDemand::Active;
+            peer.want = match resolved.detail {
+                VideoDetail::Dimensions(d) => Some(d.height),
+                VideoDetail::Quality(QualityLimit::Low) => Some(180),
+                VideoDetail::Quality(QualityLimit::Medium) => Some(360),
+                VideoDetail::Quality(QualityLimit::High) => Some(720),
+                VideoDetail::Auto => None,
+            };
+        }
+        self.0.keys.changed.notify_one(); // reconcile re-picks the layer
+        Ok(())
     }
 
     fn set_local_key_index(&self, key_index: u8) {
@@ -537,8 +576,10 @@ async fn reconcile(inner: Arc<Inner>, sfu: Arc<SfuClient>) {
                 }
             };
             if let Some(e) = &mut epoch && cam.is_some() && e.video.is_none() {
-                let video = derive_track_address(me, &key, track::VIDEO);
-                if bounded("publish", sfu.publish(video, StreamMeta::default())).await.is_some() { e.video = Some(video); }
+                let addrs = VIDEO_LAYERS.map(|l| derive_track_address(me, &key, l.label));
+                let mut ok = true;
+                for a in addrs { ok &= bounded("publish", sfu.publish(a, StreamMeta::default())).await.is_some(); }
+                if ok { e.video = Some(addrs); }
             }
             let changed = inner.epoch.send_if_modified(|cur| { let same = cur.as_ref().is_some_and(|c| epoch.as_ref().is_some_and(|e| c.kid == e.kid && c.video == e.video)); if !same { *cur = epoch.clone(); } !same });
             // The track list: re-announced when the key, the track set or a mute flag changes.
@@ -547,7 +588,9 @@ async fn reconcile(inner: Arc<Inner>, sfu: Arc<SfuClient>) {
             let flags = format!("{kid}/{mic_muted}/{cam_muted}");
             if epoch.is_some() && (changed || announced.as_deref() != Some(&flags)) {
                 let mut infos = vec![TrackInfo { label: track::AUDIO.into(), kind: TrackKind::Audio, muted: mic_muted, width: None, height: None }];
-                if let Some(c) = &cam && epoch.as_ref().is_some_and(|e| e.video.is_some()) { infos.push(TrackInfo { label: track::VIDEO.into(), kind: TrackKind::Video, muted: cam_muted, width: Some(c.size.0), height: Some(c.size.1) }); }
+                if let Some(c) = &cam && epoch.as_ref().is_some_and(|e| e.video.is_some()) {
+                    for l in VIDEO_LAYERS { let (w, h) = layer_dims(c.size.0, c.size.1, l.scale); infos.push(TrackInfo { label: l.label.into(), kind: TrackKind::Video, muted: cam_muted, width: Some(w), height: Some(h) }); }
+                }
                 if bounded("announce", sfu.announce(derive_address(me, &key), infos)).await.is_some() { announced = Some(flags); }
             }
         }
@@ -569,6 +612,7 @@ async fn reconcile(inner: Arc<Inner>, sfu: Arc<SfuClient>) {
             }
         }
         let known: Vec<String> = inner.remotes.lock().unwrap().keys().cloned().collect();
+        for identity in &known { if present.contains(identity) { apply_layer(&inner, &sfu, identity).await; } }
         for identity in known {
             if !present.contains(&identity) {
                 let peer = inner.remotes.lock().unwrap().remove(&identity).unwrap_or_default();
@@ -597,47 +641,99 @@ async fn reconcile(inner: Arc<Inner>, sfu: Arc<SfuClient>) {
     }
 }
 
-/// Subscribe a peer's audio and full-size video tracks under one key epoch and report their
-/// mute state. Simulcast layers (`m.video.h`, `.q`) are left alone.
+/// Subscribe a peer's audio under one key epoch, record its video layers, and report mute states;
+/// which video layer is subscribed is [`apply_layer`]'s.
 async fn subscribe(inner: &Arc<Inner>, sfu: &Arc<SfuClient>, identity: &str, kid: u8, key: &[u8], origin: &str, tracks: &[TrackInfo], muted: &mut HashMap<String, bool>) {
-    for t in tracks.iter().filter(|t| t.label == track::AUDIO || t.label == track::VIDEO) {
-        let kind = if t.kind == TrackKind::Audio { MediaStreamKind::Microphone } else { MediaStreamKind::Camera };
+    {
+        let mut remotes = inner.remotes.lock().unwrap();
+        if !remotes.contains_key(identity) {
+            remotes.insert(identity.to_owned(), Peer { demand: true, ..Default::default() });
+            inner.emit(ConnectionEvent::RemoteJoined { identity: identity.to_owned() });
+        }
+        let peer = remotes.get_mut(identity).unwrap();
+        peer.key = (kid, key.to_vec());
+        peer.origin = origin.to_owned();
+        peer.layers = tracks.iter().filter(|t| t.kind == TrackKind::Video && VIDEO_LAYERS.iter().any(|l| l.label == t.label)).cloned().collect();
+    }
+    if let Some(t) = tracks.iter().find(|t| t.label == track::AUDIO) {
         let addr = derive_track_address(identity, key, &t.label);
         let known = inner.tracks.lock().unwrap().contains_key(&addr);
         if !known {
             sfu.add_peer_key(addr, kid, key, &t.label);
-            if bounded("subscribe", sfu.subscribe_with(addr, &CsfuUrl::new(origin, addr).to_string(), Some(class_for_label(&t.label)))).await.is_none() { continue }
-            let track = {
-                let mut remotes = inner.remotes.lock().unwrap();
-                if !remotes.contains_key(identity) {
-                    remotes.insert(identity.to_owned(), Peer::default());
-                    inner.emit(ConnectionEvent::RemoteJoined { identity: identity.to_owned() });
-                }
-                let peer = remotes.get_mut(identity).unwrap();
-                let (track, handle): (Track, Arc<dyn RemoteTrackHandle>) = match kind {
-                    MediaStreamKind::Microphone => match &peer.audio {
-                        Some(a) => (Track::Audio(a.clone()), a.clone()),
-                        None => { let a = Arc::new(RemoteAudio::new(identity)); peer.audio = Some(a.clone()); inner.emit(ConnectionEvent::TrackAdded { identity: identity.to_owned(), kind, track: a.clone() }); (Track::Audio(a.clone()), a) }
-                    },
-                    _ => match &peer.video {
-                        Some(v) => (Track::Video(v.clone()), v.clone()),
-                        None => { let v = Arc::new(RemoteVideo::new(identity)); peer.video = Some(v.clone()); inner.emit(ConnectionEvent::TrackAdded { identity: identity.to_owned(), kind, track: v.clone() }); (Track::Video(v.clone()), v) }
-                    },
+            if bounded("subscribe", sfu.subscribe_with(addr, &CsfuUrl::new(origin, addr).to_string(), Some(class_for_label(&t.label)))).await.is_some() {
+                let remote = {
+                    let mut remotes = inner.remotes.lock().unwrap();
+                    let peer = remotes.get_mut(identity).unwrap();
+                    peer.audio.get_or_insert_with(|| {
+                        let a = Arc::new(RemoteAudio::new(identity));
+                        inner.emit(ConnectionEvent::TrackAdded { identity: identity.to_owned(), kind: MediaStreamKind::Microphone, track: a.clone() });
+                        a
+                    }).clone()
                 };
-                let _ = handle;
-                track
-            };
-            inner.tracks.lock().unwrap().insert(addr, track);
-            // A new subscription of ours starts mid-stream: ask for a sync point.
-            if kind == MediaStreamKind::Camera { let _ = sfu.request_keyframe(addr).await; }
+                inner.tracks.lock().unwrap().insert(addr, Track::Audio(remote));
+            }
         }
-        let flag = format!("{identity}/{}", t.label);
-        if muted.get(&flag) != Some(&t.muted) {
-            muted.insert(flag, t.muted);
-            let identity = identity.to_owned();
-            inner.emit(if t.muted { ConnectionEvent::TrackMuted { identity, kind } } else { ConnectionEvent::TrackUnmuted { identity, kind } });
-        }
+        mute_flag(inner, identity, MediaStreamKind::Microphone, t.muted, muted);
     }
+    if let Some(t) = tracks.iter().find(|t| t.kind == TrackKind::Video) {
+        mute_flag(inner, identity, MediaStreamKind::Camera, t.muted, muted);
+    }
+    apply_layer(inner, sfu, identity).await;
+}
+
+fn mute_flag(inner: &Arc<Inner>, identity: &str, kind: MediaStreamKind, is_muted: bool, muted: &mut HashMap<String, bool>) {
+    let flag = format!("{identity}/{kind:?}");
+    if muted.get(&flag) != Some(&is_muted) {
+        muted.insert(flag, is_muted);
+        let identity = identity.to_owned();
+        inner.emit(if is_muted { ConnectionEvent::TrackMuted { identity, kind } } else { ConnectionEvent::TrackUnmuted { identity, kind } });
+    }
+}
+
+/// The layer for a tile `want` pixels high: the smallest one at least four fifths as tall, else
+/// the tallest. Half size until the host has said.
+fn choose(layers: &[TrackInfo], want: Option<u32>) -> Option<&TrackInfo> {
+    if layers.is_empty() { return None }
+    let Some(want) = want else { return layers.iter().find(|t| t.label == track::VIDEO_HALF).or(layers.first()) };
+    let mut sorted: Vec<&TrackInfo> = layers.iter().collect();
+    sorted.sort_by_key(|t| t.height.unwrap_or(0));
+    sorted.iter().find(|t| t.height.unwrap_or(0) * 5 >= want * 4).or(sorted.last()).copied()
+}
+
+/// Subscribe the layer a peer's tile wants, dropping the one before; a switch starts the decoder
+/// again at the next keyframe (its own sequence numbers).
+async fn apply_layer(inner: &Arc<Inner>, sfu: &Arc<SfuClient>, identity: &str) {
+    let (label, kid, key, origin, current, video) = {
+        let mut remotes = inner.remotes.lock().unwrap();
+        let Some(peer) = remotes.get_mut(identity) else { return };
+        let label = if peer.demand { choose(&peer.layers, peer.want).map(|t| t.label.clone()) } else { None };
+        if label.is_some() && peer.video.is_none() {
+            let v = Arc::new(RemoteVideo::new(identity));
+            peer.video = Some(v.clone());
+            inner.emit(ConnectionEvent::TrackAdded { identity: identity.to_owned(), kind: MediaStreamKind::Camera, track: v });
+        }
+        (label, peer.key.0, peer.key.1.clone(), peer.origin.clone(), peer.current.clone(), peer.video.clone())
+    };
+    let target = label.map(|l| { let a = derive_track_address(identity, &key, &l); (l, a) });
+    if target.as_ref().map(|t| t.1) == current.as_ref().map(|c| c.1) { return }
+    let Some(video) = video else { return };
+    if let Some((label, addr)) = &target {
+        sfu.add_peer_key(*addr, kid, &key, label);
+        if bounded("subscribe", sfu.subscribe_with(*addr, &CsfuUrl::new(&origin, *addr).to_string(), Some(class_for_label(label)))).await.is_none() { return }
+        {
+            let mut st = video.state.lock().unwrap();
+            st.reorder = SeqReorderBuffer::new(true);
+            st.started = false;
+        }
+        inner.tracks.lock().unwrap().insert(*addr, Track::Video(video.clone()));
+        let _ = sfu.request_keyframe(*addr).await;
+    }
+    if let Some((_, old)) = &current {
+        inner.tracks.lock().unwrap().remove(old);
+        let _ = sfu.unsubscribe(*old).await;
+    }
+    if let Some(peer) = inner.remotes.lock().unwrap().get_mut(identity) { peer.current = target; }
+    if std::env::var_os("MASER_TRACE").is_some() { eprintln!("rtc: t {:.3} {identity}: video layer {:?}", crate::t(), inner.remotes.lock().unwrap().get(identity).and_then(|p| p.current.as_ref().map(|c| c.0.clone()))); }
 }
 
 /// Decrypted frames from the SFU, decoded and fanned out to whoever listens to that peer.
@@ -856,12 +952,14 @@ impl LocalTrackHandle for Cam {
     }
 }
 
-/// Encode captured frames with VP8 and send them under the current key epoch; each new epoch,
-/// mute change or keyframe request starts with a keyframe.
+/// Encode captured frames as three VP8 layers (full, half, quarter; the quarter at half the frame
+/// rate) and send them under the current key epoch; each new epoch, mute change or keyframe
+/// request starts every layer with a keyframe.
 async fn video_send_loop(inner: Arc<Inner>, mut frames: watch::Receiver<Option<Arc<VideoFrame>>>, mut epoch: watch::Receiver<Option<Epoch>>) {
-    let mut enc: Option<vp8::Encoder> = None;
-    let mut cur: Option<(Epoch, Encryptor)> = None;
-    let mut seq = 0u64;
+    struct Layer { enc: Option<vp8::Encoder>, encryptor: Option<Encryptor>, seq: u64 }
+    let mut layers: [Layer; 3] = std::array::from_fn(|_| Layer { enc: None, encryptor: None, seq: 0 });
+    let mut cur: Option<Epoch> = None;
+    let mut n = 0u64;
     let mut last = std::time::Instant::now();
     let trace = std::env::var_os("MASER_TRACE").is_some();
     let opts = SendOpts { priority: send_priority(class_for_label(track::VIDEO)), deadline: None };
@@ -869,36 +967,68 @@ async fn video_send_loop(inner: Arc<Inner>, mut frames: watch::Receiver<Option<A
         let Some(f) = frames.borrow_and_update().clone() else { continue };
         let e = epoch.borrow_and_update().clone().filter(|e| e.video.is_some());
         let mut force = inner.keyframe.swap(false, Ordering::Relaxed);
-        if cur.as_ref().map(|(c, _)| (c.kid, c.video)) != e.as_ref().map(|e| (e.kid, e.video)) {
-            cur = e.map(|e| { let enc = Encryptor::new(e.kid, &e.key, track::VIDEO); (e, enc) });
+        if cur.as_ref().map(|c| (c.kid, c.video)) != e.as_ref().map(|e| (e.kid, e.video)) {
+            cur = e;
+            for (l, spec) in layers.iter_mut().zip(VIDEO_LAYERS) { l.encryptor = cur.as_ref().map(|e| Encryptor::new(e.kid, &e.key, spec.label)); }
             force = true;
         }
         let muted = inner.cam.lock().unwrap().as_ref().is_some_and(|c| c.muted.load(Ordering::Relaxed));
-        let Some((e, encryptor)) = &mut cur else { continue };
+        let Some(e) = &cur else { continue };
         if muted { continue }
-        let (w, h) = (f.buffer.width, f.buffer.height);
-        if enc.as_ref().is_none_or(|x| x.size() != (w, h)) {
-            enc = vp8::Encoder::new(w, h, csfu_client::video::video_bitrate(w, h, VIDEO_FPS as f64, 150_000) / 1000).ok();
-            force = true;
-        }
-        let Some(encoder) = &mut enc else { continue };
         let now = std::time::Instant::now();
         let dur = now.duration_since(last).clamp(Duration::from_millis(1), Duration::from_millis(200));
         last = now;
-        let Some((bytes, key)) = encoder.encode(&f.buffer, dur.as_millis() as u64, force) else { continue };
-        seq += 1;
-        if trace && seq % 50 == 1 { eprintln!("rtc: sent video {seq} ({} bytes, key {key}) on {}", bytes.len(), e.video.unwrap()); }
-        let payload = pack_video_payload(dur, &bytes);
-        let send = e.sfu.send_frame_with(e.video.unwrap(), seq, encryptor, &payload, if key { FLAG_KEYFRAME } else { 0 }, opts);
-        if tokio::time::timeout(Duration::from_secs(2), send).await.is_err() && trace { eprintln!("rtc: t {:.3} video send {seq} timed out", crate::t()); }
+        n += 1;
+        let half = shrink(&f.buffer, 2);
+        let quarter = shrink(&half, 2);
+        for (i, (layer, spec)) in layers.iter_mut().zip(VIDEO_LAYERS).enumerate() {
+            let (buf, fps, dur) = match i { 0 => (&f.buffer, VIDEO_FPS, dur), 1 => (&half, VIDEO_FPS, dur), _ => (&quarter, VIDEO_FPS / 2, dur * 2) };
+            if i == 2 && n % 2 == 1 { continue } // the thumbnail layer at half the rate
+            let (w, h) = (buf.width, buf.height);
+            if layer.enc.as_ref().is_none_or(|x| x.size() != (w, h)) {
+                layer.enc = vp8::Encoder::new(w, h, video_bitrate(w, h, fps as f64, spec.floor_bps) / 1000).ok();
+                force = true;
+            }
+            let (Some(encoder), Some(encryptor)) = (&mut layer.enc, &mut layer.encryptor) else { continue };
+            let Some((bytes, key)) = encoder.encode(buf, dur.as_millis() as u64, force) else { continue };
+            layer.seq += 1;
+            let addr = e.video.unwrap()[i];
+            if trace && layer.seq % 100 == 1 { eprintln!("rtc: sent {} {} ({} bytes, key {key}) on {addr}", spec.label, layer.seq, bytes.len()); }
+            let payload = pack_video_payload(dur, &bytes);
+            let send = e.sfu.send_frame_with(addr, layer.seq, encryptor, &payload, if key { FLAG_KEYFRAME } else { 0 }, opts);
+            if tokio::time::timeout(Duration::from_secs(2), send).await.is_err() && trace { eprintln!("rtc: t {:.3} video send timed out", crate::t()); }
+        }
     }
+}
+
+/// Box-filter downscale of an I420 frame by an integer factor (even sizes assumed).
+fn shrink(b: &I420Buffer, n: usize) -> I420Buffer {
+    fn plane(src: &[u8], stride: usize, w: usize, h: usize, n: usize) -> (Vec<u8>, usize, usize) {
+        let (ow, oh) = ((w / n).max(1), (h / n).max(1));
+        let mut out = Vec::with_capacity(ow * oh);
+        for y in 0..oh {
+            for x in 0..ow {
+                let mut acc = 0u32;
+                for dy in 0..n { for dx in 0..n { acc += src[(y * n + dy).min(h - 1) * stride + (x * n + dx).min(w - 1)] as u32; } }
+                out.push((acc / (n * n) as u32) as u8);
+            }
+        }
+        (out, ow, oh)
+    }
+    let (w, h) = (b.width as usize, b.height as usize);
+    let (cw, ch) = (w.div_ceil(2), h.div_ceil(2));
+    let (y, ow, oh) = plane(&b.data_y, b.stride_y as usize, w, h, n);
+    let (u, uw, _) = plane(&b.data_u, b.stride_u as usize, cw, ch, n);
+    let (v, _, _) = plane(&b.data_v, b.stride_v as usize, cw, ch, n);
+    I420Buffer { width: ow as u32, height: oh as u32, data_y: y, stride_y: ow as u32, data_u: u, stride_u: uw as u32, data_v: v, stride_v: uw as u32 }
 }
 
 // ---- video: codec, pixels, capture ----
 
-const VIDEO_W: u32 = 640;
-const VIDEO_H: u32 = 360;
-const VIDEO_FPS: u32 = 15;
+/// Capture ceiling: 720p, with half and quarter layers derived from it.
+const VIDEO_W: u32 = 1280;
+const VIDEO_H: u32 = 720;
+const VIDEO_FPS: u32 = 30;
 
 /// VP8 over the system libvpx: realtime settings, one layer.
 mod vp8 {
