@@ -13,8 +13,9 @@ back-scroll, rich room topic in the header (3 lines, click to expand), members
 right panel (sorted, 50 more per scroll) with member profiles on avatar click,
 composer with an attachment menu (plus button while the draft is empty: send a file via the
 native picker or drag-and-drop onto the window, previewed with a caption field; images go with
-a JPEG thumbnail and blurhash; or share a location from a map whose centre is the pin; the send
-button takes its place once there is text), log out, Dock icon, window title with the open room. Layout follows Compound (element-hq/compound: 300 px sidebar,
+a JPEG thumbnail and blurhash, EXIF orientation applied; or share a location from a map whose
+centre is the pin, started at the device's CoreLocation fix when the app is bundled, else the
+room's last share; the send button takes its place once there is text), log out, Dock icon, window title with the open room. Layout follows Compound (element-hq/compound: 300 px sidebar,
 40/32 px avatars, decorative avatar colours from `useIdColorHash`) on Blender's
 canvas and widgets.
 
@@ -82,6 +83,11 @@ cargo run --release
 
 Needs CMake and a C compiler (blenderui-sys builds the BUI kit from source).
 macOS Cocoa backend is marked experimental upstream; it works here.
+
+macOS only shows its Location, Camera and Microphone permission prompts to bundled apps, so
+`./bundle.sh` wraps the binary as `target/release/maser.app` (with `Info.plist`, whose usage
+strings are also linked into the bare binary as an `__info_plist` section by `build.rs`). Run
+the `.app` for location sharing and real camera calls; the bare binary does everything else.
 
 Headless smoke test (no window, no screen-recording permission needed):
 

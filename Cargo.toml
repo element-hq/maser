@@ -64,6 +64,12 @@ rfd = { version = "0.18", default-features = false }
 mime_guess2 = "2"
 mime = "0.3"
 
+# Device location for sharing (CoreLocation; already in the graph via rfd's notification path).
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.5"
+objc2-foundation = { version = "0.2", default-features = false, features = ["NSArray", "NSObject"] }
+objc2-core-location = { version = "0.2", default-features = false, features = ["CLLocationManager", "CLLocationManagerDelegate", "CLLocation"] }
+
 # Mirror the SDK workspace's patches so the dependency graph resolves identically.
 [patch."https://github.com/ruma/ruma"]
 ruma = { path = "../ruma/crates/ruma" }

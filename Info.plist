@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleIdentifier</key>
+	<string>io.element.maser</string>
+	<key>CFBundleName</key>
+	<string>maser</string>
+	<key>CFBundleExecutable</key>
+	<string>maser</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>NSLocationUsageDescription</key>
+	<string>Share your location in a room.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Share your location in a room.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Video calls.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Voice and video calls.</string>
+</dict>
+</plist>
