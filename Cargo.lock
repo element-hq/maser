@@ -3658,6 +3658,7 @@ dependencies = [
  "matrix-sdk-base",
  "matrix-sdk-sqlite",
  "matrix-sdk-ui",
+ "mime",
  "mime_guess2",
  "nokhwa",
  "rfd",
