@@ -12,6 +12,7 @@
 use std::{collections::{HashMap, HashSet}, pin::Pin, sync::Arc, time::Duration};
 
 mod actions;
+mod rooms;
 mod app;
 mod composer;
 mod backend;
@@ -25,7 +26,7 @@ mod sdk;
 mod text;
 mod timeline;
 
-use {actions::*, backend::*, media::*, sdk::*, text::*, timeline::*};
+use {actions::*, backend::*, media::*, rooms::*, sdk::*, text::*, timeline::*};
 
 use futures_util::{Stream, StreamExt};
 
@@ -71,7 +72,11 @@ struct RoomSummary {
     unread: u64,
     preview: Option<String>,
     members: u64,
+    /// Sort key: the latest activity.
     ts: u64,
+    /// When the previewed event was sent (0: none).
+    at: u64,
+    encrypted: bool,
 }
 
 #[derive(Clone, PartialEq)]
@@ -228,7 +233,18 @@ fn clock(ts: u64) -> String {
     chrono::Local.timestamp_millis_opt(ts as i64).single().map(|t| t.format("%H:%M").to_string()).unwrap_or_default()
 }
 
+/// When something happened, briefly, for the room list: the time today, the weekday within the
+/// last week, else the date.
+fn brief(ts: u64) -> String {
+    use chrono::TimeZone;
+    let Some(t) = chrono::Local.timestamp_millis_opt(ts as i64).single() else { return String::new() };
+    let days = (chrono::Local::now().date_naive() - t.date_naive()).num_days();
+    t.format(match days { 0 => "%H:%M", 1..7 => "%a", _ => "%-d %b" }).to_string()
+}
+
 enum Cmd {
+    /// The directory, new chats and rooms, invites and room settings (see `rooms`).
+    Rooms(RoomCmd),
     Login { hs: String, user: String, pass: String },
     /// OIDC (MAS): open the browser, wait for the loopback redirect.
     Oidc { hs: String },
@@ -368,6 +384,10 @@ struct Maser {
     removing: Option<String>,
     /// The edit-history modal: the event and its versions (timestamp, body), oldest first; None while loading.
     history: Option<(String, Option<Vec<(u64, String)>>)>,
+    /// The open room/people dialog, whether its request is under way, and how that failed.
+    dialog: Option<Dialog>,
+    dialog_busy: bool,
+    dialog_err: Option<String>,
     /// The source viewer: the event and its JSON (None while loading).
     source: Option<(String, Option<String>)>,
     goto: Option<Goto>,

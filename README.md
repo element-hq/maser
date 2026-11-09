@@ -197,6 +197,30 @@ switcher (name and canonical alias, arrows/Enter/Esc, all hits in a scrolling li
 `MASER_SWITCHER=<query>` pre-opens it and `MASER_KEYS="down enter"` injects input for
 smoke tests: keys, `wait:<frames>`, `wheel:<px>`).
 
+Source layout (egui branch): `main.rs` holds the shared types (`Cmd`, `Maser`, snapshots);
+`app.rs` the frame loop and input hooks; `backend.rs`/`sdk.rs` the SDK thread; `panels.rs`,
+`timeline.rs`, `composer.rs`, `media.rs`, `text.rs` the view; `actions.rs` what can be done
+to a message; `rooms.rs` the directory, new chats/rooms, invites and room settings;
+`modals.rs`, `login.rs`, `geo.rs`, `rtc.rs` the rest.
+
+Messages: right-click for quick reactions, reply, edit, copy link (a `matrix:` URI), view
+source, download and remove. Replies and edits go through the composer (context line above
+it, close button or Esc to cancel; an edit gives the previous draft back). "(edited)" opens
+the versions as word diffs. Files get a card with a download button. `matrix:` and matrix.to
+links are pills (avatar and name; "Message from <user>" for events, whose sender is looked
+up on demand) that navigate in-app: room, member panel, or scroll to and flash the message.
+
+Rooms: the list header ("All chats" until spaces exist) has Explore (public directory search
+and join) and a plus menu (start a chat, create a room). People are picked from the user
+directory or by typing a Matrix id; the same picker invites from the members panel. Room
+settings (cog in the room header) change name, avatar and topic and can turn encryption on.
+Room list rows show the previewed message's author (username, "You" for ours) and time.
+
+Hooks for those: `act:menu|reply|edit|remove|history|source|link|react` (on the newest
+message each applies to), `cancel`, `goto:<matrix URI>`, `dialog:dm|create|invite|settings|explore`,
+`find:<text>`, `choose`, `roomname:`/`roomtopic:`/`roomavatar:<value>`, `public`, `encrypt`,
+`submit`, `quit`.
+
 Gaps on this branch: without Inter installed `<b>` falls back to the regular
 face; emoji-presentation sequences (`❤\uFE0F`) are routed to an "emoji" family
 by hand (`append`) because egui ignores the variation selector and would use

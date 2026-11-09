@@ -24,6 +24,9 @@ impl Maser {
                 "members" => include_bytes!("../assets/icons/user-profile.png"),
                 "video-call" => include_bytes!("../assets/icons/video-call.png"),
                 "plus" => include_bytes!("../assets/icons/plus.png"),
+                "explore" => include_bytes!("../assets/icons/explore.png"),
+                "settings" => include_bytes!("../assets/icons/settings.png"),
+                "user-add" => include_bytes!("../assets/icons/user-add.png"),
                 "document" => include_bytes!("../assets/icons/document.png"),
                 "download" => include_bytes!("../assets/icons/download.png"),
                 _ => include_bytes!("../assets/icons/send-solid.png"),
@@ -151,7 +154,10 @@ impl Maser {
                 Panel::Members => {
                     Self::header(ui, |ui| {
                         ui.label(bold(format!("Members ({})", self.members.len())));
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| if self.icon_button(ui, "close").clicked() { self.panel = Panel::None; });
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if self.icon_button(ui, "close").clicked() { self.panel = Panel::None; }
+                            if self.icon_button(ui, "user-add").on_hover_text("Invite people").clicked() && let Some(room) = self.selected.clone() { self.show_dialog(Dialog::Invite(room, Picker::default())); }
+                        });
                     });
                     let room = self.selected.clone();
                     ui.add_space(8.0);
@@ -190,6 +196,18 @@ impl Maser {
         let right = if self.panel == Panel::None { 0.0 } else { self.layout.right.unwrap_or(260.0) };
         let left_max = (ui.available_width() - right - Self::CENTRE_MIN).max(200.0);
         let left = egui::Panel::left("rooms").default_size(self.layout.left.unwrap_or(300.0)).min_size(200.0).max_size(left_max).show(ui, |ui| {
+            // ponytail: "All chats" until spaces exist; then the selected space's avatar and name.
+            Self::header(ui, |ui| {
+                ui.label(bold("All chats").size(16.0));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let plus = self.icon_button(ui, "plus").on_hover_text("New chat or room");
+                    egui::Popup::menu(&plus).show(|ui| {
+                        if ui.button("Start a chat").clicked() { self.show_dialog(Dialog::Dm(Picker::default())); }
+                        if ui.button("Create a room").clicked() { self.show_dialog(Dialog::Create(RoomForm::default(), Picker::default())); }
+                    });
+                    if self.icon_button(ui, "explore").on_hover_text("Explore rooms").clicked() { self.show_dialog(Dialog::Directory(String::new(), None)); }
+                });
+            });
             egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
                 ui.add_space(8.0);
                 let rooms = self.rooms.clone();
@@ -202,8 +220,16 @@ impl Maser {
                         // Fixed-height row (a nested layout would otherwise take the whole scroll area);
                         // badge first (right to left) so the text column truncates to what is left.
                         ui.allocate_ui_with_layout(Vec2::new(ui.available_width() - 8.0, 40.0), Layout::right_to_left(Align::Center), |ui| {
+                            // Right column: when the previewed message was sent, over the unread badge.
+                            let when = ui.painter().layout_no_wrap(if r.at > 0 { brief(r.at) } else { String::new() }, FontId::proportional(11.0), c(TEXT_SECONDARY));
+                            let count = ui.painter().layout_no_wrap(if r.unread > 0 { r.unread.to_string() } else { String::new() }, FontId::proportional(11.0), Color32::WHITE);
+                            let badge = Vec2::new((count.size().x + 10.0).max(18.0), 18.0);
+                            let (side, _) = ui.allocate_exact_size(Vec2::new(when.size().x.max(if r.unread > 0 { badge.x } else { 0.0 }), 40.0), Sense::hover());
+                            ui.painter().galley(pos2(side.right() - when.size().x, side.top() + 2.0), when, Color32::PLACEHOLDER);
                             if r.unread > 0 {
-                                ui.add(egui::Button::new(RichText::new(r.unread.to_string()).size(11.0).color(Color32::WHITE)).fill(c(ACCENT)).corner_radius(10.0));
+                                let b = Rect::from_min_size(pos2(side.right() - badge.x, side.bottom() - badge.y), badge);
+                                ui.painter().rect_filled(b, 9.0, c(ACCENT));
+                                ui.painter().galley(b.center() - count.size() / 2.0, count, Color32::PLACEHOLDER);
                             }
                             ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), 40.0), Layout::left_to_right(Align::Center), |ui| {
                                 self.avatar(ui, r.avatar.as_ref(), r.id.as_str(), &r.name, 40.0);
@@ -254,6 +280,7 @@ impl Maser {
                         self.panel = if self.panel == Panel::None { self.send(Cmd::Members(id)); Panel::Members } else { Panel::None };
                     }
                     if room.is_some() && self.call.as_ref().is_none_or(|c| c.ended) && self.icon_button(ui, "video-call").clicked() && let Some(id) = self.selected.clone() { self.call(id); }
+                    if room.is_some() && self.icon_button(ui, "settings").on_hover_text("Room settings").clicked() { self.room_settings(); }
                 });
         }));
         self.call_bar(ui);

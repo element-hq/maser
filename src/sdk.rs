@@ -150,11 +150,17 @@ impl Sdk {
     }
 
     pub(crate) fn rooms(&mut self) -> Vec<RoomSummary> {
+        let me = self.client.user_id().map(|u| u.to_owned());
         let mut rooms: Vec<RoomSummary> = self.client.joined_rooms().into_iter().filter(|r| !r.is_space()).map(|r| {
             let latest = matrix_sdk::BaseRoom::latest_event(&r); // the sync one, not Room::latest_event().await
             let preview = match &latest {
                 LatestEventValue::Remote(ev) => ev.raw().get_field::<serde_json::Value>("content").ok().flatten()
-                    .and_then(|c| c.get("body")?.as_str().map(|s| s.chars().take(80).collect())),
+                    .and_then(|c| c.get("body")?.as_str().map(|s| s.chars().take(80).collect::<String>()))
+                    // ponytail: the author by username; resolve display names (async) if that reads badly.
+                    .map(|body| match ev.raw().get_field::<OwnedUserId>("sender").ok().flatten() {
+                        Some(u) => format!("{}: {body}", if Some(&*u) == me.as_deref() { "You" } else { u.localpart() }),
+                        None => body,
+                    }),
                 _ => None,
             };
             let ts: u64 = latest.timestamp().map(|t| t.0.into()).unwrap_or(0);
@@ -165,6 +171,8 @@ impl Sdk {
                 alias: r.canonical_alias().map(|a| a.to_string()),
                 unread: r.num_unread_messages(),
                 preview,
+                at: ts,
+                encrypted: r.encryption_state().is_encrypted(),
                 members: r.joined_members_count(),
                 ts: ts.max(r.recency_stamp().map(u64::from).unwrap_or(0)),
             }

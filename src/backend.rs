@@ -175,6 +175,7 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                         ui.send(move |m| if let Some((id, v)) = &mut m.history && *id == event { *v = Some(versions); });
                     });
                 }
+                Cmd::Rooms(c) => if let Some(s) = &sdk { rooms::run(s.client.clone(), ui.clone(), c); },
                 Cmd::Sender(room, event) => if let Some(s) = &sdk && let Some(r) = s.client.get_room(&room) && let Ok(ev) = matrix_sdk::ruma::OwnedEventId::try_from(event.as_str()) {
                     let ui = ui.clone();
                     tokio::spawn(async move {
