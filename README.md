@@ -268,7 +268,17 @@ shows the decrypted and the encrypted form.
 Composer: multiline (Shift-Enter for a line break), sent as Markdown rendered to HTML. A
 matrix: or matrix.to link pasted in becomes a pill (its label on a pill background, the
 link on hover), sent as a link so readers get a pill; timeline pills and named links show
-their URL on hover too. Hooks: `focus`, `paste:<text>`, `send`. A
+their URL on hover too. Typing `@` or `#` lists matching members or rooms (by name or
+alias) over the input: Up/Down, Enter or a click picks one, Esc dismisses. A pill in the
+draft is its label between invisible marks (`PILL_MARK`) with its link kept beside
+(`draft_pills`); the pill is painted over the text field, and a user pill sets
+`m.mentions`. Hooks: `focus`, `paste:<text>`, `type:<text>`, `key:<up|down|enter|esc>`, `send`.
+
+The right panel is remembered per room (`rooms` in `~/.maser/layout`): what it showed
+(members, a member, the thread index, a thread) and its width. A file dropped on the window
+goes to the thread when dropped over an open thread panel (decided once the pointer next
+moves, since no positions arrive during an OS drag); the upload modal has a "Send in
+thread" checkbox while a thread is open. Hook: `drop:<x>:<path>`. A
 file to send is previewed in a modal (up to 800x600, a video by its poster) with a caption.
 
 Members: a row opens the member's info: avatar (up to 256 px), power level (a dropdown

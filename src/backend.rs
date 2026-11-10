@@ -16,6 +16,9 @@ fn text_content(body: &str) -> RoomMessageEventContent {
     let mut c = match body.strip_prefix("/me ") { Some(e) => RoomMessageEventContent::emote_markdown(e), None => RoomMessageEventContent::text_markdown(body) };
     // The plain body names a pill by its label, not as the Markdown link it travels as.
     use matrix_sdk::ruma::events::room::message::MessageType;
+    // People named by a pill are mentioned (and so notified).
+    let users: Vec<OwnedUserId> = body.split("](https://matrix.to/#/").skip(1).filter_map(|s| s.split(')').next()?.parse().ok()).collect();
+    if !users.is_empty() { c = c.add_mentions(matrix_sdk::ruma::events::Mentions::with_user_ids(users)); }
     match &mut c.msgtype { MessageType::Text(t) => t.body = pill_plain(&t.body), MessageType::Emote(t) => t.body = pill_plain(&t.body), _ => {} }
     c
 }

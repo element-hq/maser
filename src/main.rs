@@ -201,8 +201,11 @@ struct Persisted {
     win: Option<[f32; 4]>,
     left: Option<f32>,
     right: Option<f32>,
-    /// `members` or `member:<user id>`.
+    /// `members`, `member:<user id>`, `threads` or `thread:<root event id>`.
     panel: Option<String>,
+    /// Per room: what its right panel showed (as `panel`) and how wide.
+    #[serde(default)]
+    rooms: HashMap<String, (Option<String>, Option<f32>)>,
     /// Room list sections (by label): dragged heights, and which are collapsed.
     #[serde(default)]
     sections: HashMap<String, f32>,
@@ -215,9 +218,12 @@ struct Persisted {
 
 impl Persisted {
     fn load() -> Persisted { std::fs::read(data_dir().join("layout")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default() }
-    fn panel(&self) -> Panel {
-        match self.panel.as_deref() {
+    fn panel(&self) -> Panel { Self::panel_of(self.panel.as_deref()) }
+    /// (A thread is opened by `Maser::open_thread`, not from here.)
+    fn panel_of(panel: Option<&str>) -> Panel {
+        match panel {
             Some("members") => Panel::Members,
+            Some("threads") => Panel::Threads,
             Some(p) if let Some(id) = p.strip_prefix("member:") => Panel::Member(Member { id: id.to_owned(), name: id.to_owned(), avatar: None, resolved: false }),
             _ => Panel::None,
         }
@@ -568,6 +574,14 @@ struct Maser {
     uploading: Option<(std::path::PathBuf, String)>,
     /// The file or location being picked is for the open thread, not the room.
     to_thread: bool,
+    /// A file dropped on the window, where the pointer was known to be then, and when: it
+    /// goes to the room or the thread once the pointer says which it was dropped on.
+    dropped: Option<(std::path::PathBuf, Option<egui::Pos2>, f64)>,
+    /// The mention list over the composer: the highlighted row, the mention (its start in the
+    /// draft) it was dismissed for, and the room whose members were asked for on its account.
+    ac_sel: usize,
+    ac_off: Option<usize>,
+    ac_asked: Option<OwnedRoomId>,
     tiles: Option<walkers::HttpTiles>,
     /// The lightbox map's view; reset to the point when it opens.
     map_mem: walkers::MapMemory,

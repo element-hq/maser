@@ -128,8 +128,38 @@ pub(crate) fn pill_paste(draft: &mut String, pasted: &str) -> (Vec<(String, Stri
     (pills, end)
 }
 
+/// The mention being typed up to the cursor (a byte offset): where it starts, its sigil
+/// (@ for people, # for rooms) and what has been typed after that.
+pub(crate) fn mention_at(draft: &str, cursor: usize) -> Option<(usize, char, &str)> {
+    let before = draft.get(..cursor)?;
+    let start = before.char_indices().rev().find(|(_, c)| c.is_whitespace() || *c == PILL_MARK).map_or(0, |(i, c)| i + c.len_utf8());
+    let sigil = before[start..].chars().next().filter(|c| matches!(c, '@' | '#'))?;
+    Some((start, sigil, &before[start + 1..]))
+}
+
+#[test]
+fn mentions_at() {
+    assert_eq!(mention_at("hi @al", 6), Some((3, '@', "al")));
+    assert_eq!(mention_at("#", 1), Some((0, '#', "")));
+    assert_eq!(mention_at("hi @al there", 12), None);
+    assert_eq!(mention_at("mail a@b", 8), None);
+    assert_eq!(mention_at("\u{2060}Bob\u{2060}@c", 11), Some((9, '@', "c")));
+}
+
+/// A pill painted over text laid out with `PILL_LEAD` ahead of its label (the composer's:
+/// a text edit paints only text). `a` and `b`: the cursor's rects at the label's ends.
+// ponytail: the selection highlight does not show through a pill; paint it under if that grates.
+pub(crate) fn paint_pill(painter: &egui::Painter, a: Rect, b: Rect, url: &str, label: &str, f: &TextFormat) {
+    let Some(p) = pill(label, url) else { return };
+    if a.top() != b.top() { return; } // wrapped across rows: left as text, as in the timeline
+    let tex = KNOWN.with_borrow_mut(|k| p.avatar.as_ref().and_then(|u| k.tex.get(u).copied().or_else(|| { k.wants.push(Want::Avatar(u.clone())); None })));
+    painter.rect_filled(Rect::from_min_max(pos2(a.left() - PILL_LEAD, a.top()), pos2(b.right() + 3.0, b.bottom())).shrink2(Vec2::new(0.0, 1.0)), 10.0, c(BORDER));
+    paint_avatar(painter, Rect::from_center_size(pos2(a.left() - PILL_LEAD + 10.0, a.center().y), Vec2::splat(16.0)), tex, &p.id, &p.name);
+    let g = painter.layout_no_wrap(label.to_owned(), f.font_id.clone(), c(TEXT_PRIMARY));
+    painter.galley(pos2(a.left(), a.center().y - g.size().y / 2.0), g, Color32::PLACEHOLDER);
+}
+
 /// A draft as it is sent: its pills as Markdown links (pills again for whoever reads it).
-// ponytail: a user pill does not set m.mentions (no ping); add when Cmd::Send carries mentions.
 pub(crate) fn pill_expand(draft: &str, pills: &[(String, String)]) -> String {
     let mut out = draft.to_owned();
     for (label, url) in pills { out = out.replace(label, &format!("[{}]({url})", label.trim_matches(PILL_MARK).replace(['[', ']'], ""))); }
@@ -187,7 +217,7 @@ pub(crate) fn plain_job(text: &str, size: f32, colour: Color32) -> LayoutJob {
 }
 
 /// Room ahead of a pill's label: 2 px, the 16 px avatar, 4 px.
-const PILL_LEAD: f32 = 22.0;
+pub(crate) const PILL_LEAD: f32 = 22.0;
 
 impl Text {
     pub(crate) fn plain(text: &str, size: f32, colour: Color32) -> Text {

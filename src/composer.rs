@@ -39,6 +39,45 @@ impl Maser {
         }
     }
 
+    /// Who (@) or what room (#) a mention being typed could be: (as a member row, its link),
+    /// best matches first. Rooms match on their name or alias.
+    fn candidates(&mut self, sigil: char, q: &str) -> Vec<(Member, String)> {
+        let hit = |a: &str| a.to_lowercase().contains(q);
+        let mut out: Vec<(Member, String)> = if sigil == '@' {
+            // The member list is otherwise only fetched for the right panel.
+            if self.members.is_empty() && let Some(room) = self.selected.clone() && self.ac_asked.as_ref() != Some(&room) { self.ac_asked = Some(room.clone()); self.send(Cmd::Members(room)); }
+            self.members.iter().filter(|m| hit(&m.name) || hit(&m.id)).map(|m| (m.clone(), format!("https://matrix.to/#/{}", m.id))).collect()
+        } else {
+            self.rooms.iter().filter(|r| hit(&r.name) || r.alias.as_deref().is_some_and(hit)).map(|r| {
+                let at = r.alias.clone().unwrap_or_else(|| r.id.to_string());
+                (Member { id: at.clone(), name: r.name.clone(), avatar: r.avatar.clone(), resolved: true }, format!("https://matrix.to/#/{at}"))
+            }).collect()
+        };
+        // ponytail: a linear scan a frame while the list is up; index it if rooms of 10k members drag.
+        out.sort_by_key(|(m, _)| !(m.name.to_lowercase().starts_with(q) || m.id.trim_start_matches(['@', '#', '!']).to_lowercase().starts_with(q)));
+        out.truncate(8);
+        // Members are known by id until a row shows them: these rows do.
+        for (m, _) in out.iter().filter(|(m, _)| !m.resolved) {
+            if let (Some(room), Ok(uid)) = (self.selected.clone(), m.id.parse::<OwnedUserId>()) { self.send(Cmd::Profile(room, uid)); }
+            if let Some(u) = &m.avatar && !self.images.contains_key(u.as_str()) { self.send(Cmd::Avatar(u.clone())); }
+        }
+        out
+    }
+
+    /// Put a picked mention in the draft as a pill, in place of what was typed of it.
+    fn pick_mention(&mut self, ctx: &egui::Context, input: egui::Id, start: usize, cursor: usize, (m, url): &(Member, String)) {
+        let label = format!("{PILL_MARK}{}{PILL_MARK}", m.name);
+        self.draft.replace_range(start..cursor, &format!("{label} "));
+        let at = self.draft[..start + label.len() + 1].chars().count();
+        self.draft_pills.push((label, url.clone()));
+        if let Some(mut s) = TextEdit::load_state(ctx, input) {
+            s.cursor.set_char_range(Some(egui::text::CCursorRange::one(egui::text::CCursor::new(at))));
+            s.store(ctx, input);
+        }
+        self.focus_composer = true;
+        ctx.request_repaint();
+    }
+
     pub(crate) fn composer(&mut self, ui: &mut egui::Ui) {
         egui::Panel::bottom(if self.in_thread { "thread composer" } else { "composer" }).show(ui, |ui| {
             ui.add_space(6.0);
@@ -73,6 +112,27 @@ impl Maser {
                         }
                     });
                 });
+                // A mention being typed (@someone, #room): who or what it could be, listed over the input.
+                // Up and Down move through them, Enter picks, Esc puts the list away.
+                let input = egui::Id::unique(("composer input", self.in_thread));
+                let focused = ui.memory(|m| m.has_focus(input));
+                let cursor = TextEdit::load_state(ui.ctx(), input).and_then(|s| s.cursor.char_range()).map(|r| self.draft.char_indices().nth(r.primary.index.into()).map_or(self.draft.len(), |(b, _)| b));
+                let token = cursor.filter(|_| enabled).and_then(|cur| mention_at(&self.draft, cur).map(|(start, sigil, q)| (start, cur, sigil, q.to_lowercase())));
+                if token.as_ref().map(|t| t.0) != self.ac_off { self.ac_off = None; }
+                let cands = match &token { Some((_, _, sigil, q)) if self.ac_off.is_none() => self.candidates(*sigil, q), _ => vec![] };
+                let mut pick = None;
+                if !cands.is_empty() && focused {
+                    let n = cands.len();
+                    self.ac_sel = self.ac_sel.min(n - 1);
+                    ui.input_mut(|i| {
+                        let none = egui::Modifiers::NONE;
+                        if i.consume_key(none, egui::Key::ArrowDown) { self.ac_sel = (self.ac_sel + 1) % n; }
+                        if i.consume_key(none, egui::Key::ArrowUp) { self.ac_sel = (self.ac_sel + n - 1) % n; }
+                        if i.consume_key(none, egui::Key::Enter) { pick = Some(self.ac_sel); }
+                        if i.consume_key(none, egui::Key::Escape) { self.ac_off = token.as_ref().map(|t| t.0); }
+                    });
+                }
+                if let (Some(n), Some((start, cur, ..))) = (pick.take(), &token) { self.pick_mention(ui.ctx(), input, *start, *cur, &cands[n]); }
                 // A reply or edit is abandoned here (or with Esc), not by sending.
                 let esc = self.lightbox.is_none() && self.menu.is_none() && self.history.is_none() && self.switcher.is_none() && ui.input(|i| i.key_pressed(egui::Key::Escape));
                 if self.compose != Compose::New && (self.icon_button(ui, "close").on_hover_text("Cancel").clicked() || esc) {
@@ -83,24 +143,24 @@ impl Maser {
                 let me = self.acting.clone().filter(|_| enabled && self.accounts.len() > 1).and_then(|u| self.accounts.iter().find(|a| a.user == u).cloned());
                 // Enter sends; Shift-Enter is a line break (what Enter is to a multiline edit).
                 // ponytail: the input grows with its lines without limit; scroll it past a dozen if essays get pasted.
-                let input = egui::Id::unique(("composer input", self.in_thread));
                 let send = enabled && ui.memory(|m| m.has_focus(input)) && ui.input_mut(|i| !i.modifiers.shift && i.consume_key(i.modifiers, egui::Key::Enter));
-                // A Matrix link pasted in becomes a pill: its label in the text, on a pill's background.
-                // ponytail: no avatar or rounded ends in here (a TextEdit paints only text); the sent message has the real thing.
-                let pasted = ui.input(|i| i.events.iter().find_map(|e| if let egui::Event::Paste(s) = e { Some(s.clone()) } else { None })).filter(|_| ui.memory(|m| m.has_focus(input)));
+                // Pills (a mention picked, a Matrix link pasted) are their label in the text, with room
+                // ahead of it for the avatar; the pill itself is painted over that afterwards.
+                let pasted = ui.input(|i| i.events.iter().find_map(|e| if let egui::Event::Paste(s) = e { Some(s.clone()) } else { None })).filter(|_| focused);
                 self.draft_pills.retain(|(l, _)| self.draft.contains(l.as_str()));
                 let pills = self.draft_pills.clone();
+                let fmt = TextFormat { font_id: egui::TextStyle::Body.resolve(ui.style()), color: ui.visuals().override_text_color.unwrap_or_else(|| ui.visuals().widgets.inactive.text_color()), ..Default::default() };
                 let mut layouter = |ui: &egui::Ui, text: &dyn egui::TextBuffer, wrap: f32| {
-                    let f = TextFormat { font_id: egui::TextStyle::Body.resolve(ui.style()), color: ui.visuals().override_text_color.unwrap_or_else(|| ui.visuals().widgets.inactive.text_color()), ..Default::default() };
                     let mut job = LayoutJob::default();
                     job.wrap.max_width = wrap;
                     let mut rest = text.as_str();
                     while let Some((i, label)) = pills.iter().filter_map(|(l, _)| rest.find(l.as_str()).map(|i| (i, l))).min_by_key(|x| x.0) {
-                        job.append(&rest[..i], 0.0, f.clone());
-                        job.append(label, 0.0, TextFormat { background: c(BORDER), ..f.clone() });
+                        job.append(&rest[..i], 0.0, fmt.clone());
+                        job.append("", PILL_LEAD, fmt.clone());
+                        job.append(label, 0.0, fmt.clone());
                         rest = &rest[i + label.len()..];
                     }
-                    job.append(rest, 0.0, f);
+                    job.append(rest, 0.0, fmt.clone());
                     ui.fonts_mut(|f| f.layout_job(job))
                 };
                 let out = TextEdit::multiline(&mut self.draft).id(input).desired_rows(1).margin(egui::Margin::symmetric(8, 6)).hint_text(hint).desired_width(ui.available_width() - if me.is_some() { 44.0 } else { 0.0 }).interactive(enabled).layouter(&mut layouter).show(ui);
@@ -111,12 +171,42 @@ impl Maser {
                     let mut state = out.state;
                     state.cursor.set_char_range(Some(egui::text::CCursorRange::one(egui::text::CCursor::new(self.draft[..end].chars().count()))));
                     state.store(ui.ctx(), input);
+                    ui.ctx().request_repaint();
+                } else {
+                    let at = |byte: usize| out.galley.pos_from_cursor(egui::text::CCursor::new(self.draft[..byte].chars().count())).translate(out.galley_pos.to_vec2());
+                    let painter = ui.painter().with_clip_rect(out.text_clip_rect);
+                    let hover = edit.hover_pos();
+                    let mut over = None;
+                    for (label, url) in &self.draft_pills {
+                        for (i, _) in self.draft.match_indices(label.as_str()) {
+                            let (a, b) = (at(i), at(i + label.len()));
+                            paint_pill(&painter, a, b, url, label.trim_matches(PILL_MARK), &fmt);
+                            if hover.is_some_and(|p| Rect::from_min_max(pos2(a.left() - PILL_LEAD, a.top()), b.right_bottom()).contains(p)) { over = Some(url.clone()); }
+                        }
+                    }
+                    // Hovering a pill says where it goes.
+                    if let Some(url) = over { edit = edit.on_hover_text_at_pointer(url); }
                 }
-                // Hovering a pill says where it goes.
-                if let Some(pos) = edit.hover_pos() {
-                    let ch = out.galley.cursor_from_pos(pos - out.galley_pos).index;
-                    let byte = self.draft.char_indices().nth(ch.into()).map_or(self.draft.len(), |(b, _)| b);
-                    if let Some((_, url)) = self.draft_pills.iter().find(|(l, _)| self.draft.match_indices(l.as_str()).any(|(i, _)| (i..i + l.len()).contains(&byte))) { edit = edit.on_hover_text_at_pointer(url); }
+                // The mention list, growing up from the input's top edge.
+                if !cands.is_empty() {
+                    let mut clicked = None;
+                    egui::Area::new(egui::Id::unique(("mentions", self.in_thread))).order(egui::Order::Foreground).pivot(egui::Align2::LEFT_BOTTOM).fixed_pos(edit.rect.left_top() - Vec2::new(0.0, 6.0)).show(ui.ctx(), |ui| {
+                        egui::Frame::popup(ui.style()).show(ui, |ui| {
+                            ui.set_width(edit.rect.width().min(360.0));
+                            for (n, (m, _)) in cands.iter().enumerate() {
+                                let bg = ui.painter().add(egui::Shape::Noop);
+                                let row = ui.scope_builder(egui::UiBuilder::new().sense(Sense::click()), |ui| ui.horizontal(|ui| {
+                                    ui.set_width(ui.available_width());
+                                    self.avatar(ui, m.avatar.as_ref(), &m.id, &m.name, 24.0);
+                                    ui.add(Label::new(RichText::new(&m.name)).selectable(false));
+                                    ui.add(Label::new(RichText::new(&m.id).size(11.0).color(c(TEXT_SECONDARY))).truncate().selectable(false));
+                                })).response;
+                                if n == self.ac_sel || row.hovered() { ui.painter().set(bg, egui::Shape::rect_filled(row.rect.expand(2.0), 4.0, if n == self.ac_sel { c(SELECTED) } else { Color32::from_white_alpha(8) })); }
+                                if row.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() { clicked = Some(n); }
+                            }
+                        });
+                    });
+                    if let (Some(n), Some((start, cur, ..))) = (clicked, &token) { self.pick_mention(ui.ctx(), input, *start, *cur, &cands[n]); }
                 }
                 if let Some(a) = me {
                     let who = self.selected.as_ref().and_then(|id| self.rooms.iter().find(|r| &r.id == id)).map(|r| r.who.clone()).filter(|w| !w.is_empty()).unwrap_or_else(|| vec![a.user.clone()]);
