@@ -58,6 +58,17 @@ pub(crate) fn event_senders(senders: impl IntoIterator<Item = (String, String)>)
     KNOWN.with_borrow_mut(|k| k.senders.extend(senders));
 }
 
+/// A user's name and avatar (asked for, once, when we do not know them yet).
+pub(crate) fn face(id: &str) -> (String, Option<String>) {
+    KNOWN.with_borrow_mut(|k| match k.names.get(id) {
+        Some(n) => n.clone(),
+        None => {
+            if k.asked.insert(id.to_owned()) { k.wants.push(Want::User(id.to_owned())); }
+            (id.trim_start_matches('@').split(':').next().unwrap_or(id).to_owned(), None)
+        }
+    })
+}
+
 pub(crate) fn pill_tex(uri: String, tex: egui::TextureId) { KNOWN.with_borrow_mut(|k| { k.tex.insert(uri, tex); }); }
 
 pub(crate) fn pill_wants() -> Vec<Want> { KNOWN.with_borrow_mut(|k| std::mem::take(&mut k.wants)) }

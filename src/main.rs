@@ -211,6 +211,10 @@ struct Item {
     edited: bool,
     /// A text message of ours the composer can edit.
     editable: bool,
+    /// The first item after our read marker: what follows is new to us.
+    fresh: bool,
+    /// Who else has read up to here, most recent first.
+    receipts: Vec<String>,
 }
 
 impl Item {
@@ -352,6 +356,8 @@ enum Cmd {
     As(OwnedUserId),
     /// The accounts toggled off: their rooms and spaces are left out.
     Off(Vec<OwnedUserId>),
+    /// We are (or have stopped) typing in a room.
+    Typing(OwnedRoomId, bool),
     /// A member's power level in a room, and ours over them.
     Power(OwnedRoomId, OwnedUserId),
     /// Open the account's page at its account service (MAS).
@@ -502,6 +508,14 @@ struct Maser {
     map_mem: walkers::MapMemory,
     icons: HashMap<&'static str, egui::TextureHandle>,
     member_filter: String,
+    /// Who is typing in the open room (names), and whether their line's space is kept now
+    /// that they have stopped (so the timeline does not jump back down).
+    typing: Vec<String>,
+    typing_hole: bool,
+    /// Where we had read up to when the room was opened (the item after it) and when that was
+    /// shown: a line that fades. `marker_done`: decided for this visit.
+    marker: Option<(String, f64)>,
+    marker_done: bool,
     /// The member in the right panel: their power (and who it was asked for), a custom level
     /// being typed, and a kick (false) or ban (true) of someone awaiting its reason.
     power: Option<Power>,
