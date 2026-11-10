@@ -51,7 +51,7 @@ impl Maser {
             ui.add_space(8.0);
             match &json {
                 None => { ui.spinner(); }
-                Some(j) => { egui::ScrollArea::both().max_height(420.0).auto_shrink([false, true]).show(ui, |ui| ui.add(Label::new(RichText::new(j).monospace().size(12.0)).extend())); }
+                Some(j) => { egui::ScrollArea::vertical().max_height(420.0).auto_shrink([false, true]).show(ui, |ui| ui.add(Label::new(RichText::new(j).monospace().size(12.0)).wrap())); }
             }
             ui.add_space(8.0);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -79,8 +79,12 @@ impl Maser {
             ui.label(RichText::new("It is removed for everyone, and this cannot be undone.").color(c(TEXT_SECONDARY)));
             ui.add_space(12.0);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui.button(RichText::new("Remove").color(c(CRITICAL))).clicked() { choice = Some(true); }
-                if ui.button("Cancel").clicked() { choice = Some(false); }
+                let remove = ui.button(RichText::new("Remove").color(c(CRITICAL)));
+                let cancel = ui.button("Cancel");
+                // Remove has the keyboard (Enter does it) unless Cancel was tabbed to.
+                if !cancel.has_focus() { remove.request_focus(); }
+                if remove.clicked() { choice = Some(true); }
+                if cancel.clicked() { choice = Some(false); }
             });
         });
         if choice == Some(true) && let Some(room) = self.selected.clone() { self.send(Cmd::Redact(room, id)); }
