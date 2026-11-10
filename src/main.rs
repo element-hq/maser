@@ -102,6 +102,24 @@ struct Account {
 /// What an account can be colour coded with (the nth account starts with the nth).
 const SWATCHES: [u32; 8] = [0x0dbd8b, 0x4a9eff, 0xf5a623, 0xe64f7a, 0xa66cf0, 0x2ec4c4, 0xd9d94a, 0xff7847];
 
+/// A member's standing in the open room, and what we may do about it.
+#[derive(Clone, PartialEq)]
+struct Power {
+    user: String,
+    /// Power levels (`i64::MAX`: a creator of a room where creators outrank every level).
+    level: i64,
+    mine: i64,
+    kick: bool,
+    ban: bool,
+    /// May we change their level?
+    promote: bool,
+}
+
+/// A power level as people say it.
+fn role(level: i64) -> String {
+    match level { i64::MAX => "Owner".into(), 150 => "Owner (150)".into(), 100 => "Admin (100)".into(), 50 => "Mod (50)".into(), 0 => "User (0)".into(), n => format!("Custom ({n})") }
+}
+
 #[derive(Clone, PartialEq)]
 struct Member {
     id: String,
@@ -335,6 +353,8 @@ enum Cmd {
     As(OwnedUserId),
     /// The accounts toggled off: their rooms and spaces are left out.
     Off(Vec<OwnedUserId>),
+    /// A member's power level in a room, and ours over them.
+    Power(OwnedRoomId, OwnedUserId),
     /// Open the account's page at its account service (MAS).
     Manage(OwnedUserId),
     /// Recovery key: restores the cross-signing secrets (so this device signs itself) and key backup.
@@ -481,6 +501,12 @@ struct Maser {
     map_mem: walkers::MapMemory,
     icons: HashMap<&'static str, egui::TextureHandle>,
     member_filter: String,
+    /// The member in the right panel: their power (and who it was asked for), a custom level
+    /// being typed, and a kick (false) or ban (true) of someone awaiting its reason.
+    power: Option<Power>,
+    power_asked: String,
+    custom_level: Option<i64>,
+    moderate: Option<(bool, OwnedUserId, String)>,
     /// Cmd/Ctrl-K room switcher: (query, highlighted row).
     switcher: Option<(String, usize)>,
     /// The open room's topic: plain text and, when it has one, HTML; expanded or clamped.

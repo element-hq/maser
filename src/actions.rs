@@ -84,6 +84,28 @@ impl Maser {
         if choice.is_some() || resp.should_close() { self.removing = None; }
     }
 
+    /// Kicking or banning someone asks why first.
+    pub(crate) fn moderate_modal(&mut self, ctx: &egui::Context) {
+        let Some((ban, user, mut reason)) = self.moderate.clone() else { return };
+        let mut choice = None;
+        let resp = egui::Modal::new(egui::Id::unique("moderate")).show(ctx, |ui| {
+            ui.set_width(340.0);
+            ui.label(bold(format!("{} {user}?", if ban { "Ban" } else { "Remove" })).size(16.0));
+            ui.add_space(4.0);
+            ui.label(RichText::new(if ban { "They are removed from the room and cannot come back until unbanned." } else { "They are removed from the room, and can rejoin if it lets them." }).color(c(TEXT_SECONDARY)));
+            ui.add_space(8.0);
+            let edit = ui.add(TextEdit::singleline(&mut reason).margin(egui::Margin::symmetric(8, 6)).hint_text("Reason (optional)").desired_width(f32::INFINITY));
+            if ui.ctx().memory(|m| m.focused().is_none()) { edit.request_focus(); }
+            ui.add_space(12.0);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ui.button(RichText::new(if ban { "Ban" } else { "Remove" }).color(c(CRITICAL))).clicked() { choice = Some(true); }
+                if ui.button("Cancel").clicked() { choice = Some(false); }
+            });
+        });
+        if choice == Some(true) && let Some(room) = self.selected.clone() { self.dialog_err = None; self.send(Cmd::Rooms(RoomCmd::Remove(room, user.clone(), ban, reason.clone()))); }
+        self.moderate = if choice.is_some() || resp.should_close() { None } else { Some((ban, user, reason)) };
+    }
+
     /// Every version of an edited message, newest first, each as a diff against the one before.
     pub(crate) fn history_modal(&mut self, ctx: &egui::Context) {
         let Some((_, versions)) = self.history.clone() else { return };

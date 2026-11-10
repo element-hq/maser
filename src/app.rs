@@ -6,7 +6,7 @@ impl Maser {
     pub(crate) fn fresh(tx: UnboundedSender<Cmd>, rx: std::sync::mpsc::Receiver<Box<dyn FnOnce(&mut Maser) + Send>>) -> Maser {
         Maser {
             tx, rx, logged_in: false, restoring: data_dir().join("session.json").exists(),
-            restore_room: std::fs::read_to_string(data_dir().join("last_room")).ok().and_then(|s| s.trim().parse().ok()), layout: Persisted::default(), seen: Persisted::default(), layout_dirty: None, probed: None, verified: None, verify: Verify::Idle, recovery_key: String::new(), verify_later: false, verify_as: None, accounts: vec![], acting: None, adding: false, hairline: 0.0, hs: std::env::var("MASER_HS").unwrap_or_default(), status: String::new(), user: String::new(), pass: String::new(),
+            restore_room: std::fs::read_to_string(data_dir().join("last_room")).ok().and_then(|s| s.trim().parse().ok()), layout: Persisted::default(), seen: Persisted::default(), layout_dirty: None, probed: None, verified: None, verify: Verify::Idle, recovery_key: String::new(), verify_later: false, power: None, power_asked: String::new(), custom_level: None, moderate: None, verify_as: None, accounts: vec![], acting: None, adding: false, hairline: 0.0, hs: std::env::var("MASER_HS").unwrap_or_default(), status: String::new(), user: String::new(), pass: String::new(),
             rooms: vec![], selected: None, trail: (vec![], 0), items: vec![], draft: String::new(), compose: Compose::New, focus_composer: false, menu: None, removing: None, history: None, source: None, spaces: vec![], space: None, space_filter: String::new(), space_open: false, room_menu: None, video: None, dialog: None, dialog_as: None, dialog_busy: false, dialog_err: None, goto: None, flash: None, can_redact: false, images: HashMap::new(), textures: HashMap::new(), lightbox: None, tiles: None, map_mem: walkers::MapMemory::default(), inject_scroll: None, pad: 0.0, icons: HashMap::new(), member_filter: String::new(), switcher: None, call: None, call_frames: HashMap::new(), call_tex: HashMap::new(), call_tile_h: HashMap::new(), geo: None,
             topic: None, topic_open: false, panel: Panel::None, members: vec![], shown: WINDOW, rescroll: 0, last: None, anchor: None,
             set_offset: None, last_off: 0.0, paginating: false, at_start: false, shot: None, shot_n: 0,
@@ -270,6 +270,10 @@ impl eframe::App for Maser {
                     Some(("as", n)) => if let Some(a) = n.parse().ok().and_then(|n: usize| self.accounts.get(n)).cloned() { self.act_as(a.user); },
                     Some(("login", up)) => if let (Some((u, p)), Some(a)) = (up.split_once(':'), self.accounts.first()) { self.send(Cmd::Login { hs: a.hs.clone(), user: u.to_owned(), pass: p.to_owned() }); },
                     None if k == "addaccount" => self.add_account(),
+                    // member:<id prefix> shows a member's info; kick / ban open the reason modal for them.
+                    Some(("member", p)) => if let Some(m) = self.members.iter().find(|m| m.id.starts_with(p)).cloned() { self.panel = Panel::Member(m); },
+                    Some(("level", n)) => if let (Panel::Member(m), Some(room)) = (&self.panel, self.selected.clone()) && let (Ok(u), Ok(n)) = (m.id.parse(), n.parse()) { self.send(Cmd::Rooms(RoomCmd::Level(room, u, n))); },
+                    None if k == "kick" || k == "ban" => if let Panel::Member(m) = &self.panel && let Ok(u) = m.id.parse() { self.moderate = Some((k == "ban", u, String::new())); },
                     None if k == "back" || k == "forward" => self.step(if k == "back" { -1 } else { 1 }),
                     None if k == "later" => self.verify_later = true, // the verify modal's "Not now"
                     Some(("dialogas", n)) => self.dialog_as = n.parse().ok().and_then(|n: usize| self.accounts.get(n)).map(|a| a.user.clone()),
@@ -315,6 +319,7 @@ impl eframe::App for Maser {
             self.room_menu(ctx);
             self.main(ui);
             self.remove_modal(ctx);
+            self.moderate_modal(ctx);
             self.history_modal(ctx);
             self.source_modal(ctx);
             self.dialog(ctx);

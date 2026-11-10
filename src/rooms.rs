@@ -70,13 +70,17 @@ pub(crate) enum RoomCmd {
     Leave(OwnedRoomId),
     /// Change what is given; `encrypt` turns encryption on.
     Set { room: OwnedRoomId, name: Option<String>, topic: Option<String>, avatar: Option<PathBuf>, encrypt: bool },
+    /// Remove someone from a room (true: ban them from it), with a reason.
+    Remove(OwnedRoomId, OwnedUserId, bool, String),
+    /// Give someone a power level.
+    Level(OwnedRoomId, OwnedUserId, i64),
 }
 
 impl RoomCmd {
     /// The room this is about, for those that are about one we may be in.
     pub(crate) fn room(&self) -> Option<OwnedRoomId> {
         match self {
-            RoomCmd::Invite(r, _) | RoomCmd::Tag(r, ..) | RoomCmd::Unread(r, _) | RoomCmd::Link(r) | RoomCmd::Leave(r) | RoomCmd::Set { room: r, .. } => Some(r.clone()),
+            RoomCmd::Invite(r, _) | RoomCmd::Tag(r, ..) | RoomCmd::Unread(r, _) | RoomCmd::Link(r) | RoomCmd::Leave(r) | RoomCmd::Set { room: r, .. } | RoomCmd::Remove(r, ..) | RoomCmd::Level(r, ..) => Some(r.clone()),
             _ => None,
         }
     }
@@ -424,6 +428,21 @@ pub(crate) fn run(client: Client, ui: UiSender, cmd: RoomCmd) {
                 if let Some(p) = &avatar { set_avatar(&r, p).await?; }
                 if encrypt { r.enable_encryption().await.map_err(err)?; }
                 if let Some(t) = topic { ui.send(move |m| if m.selected.as_ref() == Some(&room) { m.topic = Some((t, None)).filter(|t| !t.0.is_empty()); }); }
+                Ok(None)
+            }.await,
+            RoomCmd::Remove(room, user, ban, reason) => async {
+                let r = client.get_room(&room).ok_or("Not in that room")?;
+                let reason = Some(reason.trim()).filter(|r| !r.is_empty());
+                if ban { r.ban_user(&user, reason).await } else { r.kick_user(&user, reason).await }.map_err(err)?;
+                // They are gone: back to the (re-read) member list.
+                ui.send(move |m| if m.selected.as_ref() == Some(&room) { m.panel = Panel::Members; m.send(Cmd::Members(room)); });
+                Ok(None)
+            }.await,
+            RoomCmd::Level(room, user, level) => async {
+                let r = client.get_room(&room).ok_or("Not in that room")?;
+                let level = matrix_sdk::ruma::Int::try_from(level).map_err(|e| e.to_string())?;
+                r.update_power_levels(vec![(&user, level)]).await.map_err(err)?;
+                ui.send(|m| { m.power_asked.clear(); m.custom_level = None; }); // read it back
                 Ok(None)
             }.await,
         };

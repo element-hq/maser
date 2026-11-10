@@ -148,15 +148,55 @@ impl Maser {
                         if self.icon_button(ui, "back").clicked() { self.panel = Panel::Members; }
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| if self.icon_button(ui, "close").clicked() { self.panel = Panel::None; });
                     });
-                    ui.vertical_centered(|ui| {
+                    let (room, user) = (self.selected.clone(), m.id.parse::<OwnedUserId>().ok());
+                    if self.power_asked != m.id && let (Some(room), Some(user)) = (room.clone(), user.clone()) {
+                        (self.power, self.custom_level, self.power_asked) = (None, None, m.id.clone());
+                        self.send(Cmd::Power(room, user));
+                    }
+                    let power = self.power.clone().filter(|p| p.user == m.id);
+                    egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| ui.vertical_centered(|ui| {
                         ui.add_space(24.0);
-                        if self.avatar(ui, m.avatar.as_ref(), &m.id, &m.name, 96.0).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && let Some(u) = &m.avatar {
+                        // The avatar fills the panel (less three grid units a side), up to 256 px.
+                        let size = (ui.available_width() - 48.0).clamp(64.0, 256.0);
+                        if self.big_avatar(ui, m.avatar.as_ref(), &m.id, &m.name, size).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && let Some(u) = &m.avatar {
                             self.open_lightbox(u.as_str(), MediaSource::Plain(u.clone()));
                         }
                         ui.add_space(8.0);
                         ui.label(bold(&m.name).size(16.0));
                         ui.label(RichText::new(&m.id).size(12.0).color(c(TEXT_SECONDARY)));
-                    });
+                        let (Some(room), Some(user)) = (room, user) else { return };
+                        if let Some(p) = &power {
+                            ui.add_space(8.0);
+                            if p.promote {
+                                // Levels above our own cannot be given.
+                                egui::ComboBox::from_id_salt("power").selected_text(role(p.level)).show_ui(ui, |ui| {
+                                    for l in [150, 100, 50, 0] {
+                                        if ui.add_enabled(l <= p.mine, egui::Button::selectable(l == p.level, role(l))).clicked() && l != p.level {
+                                            self.dialog_err = None;
+                                            self.send(Cmd::Rooms(RoomCmd::Level(room.clone(), user.clone(), l)));
+                                        }
+                                    }
+                                    if ui.selectable_label(self.custom_level.is_some(), "Custom…").clicked() { self.custom_level = Some(if p.level == i64::MAX { 0 } else { p.level }); }
+                                });
+                                if let Some(mut l) = self.custom_level {
+                                    ui.allocate_ui_with_layout(Vec2::new(140.0, 24.0), Layout::left_to_right(Align::Center), |ui| {
+                                        ui.add(egui::DragValue::new(&mut l).range(-1000..=p.mine.min(1000)));
+                                        self.custom_level = Some(l);
+                                        if ui.button("Set level").clicked() { self.dialog_err = None; self.send(Cmd::Rooms(RoomCmd::Level(room.clone(), user.clone(), l))); }
+                                    });
+                                }
+                            } else {
+                                ui.label(RichText::new(role(p.level)).color(c(TEXT_SECONDARY)));
+                            }
+                        }
+                        ui.add_space(12.0);
+                        if self.acting.as_ref() != Some(&user) && ui.button("Message").on_hover_text("Open a chat with them").clicked() { self.dialog_err = None; self.send(Cmd::Rooms(RoomCmd::StartDm(vec![user.clone()]))); }
+                        if let Some(p) = &power {
+                            if p.kick && ui.button(RichText::new("Remove from room").color(c(CRITICAL))).clicked() { self.moderate = Some((false, user.clone(), String::new())); }
+                            if p.ban && ui.button(RichText::new("Ban from room").color(c(CRITICAL))).clicked() { self.moderate = Some((true, user.clone(), String::new())); }
+                        }
+                        if self.dialog.is_none() && let Some(e) = &self.dialog_err { ui.add_space(4.0); ui.label(RichText::new(e).color(c(CRITICAL))); }
+                    }));
                 }
                 Panel::Members => {
                     Self::header(ui, |ui| {
@@ -181,14 +221,17 @@ impl Maser {
                             if !m.resolved && let (Some(room), Ok(uid)) = (&room, <&UserId>::try_from(m.id.as_str())) {
                                 self.send(Cmd::Profile(room.clone(), uid.to_owned()));
                             }
-                            ui.horizontal(|ui| {
+                            // The whole row opens the member's info.
+                            let row = ui.horizontal(|ui| {
                                 ui.set_height(MEMBER_ROW);
+                                ui.set_width(ui.available_width());
                                 self.member_avatar(ui, &m, 32.0);
                                 ui.vertical(|ui| {
-                                    ui.add(Label::new(RichText::new(&m.name).size(14.0)).truncate());
-                                    ui.add(Label::new(RichText::new(&m.id).size(11.0).color(c(TEXT_SECONDARY))).truncate());
+                                    ui.add(Label::new(RichText::new(&m.name).size(14.0)).truncate().selectable(false));
+                                    ui.add(Label::new(RichText::new(&m.id).size(11.0).color(c(TEXT_SECONDARY))).truncate().selectable(false));
                                 });
-                            });
+                            }).response.interact(Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+                            if row.clicked() { self.panel = Panel::Member(m.clone()); }
                         }
                     });
                 }

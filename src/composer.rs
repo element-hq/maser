@@ -86,8 +86,8 @@ impl Maser {
                     // The account talking left the list (toggled off, logged out): another of the room's takes over.
                     if !who.contains(&a.user) { self.act_as(who[0].clone()); }
                     let resp = self.avatar(ui, a.avatar.as_ref(), a.user.as_str(), &a.name, 28.0).on_hover_text(format!("Talking as {}", a.user));
-                    // The line is shared by every account of ours in the room; with more than one, the avatar picks who talks.
-                    self.account_line(ui, Rect::from_min_size(resp.rect.left_top() - Vec2::new(16.0, 0.0), Vec2::new(3.0, 28.0)), &who); // 16: against the panel's edge
+                    // The line and avatar are who is talking; with more of our accounts in the room, the avatar picks another.
+                    self.account_line(ui, Rect::from_min_size(resp.rect.left_top() - Vec2::new(16.0, 0.0), Vec2::new(3.0, 28.0)), std::slice::from_ref(&a.user)); // 16: against the panel's edge
                     if who.len() > 1 {
                         egui::Popup::menu(&resp.on_hover_cursor(egui::CursorIcon::PointingHand)).show(|ui| for u in &who {
                             if ui.selectable_label(*u == a.user, format!("Talk as {u}")).clicked() { self.act_as(u.clone()); ui.close(); }

@@ -375,6 +375,16 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                        
                     });
                 }
+                Cmd::Power(room, user) => if let Some(s) = accounts.get(cur) && let Some(r) = s.client.get_room(&room) && let Some(me) = s.client.user_id().map(|u| u.to_owned()) {
+                    let ui = ui.clone();
+                    tokio::spawn(async move {
+                        use matrix_sdk::ruma::events::room::power_levels::UserPowerLevel;
+                        let Ok(p) = r.power_levels().await else { return };
+                        let level = |u: &UserId| match p.for_user(u) { UserPowerLevel::Int(n) => n.into(), _ => i64::MAX };
+                        let power = Power { user: user.to_string(), level: level(&user), mine: level(&me), kick: p.user_can_kick_user(&me, &user), ban: p.user_can_ban_user(&me, &user), promote: p.user_can_change_user_power_level(&me, &user) };
+                        ui.send(move |m| if m.selected.as_ref() == Some(&room) { m.power = Some(power); });
+                    });
+                },
                 Cmd::Avatar(uri) => if let Some(s) = accounts.get_mut(cur) { s.fetch_avatar(Some(&uri)); },
                 // ponytail: 4096 cap keeps textures under GPU limits; tile if anyone posts a 10k panorama.
                 Cmd::Fetch(key, source) => if let Some(s) = accounts.get_mut(cur) { s.fetch_media(format!("f:{key}"), source, MediaFormat::File, (4096, 4096)); },
