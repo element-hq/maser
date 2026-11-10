@@ -72,6 +72,16 @@ pub(crate) enum RoomCmd {
     Set { room: OwnedRoomId, name: Option<String>, topic: Option<String>, avatar: Option<PathBuf>, encrypt: bool },
 }
 
+impl RoomCmd {
+    /// The room this is about, for those that are about one we may be in.
+    pub(crate) fn room(&self) -> Option<OwnedRoomId> {
+        match self {
+            RoomCmd::Invite(r, _) | RoomCmd::Tag(r, ..) | RoomCmd::Unread(r, _) | RoomCmd::Link(r) | RoomCmd::Leave(r) | RoomCmd::Set { room: r, .. } => Some(r.clone()),
+            _ => None,
+        }
+    }
+}
+
 impl Picker {
     /// The chosen, or failing that whoever's Matrix id is typed in full.
     fn users(&self) -> Vec<OwnedUserId> {
@@ -99,7 +109,9 @@ impl Picker {
 
 impl Maser {
     pub(crate) fn show_dialog(&mut self, d: Dialog) {
-        if let Dialog::Directory(q, _) = &d { self.send(Cmd::Rooms(RoomCmd::Directory(q.clone()))); }
+        // As whoever is talking in the open room, unless the dialog's picker says otherwise.
+        self.dialog_as = self.acting.clone().or_else(|| self.accounts.first().map(|a| a.user.clone()));
+        if let Dialog::Directory(q, _) = &d { self.send_as(self.dialog_as.clone(), Cmd::Rooms(RoomCmd::Directory(q.clone()))); }
         (self.dialog, self.dialog_busy, self.dialog_err) = (Some(d), false, None);
     }
 
@@ -118,8 +130,8 @@ impl Maser {
     /// Set the open dialog's search text (as typing it would) and search.
     pub(crate) fn dialog_find(&mut self, q: &str) {
         match &mut self.dialog {
-            Some(Dialog::Directory(cur, res)) => { *cur = q.to_owned(); *res = None; self.send(Cmd::Rooms(RoomCmd::Directory(q.to_owned()))); }
-            _ => if let Some(p) = self.picker_mut() { p.query = q.to_owned(); p.results.clear(); self.send(Cmd::Rooms(RoomCmd::Users(q.to_owned()))); },
+            Some(Dialog::Directory(cur, res)) => { *cur = q.to_owned(); *res = None; self.send_as(self.dialog_as.clone(), Cmd::Rooms(RoomCmd::Directory(q.to_owned()))); }
+            _ => if let Some(p) = self.picker_mut() { p.query = q.to_owned(); p.results.clear(); self.send_as(self.dialog_as.clone(), Cmd::Rooms(RoomCmd::Users(q.to_owned()))); },
         }
     }
 
@@ -132,7 +144,7 @@ impl Maser {
     fn join(&mut self, r: &DirRoom) {
         if self.rooms.iter().any(|x| x.id == r.id) { self.dialog = None; self.open(r.id.clone()); return; }
         self.dialog_busy = true;
-        self.send(Cmd::Rooms(RoomCmd::Join(r.alias.clone().unwrap_or_else(|| r.id.to_string()))));
+        self.send_as(self.dialog_as.clone(), Cmd::Rooms(RoomCmd::Join(r.alias.clone().unwrap_or_else(|| r.id.to_string()))));
     }
 
     /// Do what the open dialog's main button does, if it is filled in enough.
@@ -155,7 +167,7 @@ impl Maser {
             _ => return,
         };
         (self.dialog_busy, self.dialog_err) = (true, None);
-        self.send(Cmd::Rooms(cmd));
+        self.send_as(self.dialog_as.clone(), Cmd::Rooms(cmd));
     }
 
     pub(crate) fn dialog(&mut self, ctx: &egui::Context) {
@@ -200,7 +212,7 @@ impl Maser {
                 Dialog::Directory(q, found) => {
                     let edit = ui.add(TextEdit::singleline(q).margin(egui::Margin::symmetric(8, 6)).hint_text("Search public rooms").desired_width(f32::INFINITY));
                     if ui.ctx().memory(|m| m.focused().is_none()) { edit.request_focus(); }
-                    if edit.changed() { *found = None; self.send(Cmd::Rooms(RoomCmd::Directory(q.trim().to_owned()))); }
+                    if edit.changed() { *found = None; self.send_as(self.dialog_as.clone(), Cmd::Rooms(RoomCmd::Directory(q.trim().to_owned()))); }
                     ui.add_space(4.0);
                     egui::ScrollArea::vertical().max_height(320.0).min_scrolled_height(320.0).auto_shrink([false, true]).show(ui, |ui| match found {
                         None => { ui.spinner(); }
@@ -219,6 +231,27 @@ impl Maser {
                 if !action.is_empty() && ui.add_enabled(ready && !self.dialog_busy, egui::Button::new(RichText::new(action).color(Color32::WHITE)).fill(c(ACCENT))).clicked() { submit = true; }
                 if ui.button(if action.is_empty() { "Close" } else { "Cancel" }).clicked() { close = true; }
                 if self.dialog_busy { ui.spinner(); }
+                // With several accounts: which of them starts the chat, makes the room or joins it.
+                if self.accounts.len() > 1 && matches!(d, Dialog::Dm(_) | Dialog::Create(..) | Dialog::Directory(..)) && let Some(me) = self.dialog_as.clone() {
+                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                        let mut face = |m: &mut Maser, ui: &mut egui::Ui, u: &OwnedUserId| if let Some(a) = m.accounts.iter().find(|a| a.user == *u).cloned() {
+                            let (line, _) = ui.allocate_exact_size(Vec2::new(4.0, 24.0), Sense::hover());
+                            m.account_line(ui.painter(), line, std::slice::from_ref(u));
+                            m.avatar(ui, a.avatar.as_ref(), u.as_str(), &a.name, 24.0);
+                        };
+                        face(self, ui, &me);
+                        egui::ComboBox::from_id_salt("dialog as").selected_text(me.as_str()).show_ui(ui, |ui| for u in self.accounts.iter().map(|a| a.user.clone()).collect::<Vec<_>>() {
+                            ui.horizontal(|ui| {
+                                face(self, ui, &u);
+                                if ui.selectable_label(u == me, u.as_str()).clicked() {
+                                    self.dialog_as = Some(u.clone());
+                                    // Each account has its own server's directory.
+                                    if let Dialog::Directory(q, found) = &mut d { *found = None; self.send_as(Some(u.clone()), Cmd::Rooms(RoomCmd::Directory(q.trim().to_owned()))); }
+                                }
+                            });
+                        });
+                    });
+                }
             });
         });
         if close || resp.should_close() { (self.dialog_busy, self.dialog_err) = (false, None); return; }
@@ -239,7 +272,7 @@ impl Maser {
         if focus && ui.ctx().memory(|m| m.focused().is_none()) { edit.request_focus(); }
         if edit.changed() {
             p.results.clear();
-            if p.query.trim().chars().count() >= 2 { self.send(Cmd::Rooms(RoomCmd::Users(p.query.trim().to_owned()))); }
+            if p.query.trim().chars().count() >= 2 { self.send_as(self.dialog_as.clone(), Cmd::Rooms(RoomCmd::Users(p.query.trim().to_owned()))); }
         }
         ui.add_space(4.0);
         let mut pick = None;

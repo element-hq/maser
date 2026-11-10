@@ -63,6 +63,7 @@ impl Maser {
             ui.vertical_centered(|ui| {
                 ui.add_space(8.0);
                 ui.label(bold("Verify this session").size(18.0));
+                if self.accounts.len() > 1 && let Some(u) = &self.verify_as { ui.label(RichText::new(u.as_str()).size(12.0).color(c(TEXT_SECONDARY))); }
                 ui.add_space(8.0);
                 match self.verify.clone() {
                     Verify::Idle => {
@@ -116,6 +117,6 @@ impl Maser {
                 ui.add_space(8.0);
             });
         });
-        if let Some(cmd) = send { self.send(cmd); }
+        if let Some(cmd) = send { self.send_as(self.verify_as.clone(), cmd); }
     }
 }

@@ -78,7 +78,22 @@ impl Maser {
                     self.cancel_compose();
                 }
                 let hint = if matches!(self.compose, Compose::Reply(..)) { "Reply…" } else { "Message…" };
-                let edit = ui.add_enabled(enabled, TextEdit::singleline(&mut self.draft).margin(egui::Margin::symmetric(8, 6)).hint_text(hint).desired_width(ui.available_width()));
+                // With several accounts: who we are talking as here, at the far left.
+                let me = self.acting.clone().filter(|_| enabled && self.accounts.len() > 1).and_then(|u| self.accounts.iter().find(|a| a.user == u).cloned());
+                let edit = ui.add_enabled(enabled, TextEdit::singleline(&mut self.draft).margin(egui::Margin::symmetric(8, 6)).hint_text(hint).desired_width(ui.available_width() - if me.is_some() { 44.0 } else { 0.0 }));
+                if let Some(a) = me {
+                    let who = self.selected.as_ref().and_then(|id| self.rooms.iter().find(|r| &r.id == id)).map(|r| r.who.clone()).filter(|w| !w.is_empty()).unwrap_or_else(|| vec![a.user.clone()]);
+                    // The account talking left the list (toggled off, logged out): another of the room's takes over.
+                    if !who.contains(&a.user) { self.act_as(who[0].clone()); }
+                    let resp = self.avatar(ui, a.avatar.as_ref(), a.user.as_str(), &a.name, 28.0).on_hover_text(format!("Talking as {}", a.user));
+                    // The line is shared by every account of ours in the room; with more than one, the avatar picks who talks.
+                    self.account_line(ui.painter(), Rect::from_min_size(resp.rect.left_top() - Vec2::new(14.0, 0.0), Vec2::new(4.0, 28.0)), &who);
+                    if who.len() > 1 {
+                        egui::Popup::menu(&resp.on_hover_cursor(egui::CursorIcon::PointingHand)).show(|ui| for u in &who {
+                            if ui.selectable_label(*u == a.user, format!("Talk as {u}")).clicked() { self.act_as(u.clone()); ui.close(); }
+                        });
+                    }
+                }
                 if std::mem::take(&mut self.focus_composer) { edit.request_focus(); }
                 if edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                     self.send_draft();

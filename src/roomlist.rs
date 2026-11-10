@@ -56,13 +56,14 @@ impl Maser {
     /// The rail at the far left (when in any spaces): "All chats" and each joined space in
     /// tree order, badged with the notifications missed in its rooms; click to switch to it.
     pub(crate) fn space_panel(&mut self, ui: &mut egui::Ui) {
-        if self.spaces.is_empty() { return; }
         let missed = |m: &Maser, within: Option<&HashSet<OwnedRoomId>>| m.rooms.iter().filter(|r| within.is_none_or(|w| w.contains(&r.id))).map(|r| r.notifs).sum::<u64>();
-        let mut entries = vec![(None, "All chats".to_owned(), None, missed(self, None))];
+        let mut entries = vec![];
+        if !self.spaces.is_empty() { entries.push((None, "All chats".to_owned(), None, missed(self, None))); }
         entries.extend(self.space_tree().into_iter().map(|(_, s)| { let n = missed(self, Some(&self.space_rooms(&s.id))); (Some(s.id), s.name, s.avatar, n) }));
         egui::Panel::left("spaces").resizable(false).default_size(56.0).min_size(56.0).max_size(56.0).show(ui, |ui| {
             egui::ScrollArea::vertical().auto_shrink(false).scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(ui, |ui| ui.vertical_centered(|ui| {
                 ui.add_space(6.0);
+                self.account_rail(ui);
                 for (id, name, avatar, n) in entries {
                     let resp = self.avatar(ui, avatar.as_ref(), id.as_ref().map_or("all chats", |i| i.as_str()), &name, 36.0).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(&name);
                     if self.space == id { ui.painter().circle_stroke(resp.rect.center(), 21.0, Stroke::new(2.0, c(ACCENT))); }
@@ -77,6 +78,63 @@ impl Maser {
                 }
             }));
         });
+    }
+
+    /// Our accounts, at the top of the rail: each avatar opens that account's menu. One that is
+    /// on has its colour as a line to its left; one that is off is greyed out.
+    fn account_rail(&mut self, ui: &mut egui::Ui) {
+        for (n, a) in self.accounts.clone().into_iter().enumerate() {
+            let on = self.account_on(&a.user);
+            let resp = self.avatar(ui, a.avatar.as_ref(), a.user.as_str(), &a.name, 36.0).on_hover_cursor(egui::CursorIcon::PointingHand);
+            if on { self.account_line(ui.painter(), Rect::from_min_size(resp.rect.left_top() - Vec2::new(8.0, 0.0), Vec2::new(4.0, 36.0)), std::slice::from_ref(&a.user)); }
+            else { ui.painter().circle_filled(resp.rect.center(), 18.5, c(BG_CANVAS).gamma_multiply(0.7)); }
+            let open = egui::Id::unique("account open");
+            if ui.ctx().data(|d| d.get_temp::<usize>(open)) == Some(n) {
+                ui.ctx().data_mut(|d| d.remove_temp::<usize>(open));
+                egui::Popup::open_id(ui.ctx(), egui::Popup::default_response_id(&resp));
+            }
+            egui::Popup::menu(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| self.account_menu(ui, &a, on));
+            ui.add_space(10.0);
+        }
+        if !self.accounts.is_empty() && !self.spaces.is_empty() {
+            let (line, _) = ui.allocate_exact_size(Vec2::new(24.0, 1.0), Sense::hover());
+            ui.painter().rect_filled(line, 0.0, c(BORDER));
+            ui.add_space(10.0);
+        }
+    }
+
+    /// Who an account is, whether its rooms show, its colour, and managing it, logging it out
+    /// or adding another.
+    fn account_menu(&mut self, ui: &mut egui::Ui, a: &Account, on: bool) {
+        ui.set_min_width(240.0);
+        ui.horizontal(|ui| {
+            self.avatar(ui, a.avatar.as_ref(), a.user.as_str(), &a.name, 40.0);
+            ui.vertical(|ui| {
+                ui.add(Label::new(bold(&a.name)).selectable(false));
+                ui.add(Label::new(RichText::new(a.user.as_str()).size(12.0).color(c(TEXT_SECONDARY))));
+            });
+        });
+        ui.add_space(4.0);
+        let mut show = on;
+        if ui.checkbox(&mut show, "Show this account's rooms").changed() { self.set_account(&a.user, None, Some(show)); }
+        let mine = self.account_colour(&a.user);
+        ui.horizontal(|ui| for s in SWATCHES {
+            let (r, resp) = ui.allocate_exact_size(Vec2::splat(20.0), Sense::click());
+            ui.painter().circle_filled(r.center(), 7.0, c(s));
+            if c(s) == mine { ui.painter().circle_stroke(r.center(), 9.5, Stroke::new(1.5, c(TEXT_PRIMARY))); }
+            if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() { self.set_account(&a.user, Some(s), None); }
+        });
+        ui.separator();
+        if a.oidc && ui.button("Manage account").clicked() { self.send(Cmd::Manage(a.user.clone())); ui.close(); }
+        // Logging out loses this device's keys: ask twice.
+        let sure = egui::Id::unique(("log out", a.user.as_str()));
+        let asked = ui.ctx().data(|d| d.get_temp::<bool>(sure)).unwrap_or(false);
+        if ui.button(RichText::new(if asked { "Really log out? Click again" } else { "Log out" }).color(c(CRITICAL))).clicked() {
+            ui.ctx().data_mut(|d| d.insert_temp(sure, !asked));
+            if asked { self.send(Cmd::Logout(a.user.clone())); ui.close(); }
+        }
+        ui.separator();
+        if ui.button("Add another account").clicked() { self.add_account(); ui.close(); }
     }
 
     pub(crate) fn toggle_section(&mut self, label: &str) {
@@ -194,6 +252,7 @@ impl Maser {
                     ui.painter().circle_filled(pos2(b.right() - 9.0, b.center().y), 4.0, c(TEXT_SECONDARY));
                 }
                 ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), 40.0), Layout::left_to_right(Align::Center), |ui| {
+                    if self.accounts.len() > 1 { ui.add_space(4.0); } // clear of the account line
                     self.avatar(ui, r.avatar.as_ref(), r.id.as_str(), &r.name, 40.0);
                     ui.vertical(|ui| {
                         ui.set_max_width(ui.available_width());
@@ -207,6 +266,8 @@ impl Maser {
             let colour = if sel { c(SELECTED) } else { Color32::from_white_alpha(8) };
             ui.painter().set(bg, egui::Shape::rect_filled(resp.rect.expand2(Vec2::new(4.0, 4.0)), 8.0, colour));
         }
+        // With several accounts, whose room this is: their colours down its left edge.
+        if self.accounts.len() > 1 { self.account_line(ui.painter(), Rect::from_min_size(resp.rect.left_top() - Vec2::new(4.0, 0.0), Vec2::new(4.0, resp.rect.height())), &r.who); }
         let invite = r.section == Section::Invite;
         // An invitation is answered from its menu; any other room opens.
         if resp.secondary_clicked() || (invite && resp.clicked()) { self.room_menu = resp.interact_pointer_pos().map(|p| (r.id.clone(), p)); }
@@ -224,7 +285,9 @@ impl Maser {
         egui::Popup::new(menu, ctx.clone(), egui::PopupAnchor::Position(pos), egui::LayerId::new(egui::Order::Foreground, menu))
             .kind(egui::PopupKind::Menu).layout(Layout::top_down_justified(Align::Min)).style(egui::containers::menu::menu_style).open_bool(&mut open)
             .show(|ui| {
-                let mut ask = |m: &mut Maser, cmd: RoomCmd| m.send(Cmd::Rooms(cmd));
+                // As the account whose room (or invitation) it is.
+                let whose = self.acting.clone().filter(|a| r.who.contains(a)).or_else(|| r.who.first().cloned());
+                let mut ask = |m: &mut Maser, cmd: RoomCmd| m.send_as(whose.clone(), Cmd::Rooms(cmd));
                 if r.section == Section::Invite {
                     if ui.button("Accept invitation").clicked() { ask(self, RoomCmd::Join(id.to_string())); }
                     if ui.button(RichText::new("Decline").color(c(CRITICAL))).clicked() { ask(self, RoomCmd::Leave(id.clone())); }

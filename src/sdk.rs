@@ -2,10 +2,11 @@
 
 use super::*;
 
-pub(crate) async fn build_client(hs: &str) -> anyhow_lite::Result<Client> {
+pub(crate) async fn build_client(hs: &str, dir: &std::path::Path) -> anyhow_lite::Result<Client> {
     use matrix_sdk::{config::StoreConfig, cross_process_lock::CrossProcessLockConfig};
     // Persist state, crypto, the event cache and media (avatars, thumbnails, originals).
-    let dir = data_dir();
+    let dir = dir.to_owned();
+    let _ = std::fs::create_dir_all(&dir);
     let media = matrix_sdk_sqlite::SqliteMediaStore::open(&dir, None).await.map_err(|e| e.to_string())?;
     let state = matrix_sdk_sqlite::SqliteStateStore::open(&dir, None).await.map_err(|e| e.to_string())?;
     let crypto = matrix_sdk_sqlite::SqliteCryptoStore::open(&dir, None).await.map_err(|e| e.to_string())?;
@@ -46,7 +47,8 @@ pub(crate) struct Sdk {
     pub(crate) live: Option<(Vector<Arc<TimelineItem>>, Pin<Box<dyn Stream<Item = Vec<VectorDiff<Arc<TimelineItem>>>> + Send>>, Arc<Timeline>)>,
     /// Replied-to events we've asked the timeline to fetch details for.
     pub(crate) replies_fetched: HashSet<String>,
-    pub(crate) last_rooms: Vec<RoomSummary>,
+    /// Where this account's session and stores live.
+    pub(crate) dir: std::path::PathBuf,
     /// Avatar URIs already requested (the results go to the view's cache).
     pub(crate) fetched: HashSet<String>,
     /// Member rows whose profile has been resolved (reset per member list).
@@ -58,15 +60,17 @@ pub(crate) struct Sdk {
 }
 
 impl Sdk {
-    pub(crate) async fn start(client: Client, avatar_tx: UnboundedSender<(String, Arc<Image>)>, ui: UiSender) -> anyhow_lite::Result<Sdk> {
+    pub(crate) async fn start(client: Client, dir: std::path::PathBuf, avatar_tx: UnboundedSender<(String, Arc<Image>)>, ui: UiSender) -> anyhow_lite::Result<Sdk> {
         let sas: Flow = Default::default();
         // Our own device's cross-signing state feeds the verify modal.
         let mut vs = client.encryption().verification_state();
-        let ui2 = ui.clone();
+        let (ui2, me) = (ui.clone(), client.user_id().map(|u| u.to_owned()));
         tokio::spawn(async move { loop {
             let v = match vs.get() { VerificationState::Unknown => None, VerificationState::Verified => Some(true), VerificationState::Unverified => Some(false) };
             if std::env::var_os("MASER_TRACE").is_some() { eprintln!("verified: t {:.3} {v:?}", t()); }
-            ui2.send(move |m| m.verified = v);
+            // One modal for every account: it stays with an unverified one until that is dealt with.
+            let me = me.clone();
+            ui2.send(move |m| if v == Some(false) { m.verified = v; m.verify_as = me; } else if m.verify_as.is_none() || m.verify_as == me { m.verified = v; });
             if vs.next().await.is_none() { break; }
         } });
         if std::env::var_os("MASER_TRACE").is_some() {
@@ -92,7 +96,7 @@ impl Sdk {
         } });
         let sync = SyncService::builder(client.clone()).build().await.map_err(|e| e.to_string())?;
         sync.start().await;
-        Ok(Sdk { client, sync, timelines: HashMap::new(), live: None, last_rooms: vec![], fetched: HashSet::new(), profiled: HashSet::new(), replies_fetched: HashSet::new(), avatar_tx, sas, call: None })
+        Ok(Sdk { client, sync, timelines: HashMap::new(), live: None, dir, fetched: HashSet::new(), profiled: HashSet::new(), replies_fetched: HashSet::new(), avatar_tx, sas, call: None })
     }
 
     /// Fetch + decode an avatar thumbnail once; the UI gets it through `avatar_tx`.
@@ -152,7 +156,7 @@ impl Sdk {
     pub(crate) fn rooms(&mut self) -> Vec<RoomSummary> {
         let me = self.client.user_id().map(|u| u.to_owned());
         let all = self.client.joined_rooms().into_iter().map(|r| (r, false)).chain(self.client.invited_rooms().into_iter().map(|r| (r, true)));
-        let mut rooms: Vec<RoomSummary> = all.filter(|(r, _)| !r.is_space()).map(|(r, invite)| {
+        let rooms: Vec<RoomSummary> = all.filter(|(r, _)| !r.is_space()).map(|(r, invite)| {
             let latest = matrix_sdk::BaseRoom::latest_event(&r); // the sync one, not Room::latest_event().await
             let preview = match &latest {
                 LatestEventValue::Remote(ev) => ev.raw().get_field::<serde_json::Value>("content").ok().flatten()
@@ -177,11 +181,11 @@ impl Sdk {
                 section: if invite { Section::Invite } else if r.is_favourite() { Section::Fav } else if r.is_low_priority() { Section::Low } else if r.direct_targets_length() > 0 { Section::Dm } else { Section::Room },
                 notifs: r.num_unread_notifications(),
                 marked: r.is_marked_unread(),
+                who: me.clone().into_iter().collect(),
                 members: r.joined_members_count(),
                 ts: ts.max(r.recency_stamp().map(u64::from).unwrap_or(0)),
             }
         }).collect();
-        rooms.sort_by(|a, b| b.ts.cmp(&a.ts).then_with(|| a.id.cmp(&b.id)));
         for r in &rooms {
             self.fetch_avatar(r.avatar.as_ref());
         }
