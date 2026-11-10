@@ -141,7 +141,12 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                 if std::env::var_os("MASER_TRACE").is_some() { eprintln!("items: {}", items.iter().filter_map(|i| i.as_event()).map(|e| format!("{}{}", if e.is_local_echo() { "L:" } else { "" }, format!("{:?}", e.identifier()))).collect::<Vec<_>>().join(" ")); }
                 // The open room is read: a receipt on the newest event (no-op when unchanged).
                 let tl = tl.clone();
-                tokio::spawn(async move { let _ = tl.mark_as_read(matrix_sdk::ruma::api::client::receipt::create_receipt::v3::ReceiptType::Read).await; });
+                tokio::spawn(async move {
+                    use matrix_sdk::ruma::api::client::receipt::create_receipt::v3::ReceiptType;
+                    let _ = tl.mark_as_read(ReceiptType::Read).await;
+                    // The read marker too: it is where the "new since you were here" line goes next time.
+                    let _ = tl.mark_as_read(ReceiptType::FullyRead).await;
+                });
                 s.push_items(&ui);
             },
             Some(cmd) = rx.recv() => match cmd {
@@ -221,7 +226,25 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                 Cmd::Mute(muted) => if let Some(c) = accounts.iter().find_map(|s| s.call.as_ref()) { c.set_muted(muted); },
                 Cmd::Video(muted) => if let Some(c) = accounts.iter().find_map(|s| s.call.as_ref()) { c.set_video_muted(muted); },
                 Cmd::Tile(member, w, h) => if let Some(c) = accounts.iter().find_map(|s| s.call.as_ref()) { c.set_tile(member, w, h); },
-                Cmd::Open(id) => { for s in &mut accounts { s.live = None; } if let Some(s) = accounts.get_mut(cur) {
+                Cmd::Open(id) => { for s in &mut accounts { s.live = None; if let Some(t) = s.typing.take() { t.abort(); } } if let Some(s) = accounts.get_mut(cur) {
+                    // Who is typing, by name, for as long as the room is open (listening before the
+                    // room is subscribed to, whose first response says who is typing now).
+                    if let Some(room) = s.client.get_room(&id) {
+                    let (guard, mut typing) = room.subscribe_to_typing_notifications();
+                    let (ui2, id2, room2) = (ui.clone(), id.clone(), room.clone());
+                    s.typing = Some(tokio::spawn(async move {
+                        let _guard = guard;
+                        loop {
+                            let users = match typing.recv().await { Ok(u) => u, Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue, Err(_) => break };
+                            let mut names = vec![];
+                            for u in users.iter().filter(|u| Some(&***u) != room2.client().user_id()) {
+                                names.push(match room2.get_member_no_sync(u).await { Ok(Some(m)) => m.name().to_owned(), _ => u.localpart().to_owned() });
+                            }
+                            let id = id2.clone();
+                            ui2.send(move |m| if m.selected.as_ref() == Some(&id) { m.set_typing(names); });
+                        }
+                    }));
+                    }
                     // Sliding sync sends one event per room until the room is subscribed to.
                     s.sync.room_list_service().set_room_subscriptions(&[&id]).await;
                     s.live = None;
@@ -384,6 +407,9 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                        
                     });
                 }
+                Cmd::Typing(room, on) => if let Some(r) = accounts.get(cur).and_then(|s| s.client.get_room(&room)) {
+                    tokio::spawn(async move { let _ = r.typing_notice(on).await; });
+                },
                 Cmd::Power(room, user) => if let Some(s) = accounts.get(cur) && let Some(r) = s.client.get_room(&room) && let Some(me) = s.client.user_id().map(|u| u.to_owned()) {
                     let ui = ui.clone();
                     tokio::spawn(async move {

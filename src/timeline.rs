@@ -63,6 +63,33 @@ impl Maser {
         ui.add_space(4.0);
     }
 
+    /// Who has read up to a message: small overlapping faces at the right, the most recent
+    /// rightmost; past four, three of them and a count of the rest.
+    fn facepile(&mut self, ui: &mut egui::Ui, who: &[String]) {
+        const FACE: f32 = 16.0;
+        let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), FACE + 2.0), Sense::hover());
+        let shown = if who.len() > 4 { 3 } else { who.len() };
+        let mut x = rect.right() - 8.0;
+        let mut names = vec![];
+        for id in &who[..shown] {
+            let (name, avatar) = face(id);
+            let tex = avatar.as_ref().and_then(|u| self.tex(ui.ctx(), u).map(|t| t.0).or_else(|| { if !self.images.contains_key(u) { self.send(Cmd::Avatar(u.as_str().into())); } None }));
+            let r = Rect::from_min_size(pos2(x - FACE, rect.top()), Vec2::splat(FACE));
+            // A ring in the background's colour sets each face off from the one it overlaps.
+            ui.painter().circle_filled(r.center(), FACE / 2.0 + 1.5, c(BG_CANVAS));
+            paint_avatar(ui.painter(), r, tex, id, &name);
+            names.push(name);
+            x -= FACE - 4.0;
+        }
+        if who.len() > shown {
+            let more = ui.painter().layout_no_wrap(format!("+{}", who.len() - shown), FontId::proportional(11.0), c(TEXT_SECONDARY));
+            x -= 8.0 + more.size().x;
+            ui.painter().galley(pos2(x, rect.center().y - more.size().y / 2.0), more, Color32::PLACEHOLDER);
+            names.push(format!("and {} more", who.len() - shown));
+        }
+        ui.interact(rect.with_min_x(x - 4.0), ui.id().with(("read by", who.first())), Sense::hover()).on_hover_text(format!("Read by {}", names.join(", ")));
+    }
+
     pub(crate) fn timeline(&mut self, ui: &mut egui::Ui) {
         // A freshly opened room paints at the top until scroll_to_cursor lands next frame: hide it until then.
         if self.rescroll > 0 { ui.set_invisible(); }
@@ -88,6 +115,8 @@ impl Maser {
             first = items.first().map(|i| i.id.clone());
             let mut prev: Option<(String, u64)> = None;
             let mut run: Vec<(String, u64, bool)> = Vec::new();
+            // Read receipts on the state changes of a run: shown under it.
+            let mut run_read: Vec<String> = Vec::new();
             let last_id = items.last().map(|i| i.id.clone());
             let system = |ui: &mut egui::Ui, t: &str, ts: u64, last: bool| {
                 ui.add_space(LINE_PAD.0);
@@ -115,8 +144,9 @@ impl Maser {
                 }
                 last_day = Some(d);
                 let last = last_id.as_ref() == Some(&i.id);
-                if let Kind::State(t) = &i.kind { run.push((t.clone(), i.ts, last)); prev = None; continue; }
+                if let Kind::State(t) = &i.kind { run.push((t.clone(), i.ts, last)); run_read.extend(i.receipts.iter().cloned()); prev = None; continue; }
                 flush(ui, &mut run);
+                if !run_read.is_empty() { self.facepile(ui, &std::mem::take(&mut run_read)); }
                 let Kind::Msg { body, html, media, loc, emote } = &i.kind else { continue };
                 let grouped = prev.as_ref().is_some_and(|(s, t)| *s == i.sender_id && i.ts.saturating_sub(*t) < 5 * 60_000);
                 prev = Some((i.sender_id.clone(), i.ts));
@@ -127,6 +157,16 @@ impl Maser {
                 let text = if i.edited { text.note("(edited)", &format!("maser:edits/{}", i.id)) } else { text };
                 // Element Web's group layout: 18 px above a new sender's name, the avatar 4 px higher.
                 if !grouped { ui.add_space(14.0); }
+                // Where we had read up to: a green line that goes after a few seconds (painted
+                // over the gap, so nothing moves when it does).
+                if let Some((id, since)) = &self.marker && *id == i.id {
+                    let a = ((READ_LINE - (t() - since)) as f32).clamp(0.0, 1.0);
+                    if a > 0.0 {
+                        let y = ui.cursor().top() - if grouped { 0.0 } else { 7.0 };
+                        ui.painter().hline(ui.max_rect().x_range(), y, Stroke::new(1.5, c(ACCENT).gamma_multiply(a)));
+                        ui.ctx().request_repaint();
+                    } else { self.marker = None; }
+                }
                 let bg = ui.painter().add(egui::Shape::Noop);
                 let row = ui.horizontal_top(|ui| {
                     ui.add_space(GUTTER);
@@ -184,8 +224,27 @@ impl Maser {
                 if hovered && ui.input(|p| p.pointer.secondary_clicked()) && let Some(pos) = ui.input(|p| p.pointer.interact_pos()) { self.menu = Some((i.id.clone(), pos)); }
                 // Level with the first line: the name (4 + 20/2) or, grouped, the body (1 + 22/2).
                 stamp(ui, row, row.top() + if grouped { LINE_PAD.0 + LINE / 2.0 } else { 14.0 }, i.ts, last);
+                if !i.receipts.is_empty() { self.facepile(ui, &i.receipts); }
             }
             flush(ui, &mut run);
+            if !run_read.is_empty() { self.facepile(ui, &std::mem::take(&mut run_read)); }
+            // Who is typing, under the newest message. Its space stays once they stop (until the
+            // timeline next changes), so the messages do not drop back down.
+            if !self.typing.is_empty() || self.typing_hole {
+                let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 26.0), Sense::hover());
+                if !self.typing.is_empty() {
+                    let left = rect.left() + GUTTER + 32.0 + ui.spacing().item_spacing.x;
+                    let bubble = Rect::from_min_size(pos2(left, rect.center().y - 8.0), Vec2::new(30.0, 16.0));
+                    ui.painter().rect_filled(bubble, 8.0, c(BORDER));
+                    let now = ui.input(|i| i.time);
+                    for n in 0..3 {
+                        let a = 0.35 + 0.65 * (0.5 + 0.5 * ((now * 4.0 - n as f64 * 0.9).sin() as f32));
+                        ui.painter().circle_filled(pos2(bubble.left() + 8.0 + 7.0 * n as f32, bubble.center().y), 2.0, c(TEXT_SECONDARY).gamma_multiply(a));
+                    }
+                    ui.painter().text(pos2(bubble.right() + 8.0, rect.center().y), egui::Align2::LEFT_CENTER, typing_text(&self.typing), FontId::proportional(12.0), c(TEXT_SECONDARY));
+                    ui.ctx().request_repaint_after(Duration::from_millis(80));
+                }
+            }
             // Room just opened: jump to the newest message once there is content.
             if self.rescroll > 0 && !items.is_empty() { self.rescroll -= 1; ui.scroll_to_cursor(Some(Align::BOTTOM)); ui.ctx().request_repaint(); }
             ui.min_rect().min.y
@@ -251,4 +310,26 @@ impl Maser {
             else if !self.paginating && !self.at_start { self.paginate(); self.anchor = Some(h); }
         }
     }
+}
+
+/// How long the read marker's line shows.
+const READ_LINE: f64 = 5.0;
+
+/// "Alice is typing", "Alice and Bob are typing", "Alice, Bob and 3 others are typing".
+fn typing_text(names: &[String]) -> String {
+    match names {
+        [] => String::new(),
+        [a] => format!("{a} is typing"),
+        [a, b] => format!("{a} and {b} are typing"),
+        [a, b, rest @ ..] => format!("{a}, {b} and {} other{} are typing", rest.len(), if rest.len() == 1 { "" } else { "s" }),
+    }
+}
+
+#[test]
+fn typing_texts() {
+    let n = |k: usize| ["Alice", "Bob", "Carol", "Dan", "Eve"][..k].iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    assert_eq!(typing_text(&n(1)), "Alice is typing");
+    assert_eq!(typing_text(&n(2)), "Alice and Bob are typing");
+    assert_eq!(typing_text(&n(3)), "Alice, Bob and 1 other are typing");
+    assert_eq!(typing_text(&n(5)), "Alice, Bob and 3 others are typing");
 }

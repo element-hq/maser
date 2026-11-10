@@ -30,6 +30,7 @@ impl Maser {
         let Some(room) = self.selected.clone() else { return };
         if self.draft.trim().is_empty() { return; }
         let body = std::mem::take(&mut self.draft);
+        self.send(Cmd::Typing(room.clone(), false));
         match std::mem::take(&mut self.compose) {
             // An edit changes a message in place: no jump to the bottom.
             Compose::Edit { id, saved } => { self.draft = saved; self.send(Cmd::Edit(room, id, body)); }
@@ -99,6 +100,8 @@ impl Maser {
                     }
                 }
                 if std::mem::take(&mut self.focus_composer) { edit.request_focus(); }
+                // Others see us typing (the SDK paces the notices).
+                if edit.changed() && let Some(room) = self.selected.clone() { self.send(Cmd::Typing(room, !self.draft.is_empty())); }
                 if send { self.send_draft(); }
             }));
             ui.add_space(6.0);

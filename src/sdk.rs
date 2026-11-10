@@ -57,6 +57,8 @@ pub(crate) struct Sdk {
     /// The verification in progress (request, and SAS once started), for the modal's buttons.
     pub(crate) sas: Flow,
     pub(crate) call: Option<rtc::Call>,
+    /// Follows who is typing in the open room.
+    pub(crate) typing: Option<tokio::task::JoinHandle<()>>,
 }
 
 impl Sdk {
@@ -96,7 +98,7 @@ impl Sdk {
         } });
         let sync = SyncService::builder(client.clone()).build().await.map_err(|e| e.to_string())?;
         sync.start().await;
-        Ok(Sdk { client, sync, timelines: HashMap::new(), live: None, dir, fetched: HashSet::new(), profiled: HashSet::new(), replies_fetched: HashSet::new(), avatar_tx, sas, call: None })
+        Ok(Sdk { client, sync, timelines: HashMap::new(), live: None, dir, fetched: HashSet::new(), profiled: HashSet::new(), replies_fetched: HashSet::new(), avatar_tx, sas, call: None, typing: None })
     }
 
     /// Fetch + decode an avatar thumbnail once; the UI gets it through `avatar_tx`.
@@ -235,8 +237,13 @@ impl Sdk {
             let caption = filename.filter(|f| *f != body).map(|_| body.to_owned());
             Media { key, source: source.clone(), blurhash: blurhash.cloned(), w: w.map(u64::from).unwrap_or(0) as u32, h: h.map(u64::from).unwrap_or(0) as u32, video, file: false, size: 0, mime: String::new(), caption, name: filename.cloned().unwrap_or_else(|| body.to_owned()) }
         };
+        // Set by the read marker, for the item after it.
+        let mut fresh = false;
         let out: Vec<Item> = items.iter().filter_map(|i| {
-            let e = i.as_event()?;
+            let Some(e) = i.as_event() else {
+                if matches!(i.as_virtual(), Some(matrix_sdk_ui::timeline::VirtualTimelineItem::ReadMarker)) { fresh = true; }
+                return None;
+            };
             let profile = match e.sender_profile() { TimelineDetails::Ready(p) => Some(p), _ => None };
             let sender = profile.and_then(|p| p.display_name.clone()).unwrap_or_else(|| e.sender().localpart().to_owned());
             let kind = match e.content() {
@@ -337,6 +344,13 @@ impl Sdk {
                 reactions: e.reactions().iter().map(|(k, by)| (k.clone(), by.len(), me.as_ref().is_some_and(|m| by.contains_key(m)))).collect(),
                 ts: e.timestamp().0.into(), own: e.is_own(), local: e.is_local_echo(),
                 edited: e.content().as_message().is_some_and(|m| m.is_edited()),
+                fresh: std::mem::take(&mut fresh),
+                // ponytail: receipts on events we do not show (unknown kinds) are not shown either.
+                receipts: {
+                    let mut r: Vec<(u64, String)> = e.read_receipts().iter().filter(|(u, _)| Some(*u) != me.as_ref()).map(|(u, r)| (r.ts.map(|t| t.0.into()).unwrap_or(0), u.to_string())).collect();
+                    r.sort_by(|a, b| b.0.cmp(&a.0));
+                    r.into_iter().map(|r| r.1).collect()
+                },
                 editable: e.is_editable() && e.content().as_message().is_some_and(|m| matches!(m.msgtype(), MessageType::Text(_) | MessageType::Emote(_) | MessageType::Notice(_))),
             })
         }).collect();
