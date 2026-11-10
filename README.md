@@ -290,7 +290,7 @@ commands travel wrapped in `Cmd::InThread`. The panel has a back button (to what
 before, if anything) and a close button. Threads active in the last day or with unread
 messages hang under their room in the room list as one-line rows on a drawn tree, named by
 their first message, bold with a dot or count when unread (the event cache's per-thread
-counts). Not yet: attachments and locations into a thread, typing in a thread, threads past
+counts). Not yet: typing in a thread, threads past
 the first page. Hooks: `threads`, `thread:<n>`, `startthread`, `threadsay:<text>`,
 `threadback`, `threadclose`.
 
