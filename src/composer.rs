@@ -240,10 +240,33 @@ impl Maser {
                 // Up off the top of the input: into the timeline, editing our last message.
                 let top: bool = ui.ctx().data(|d| d.get_temp(input)).unwrap_or(true);
                 if focused && cands.is_empty() && top && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp)) { self.edit_step(-1); }
+                let before = self.draft.clone();
                 let out = TextEdit::multiline(&mut self.draft).id(input).desired_rows(1).font(FontId::proportional(BODY)).margin(egui::Margin::symmetric(8, 6)).hint_text(hint).desired_width(ui.available_width() - indent - AVATAR - gap + inset).interactive(enabled).layouter(&mut layouter).show(ui);
                 let on_top = out.cursor_range.is_none_or(|r| out.galley.layout_from_cursor(r.primary).row == 0);
                 ui.ctx().data_mut(|d| d.insert_temp(input, on_top));
                 let mut edit = out.response.response;
+                // A pill is one thing: an edit that takes part of it takes it all, and the cursor steps over it.
+                {
+                    let mut st = out.state.clone();
+                    let mut moved = None;
+                    if let Some((fixed, at)) = pill_whole(&before, &self.draft, &pills) { self.draft = fixed; moved = Some((at, at)); }
+                    let spans: Vec<(usize, usize)> = pills.iter().flat_map(|(l, _)| self.draft.match_indices(l.as_str()).map(|(i, _)| (self.draft[..i].chars().count(), self.draft[..i + l.len()].chars().count()))).collect();
+                    let was_id = input.with("cursor");
+                    let was: usize = ui.ctx().data(|d| d.get_temp(was_id)).unwrap_or(0);
+                    // Into a pill from one side comes out of the other; a click inside lands on the nearer edge.
+                    let snap = |i: usize| spans.iter().find(|(a, b)| *a < i && i < *b).map_or(i, |&(a, b)| if was <= a { b } else if was >= b { a } else if i - a < b - i { a } else { b });
+                    if let Some(r) = st.cursor.char_range() {
+                        let now: (usize, usize) = (r.primary.index.into(), r.secondary.index.into());
+                        let (p, q) = moved.unwrap_or(now);
+                        let to = (snap(p), snap(q));
+                        if moved.is_some() || to != now {
+                            st.cursor.set_char_range(Some(egui::text::CCursorRange::two(egui::text::CCursor::new(to.1), egui::text::CCursor::new(to.0))));
+                            st.store(ui.ctx(), input);
+                            ui.ctx().request_repaint();
+                        }
+                        ui.ctx().data_mut(|d| d.insert_temp(was_id, to.0));
+                    }
+                }
                 if let Some(p) = pasted && let (new, Some(end)) = pill_paste(&mut self.draft, &p) {
                     self.draft_pills.extend(new);
                     // The cursor was after the link: now after its pill.
@@ -314,4 +337,36 @@ impl Maser {
 /// What editing a message starts from (an emote as the command that makes one); `None` for what cannot be edited as text.
 fn edit_text(i: &Item) -> Option<String> {
     match &i.kind { Kind::Msg { body, emote, media: None, loc: None, removed: false, .. } if i.editable => Some(if *emote { format!("/me {body}") } else { body.clone() }), _ => None }
+}
+
+/// What an edit (`before` to `after`) should have been, had it treated pills (their labels in the
+/// text) as single characters: one that cut into a pill takes all of it. The text and where the
+/// cursor goes (in chars), or `None` for an edit that left every pill whole.
+fn pill_whole(before: &str, after: &str, pills: &[(String, String)]) -> Option<(String, usize)> {
+    if before == after { return None }
+    // What changed: `before[cut]` became `ins`.
+    let p = before.char_indices().zip(after.chars()).find(|((_, x), y)| x != y).map_or(before.len().min(after.len()), |((i, _), _)| i);
+    let s: usize = before[p..].chars().rev().zip(after[p..].chars().rev()).take_while(|(x, y)| x == y).map(|(x, _)| x.len_utf8()).sum();
+    let (cut, ins) = (p..before.len() - s, &after[p..after.len() - s]);
+    let hit = pills.iter().flat_map(|(l, _)| before.match_indices(l.as_str()).map(|(i, _)| i..i + l.len())).find(|r| {
+        if cut.is_empty() { r.start < cut.start && cut.start < r.end } else { cut.start < r.end && r.start < cut.end && !(cut.start <= r.start && r.end <= cut.end) }
+    })?;
+    let (from, to) = (cut.start.min(hit.start), cut.end.max(hit.end));
+    let fixed = format!("{}{ins}{}", &before[..from], &before[to..]);
+    let at = fixed[..from + ins.len()].chars().count();
+    Some((fixed, at))
+}
+
+#[test]
+fn pill_whole_takes_the_pill() {
+    let pill = format!("{PILL_MARK}Alice{PILL_MARK}");
+    let pills = [(pill.clone(), String::new())];
+    let text = format!("hi {pill} there");
+    // Backspace after it (its closing mark goes): all of it goes.
+    let after = format!("hi {PILL_MARK}Alice there");
+    assert_eq!(pill_whole(&text, &after, &pills), Some(("hi  there".to_owned(), 3)));
+    // Typing inside replaces it; edits elsewhere, and selecting it whole, are left alone.
+    assert_eq!(pill_whole(&text, &format!("hi {PILL_MARK}AlXice{PILL_MARK} there"), &pills), Some(("hi X there".to_owned(), 4)));
+    assert_eq!(pill_whole(&text, &format!("hi {pill} there!"), &pills), None);
+    assert_eq!(pill_whole(&text, "hi  there", &pills), None);
 }
