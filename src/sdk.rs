@@ -16,6 +16,8 @@ pub(crate) async fn build_client(hs: &str, dir: &std::path::Path) -> anyhow_lite
         .store_config(StoreConfig::new(CrossProcessLockConfig::SingleProcess).state_store(state).crypto_store(crypto).event_cache_store(events).media_store(media))
         // OAuth (MAS) access tokens are short-lived: refresh them, and persist the new ones.
         .handle_refresh_tokens()
+        // Message search: an index of each room's events as the event cache receives them, kept beside the stores (as they are, unencrypted).
+        .search_index_store(matrix_sdk::search_index::SearchIndexStoreKind::UnencryptedDirectory(dir.join("search")))
         // Threads are timelines of their own: replies stay out of the room's, and are read apart.
         .with_threading_support(matrix_sdk::ThreadingSupport::Enabled { with_subscriptions: false })
         // Default is Manual: UTDs would never ask the key backup. Fetch a key per failed decryption.
