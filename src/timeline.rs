@@ -260,6 +260,7 @@ impl Maser {
                                 self.map_thumb(ui, l, &i.id);
                                 if !body.is_empty() { ui.add_space(4.0); text.show(ui, false, Sense::hover()); }
                             }
+                            (None, None) if self.edit.as_ref().is_some_and(|e| e.0 == i.id) => self.edit_box(ui),
                             (None, None) => { text.show(ui, false, Sense::hover()); }
                         }
                         ui.add_space(LINE_PAD.1);
@@ -275,9 +276,9 @@ impl Maser {
                 // The whole row: where a permalink lands (lit up for a moment), and what hovering
                 // and right-clicking a message mean.
                 let full = Rect::from_x_y_ranges(ui.max_rect().x_range(), row.y_range());
-                if let Some(g) = &mut self.goto && g.id == i.id {
                 // (Lit as Element Web lights it: rounded, from a grid unit left of the avatar column.)
                 let lit = full.with_min_x(full.left() + (indent - 8.0).max(0.0));
+                if let Some(g) = &mut self.goto && g.id == i.id {
                     // Several frames, like the jump to the bottom: the layout above is still settling.
                     ui.scroll_to_rect(full, Some(Align::Center));
                     g.settle -= 1;
@@ -351,8 +352,8 @@ impl Maser {
                 paint_day_pill(&ui.ctx().layer_painter(ui.layer_id()).with_clip_rect(view.with_min_y(self.hairline)), band, label, a);
             }
         }
-        // Overlay, not a layout item: in the content it would change the height and the first-item
         // Just above the oldest message: at the top, or (a short timeline sits at the bottom) over it.
+        // Overlay, not a layout item: in the content it would change the height and the first-item
         // key every time pagination starts or stops, each needing another pass to re-anchor.
         // Scrolled up: a button at the bottom right goes back to the newest message.
         if out.content_size.y - out.inner_rect.height() - out.state.offset().y > 200.0 && self.rescroll == 0 {
@@ -375,8 +376,8 @@ impl Maser {
         // Items were prepended (first rendered item changed) and the content grew: shift the
         // offset by the growth so nothing jumps (the frame is discarded and re-run with it).
         // Appends leave the offset alone; stick_to_bottom handles the at-bottom case.
-        if let Some((h0, f0)) = self.last.take() && f0.is_some() && first != f0 && h != h0 && self.rescroll == 0 && self.goto.is_none() {
         let was = self.last.as_ref().map(|l| l.0);
+        if let Some((h0, f0)) = self.last.take() && f0.is_some() && first != f0 && h != h0 && self.rescroll == 0 && self.goto.is_none() {
             // The pad shrinks in the same frame the content grows: count both, or the offset
             // overshoots the bottom and egui paints one pass with blank space under the content.
             // From the painted offset, not the final one: when stuck to the bottom egui has

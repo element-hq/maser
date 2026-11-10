@@ -12,19 +12,70 @@ impl Maser {
         self.focus_composer = true;
     }
 
-    /// Put a sent message back in the composer; what was being typed is kept for afterwards.
+    /// Rewrite a sent message where it stands: its text in a box in the timeline, in its place.
     pub(crate) fn start_edit(&mut self, i: &Item) {
-        self.cancel_compose();
-        let Kind::Msg { body, emote, .. } = &i.kind else { return };
-        let text = if *emote { format!("/me {body}") } else { body.clone() };
-        self.compose = Compose::Edit { id: i.id.clone(), saved: std::mem::replace(&mut self.draft, text) };
-        self.focus_composer = true;
+        if let Some(text) = edit_text(i) { self.edit = Some((i.id.clone(), text, true)); }
     }
 
-    /// Back to a plain new message (an abandoned edit gives the earlier draft back).
-    pub(crate) fn cancel_compose(&mut self) {
-        if let Compose::Edit { saved, .. } = std::mem::take(&mut self.compose) { self.draft = saved; }
+    /// From the message being edited (or, with none, the composer) to our previous (-1) or next
+    /// (1) message that can be: Up and Down walk the timeline. Past the newest is the composer again.
+    // ponytail: moving on drops what was changed and not sent; keep per-message drafts if that bites.
+    pub(crate) fn edit_step(&mut self, by: isize) {
+        let ours: Vec<&Item> = self.items.iter().filter(|i| edit_text(i).is_some()).collect();
+        let at = self.edit.as_ref().and_then(|(id, ..)| ours.iter().position(|i| i.id == *id)).unwrap_or(ours.len()) as isize;
+        match usize::try_from(at + by).ok().map(|n| ours.get(n)) {
+            Some(Some(i)) => self.edit = Some((i.id.clone(), edit_text(i).unwrap_or_default(), true)),
+            Some(None) => { self.edit = None; self.focus_composer = true; }
+            None => {} // nothing older: stay
+        }
     }
+
+    /// The box a message being edited is in the timeline, where its text was. Enter sends the
+    /// new version, Esc gives up (both back to the composer); Up off its first line and Down
+    /// off its last go to the message before and after.
+    // ponytail: plain text, no mention completion or pills here; share the composer's input if edits need them.
+    pub(crate) fn edit_box(&mut self, ui: &mut egui::Ui) {
+        let Some((id, mut text, focus)) = self.edit.take() else { return };
+        let input = egui::Id::unique(("edit input", self.in_thread));
+        let (first, last): (bool, bool) = ui.ctx().data(|d| d.get_temp(input)).unwrap_or((true, true));
+        let none = egui::Modifiers::NONE;
+        let (up, down, enter, esc) = if ui.memory(|m| m.has_focus(input)) && !focus {
+            ui.input_mut(|i| (first && i.consume_key(none, egui::Key::ArrowUp), last && i.consume_key(none, egui::Key::ArrowDown), !i.modifiers.shift && i.consume_key(i.modifiers, egui::Key::Enter), i.consume_key(none, egui::Key::Escape)))
+        } else { (false, false, false, false) };
+        // The text goes exactly where the message's was (same font, line height and width), so
+        // nothing moves as editing starts or walks on; the box is painted around it, over the margins.
+        let bg = ui.painter().add(egui::Shape::Noop);
+        let colour = ui.visuals().text_color();
+        let mut layouter = |ui: &egui::Ui, t: &dyn egui::TextBuffer, wrap: f32| {
+            let mut job = LayoutJob::simple(t.as_str().to_owned(), FontId::proportional(BODY), colour, wrap);
+            for s in &mut job.sections { s.format.line_height = Some(crate::timeline::LINE); }
+            ui.fonts_mut(|f| f.layout_job(job))
+        };
+        let out = TextEdit::multiline(&mut text).id(input).desired_rows(1).frame(egui::Frame::NONE).margin(egui::Margin::ZERO).desired_width(ui.available_width()).layouter(&mut layouter).show(ui);
+        let around = out.response.rect.expand2(Vec2::new(8.0, 3.0));
+        ui.painter().set(bg, egui::Shape::Vec(vec![egui::Shape::rect_filled(around, 6.0, ui.visuals().extreme_bg_color), egui::Shape::rect_stroke(around, 6.0, ui.visuals().selection.stroke, egui::StrokeKind::Inside)]));
+        let end = egui::text::CCursor::new(text.chars().count());
+        if focus {
+            out.response.request_focus();
+            out.response.scroll_to_me(None);
+            let mut state = out.state.clone();
+            state.cursor.set_char_range(Some(egui::text::CCursorRange::one(end)));
+            state.store(ui.ctx(), input);
+        }
+        // Which line the cursor is on, for next frame's Up and Down.
+        let row = |c| out.galley.layout_from_cursor(c).row;
+        let at = out.cursor_range.map_or(end, |r| r.primary);
+        ui.ctx().data_mut(|d| d.insert_temp(input, if focus { (true, true) } else { (row(at) == 0, row(at) == row(end)) }));
+        self.edit = Some((id.clone(), text.clone(), false));
+        if esc || enter {
+            if enter && !text.trim().is_empty() && let Some(room) = self.selected.clone() { self.send(Cmd::Edit(room, id, text)); }
+            self.edit = None;
+            self.focus_composer = true;
+        } else if up { self.edit_step(-1); } else if down { self.edit_step(1); }
+    }
+
+    /// Back to a plain new message.
+    pub(crate) fn cancel_compose(&mut self) { self.compose = Compose::New; }
 
     pub(crate) fn send_draft(&mut self) {
         let Some(room) = self.selected.clone() else { return };
@@ -32,8 +83,6 @@ impl Maser {
         let body = pill_expand(&std::mem::take(&mut self.draft), &std::mem::take(&mut self.draft_pills));
         self.send(Cmd::Typing(room.clone(), false));
         match std::mem::take(&mut self.compose) {
-            // An edit changes a message in place: no jump to the bottom.
-            Compose::Edit { id, saved } => { self.draft = saved; self.send(Cmd::Edit(room, id, body)); }
             Compose::Reply(id, ..) => { self.rescroll = 3; self.send(Cmd::Send(room, body, Some(id))); }
             Compose::New => { self.rescroll = 3; self.send(Cmd::Send(room, body, None)); }
         }
@@ -79,6 +128,10 @@ impl Maser {
     }
 
     pub(crate) fn composer(&mut self, ui: &mut egui::Ui) {
+        let (indent, gap) = columns(self.in_thread);
+        // The input's box starts its own margin left of the body column (where the gap allows), so
+        // what is typed, in the timeline's font, starts where the timeline's text does.
+        let inset = (gap - ui.spacing().item_spacing.x).min(8.0);
         egui::Panel::bottom(if self.in_thread { "thread composer" } else { "composer" }).show(ui, |ui| {
             ui.add_space(6.0);
             // What the message is attached to, above the input.
@@ -127,10 +180,6 @@ impl Maser {
                         let none = egui::Modifiers::NONE;
                         if i.consume_key(none, egui::Key::ArrowDown) { self.ac_sel = (self.ac_sel + 1) % n; }
                         if i.consume_key(none, egui::Key::ArrowUp) { self.ac_sel = (self.ac_sel + n - 1) % n; }
-        let (indent, gap) = columns(self.in_thread);
-        // The input's box starts its own margin left of the body column (where the gap allows), so
-        // what is typed, in the timeline's font, starts where the timeline's text does.
-        let inset = (gap - ui.spacing().item_spacing.x).min(8.0);
                         if i.consume_key(none, egui::Key::Enter) { pick = Some(self.ac_sel); }
                         if i.consume_key(none, egui::Key::Escape) { self.ac_off = token.as_ref().map(|t| t.0); }
                     });
@@ -168,7 +217,12 @@ impl Maser {
                     job.append(rest, 0.0, fmt.clone());
                     ui.fonts_mut(|f| f.layout_job(job))
                 };
-                let out = TextEdit::multiline(&mut self.draft).id(input).desired_rows(1).margin(egui::Margin::symmetric(8, 6)).hint_text(hint).desired_width(ui.available_width() - if me.is_some() { 44.0 } else { 0.0 }).interactive(enabled).layouter(&mut layouter).show(ui);
+                // Up off the top of the input: into the timeline, editing our last message.
+                let top: bool = ui.ctx().data(|d| d.get_temp(input)).unwrap_or(true);
+                if focused && cands.is_empty() && top && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp)) { self.edit_step(-1); }
+                let out = TextEdit::multiline(&mut self.draft).id(input).desired_rows(1).font(FontId::proportional(BODY)).margin(egui::Margin::symmetric(8, 6)).hint_text(hint).desired_width(ui.available_width() - indent - AVATAR - gap + inset).interactive(enabled).layouter(&mut layouter).show(ui);
+                let on_top = out.cursor_range.is_none_or(|r| out.galley.layout_from_cursor(r.primary).row == 0);
+                ui.ctx().data_mut(|d| d.insert_temp(input, on_top));
                 let mut edit = out.response.response;
                 if let Some(p) = pasted && let (new, Some(end)) = pill_paste(&mut self.draft, &p) {
                     self.draft_pills.extend(new);
@@ -235,4 +289,9 @@ impl Maser {
             ui.add_space(6.0);
         });
     }
+}
+
+/// What editing a message starts from (an emote as the command that makes one); `None` for what cannot be edited as text.
+fn edit_text(i: &Item) -> Option<String> {
+    match &i.kind { Kind::Msg { body, emote, media: None, loc: None, removed: false, .. } if i.editable => Some(if *emote { format!("/me {body}") } else { body.clone() }), _ => None }
 }
