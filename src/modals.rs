@@ -59,11 +59,20 @@ impl Maser {
     // ponytail: the index holds what has been received since it was turned on (sync and scrollback), not a room's whole history; ask the server too if older messages matter.
     pub(crate) fn search_modal(&mut self, ctx: &egui::Context) {
         let Some(mut s) = self.search.take() else { return };
-        let (was, mut go) = ((s.q.clone(), s.all), None);
-        let resp = egui::Modal::new(egui::Id::unique("search")).show(ctx, |ui| {
-            ui.set_width(560.0);
-            let edit = ui.add(TextEdit::singleline(&mut s.q).margin(egui::Margin::symmetric(8, 6)).hint_text("Search messages…").desired_width(f32::INFINITY));
-            if !std::mem::replace(&mut s.focused, true) { edit.request_focus(); }
+        let (was, mut go, mut close) = ((s.q.clone(), s.all), None, ctx.input(|i| i.key_pressed(egui::Key::Escape)));
+        // A sheet hung from the room header: as wide as the room (to a point), most of its height.
+        let width = (self.centre.width() - 32.0).clamp(320.0, 960.0);
+        let height = (ctx.content_rect().height() - HEADER - 64.0).max(240.0);
+        let area = egui::Area::new(egui::Id::unique("search")).order(egui::Order::Foreground).fixed_pos(pos2(self.centre.center().x - width / 2.0, HEADER - 1.0)).show(ctx, |ui| egui::Frame::popup(ui.style()).inner_margin(12).corner_radius(egui::CornerRadius { nw: 0, ne: 0, sw: 10, se: 10 }).show(ui, |ui| {
+            ui.set_width(width - 24.0);
+            ui.set_height(height);
+            ui.horizontal(|ui| {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    close |= self.icon_button(ui, "close").clicked();
+                    let edit = ui.add(TextEdit::singleline(&mut s.q).margin(egui::Margin::symmetric(8, 6)).hint_text("Search messages…").desired_width(f32::INFINITY));
+                    if !std::mem::replace(&mut s.focused, true) { edit.request_focus(); }
+                });
+            });
             ui.add_space(4.0);
             ui.horizontal(|ui| {
                 ui.radio_value(&mut s.all, false, "This room");
@@ -71,24 +80,27 @@ impl Maser {
                 if s.busy { ui.spinner(); }
             });
             ui.add_space(8.0);
-            egui::ScrollArea::vertical().max_height(420.0).min_scrolled_height(420.0).auto_shrink(false).show(ui, |ui| {
+            egui::ScrollArea::vertical().id_salt("search").auto_shrink(false).show(ui, |ui| {
                 if s.hits.is_empty() && !s.busy && !s.q.trim().is_empty() { ui.label(RichText::new("Nothing found").color(c(TEXT_SECONDARY))); }
-                for h in &s.hits {
+                for (n, h) in s.hits.iter().enumerate() {
+                    // Each as the timeline has it, between the messages either side (dimmed); hairlines between results.
+                    if n > 0 { ui.painter().hline(ui.max_rect().x_range(), ui.cursor().top(), ui.visuals().widgets.noninteractive.bg_stroke); }
+                    ui.add_space(10.0);
                     let bg = ui.painter().add(egui::Shape::Noop);
                     let row = ui.scope_builder(egui::UiBuilder::new().sense(Sense::click()), |ui| {
                         ui.set_width(ui.available_width());
-                        let head = if s.all { format!("{}  ·  {}  ·  {}", h.who, h.room_name, brief(h.ts)) } else { format!("{}  ·  {}", h.who, brief(h.ts)) };
-                        ui.add(Label::new(RichText::new(head).size(12.0).color(c(TEXT_SECONDARY))).truncate().selectable(false));
-                        let mut body = plain_job(&h.body, 14.0, ui.visuals().text_color());
-                        body.wrap.max_rows = 3;
-                        ui.add(Label::new(body).selectable(false));
+                        if s.all { ui.add(Label::new(RichText::new(&h.room_name).size(12.0).color(c(TEXT_SECONDARY))).truncate().selectable(false)); ui.add_space(4.0); }
+                        if let Some(b) = &h.before { ui.scope(|ui| { ui.set_opacity(0.45); self.said(ui, b, None); }); ui.add_space(6.0); }
+                        self.said_with(ui, &h.hit, None, &s.q, 8);
+                        if let Some(a) = &h.after { ui.add_space(6.0); ui.scope(|ui| { ui.set_opacity(0.45); self.said(ui, a, None); }); }
                     }).response.on_hover_cursor(egui::CursorIcon::PointingHand);
-                    if row.hovered() { ui.painter().set(bg, egui::Shape::rect_filled(row.rect.expand(4.0), 6.0, veil(8))); }
+                    if row.hovered() { ui.painter().set(bg, egui::Shape::rect_filled(row.rect.expand2(Vec2::new(4.0, 6.0)), 6.0, veil(8))); }
                     if row.clicked() { go = Some((h.room.clone(), h.id.clone())); }
                     ui.add_space(10.0);
                 }
             });
-        });
+        })).response;
+        close |= area.clicked_elsewhere();
         // Searched again whenever what is asked changes; an answer to an earlier asking is dropped.
         if (s.q.clone(), s.all) != was {
             s.seq += 1;
@@ -98,7 +110,7 @@ impl Maser {
         if let Some((room, id)) = go {
             if self.selected.as_ref() != Some(&room) { self.open(room); }
             self.goto = Some(Goto { id, pages: 0, settle: 3 });
-        } else if !resp.should_close() { self.search = Some(s); }
+        } else if !close { self.search = Some(s); }
     }
 
     /// First launch of an unverified device: recovery key or emoji comparison with another device.

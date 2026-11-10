@@ -335,7 +335,7 @@ struct Search { q: String, all: bool, hits: Vec<SearchHit>, seq: u64, busy: bool
 
 /// A message found: where it is and what it says.
 #[derive(Clone)]
-struct SearchHit { room: OwnedRoomId, room_name: String, id: String, who: String, body: String, ts: u64 }
+struct SearchHit { room: OwnedRoomId, room_name: String, id: String, hit: Said, before: Option<Said>, after: Option<Said> }
 
 /// What the composer is writing.
 #[derive(Clone, PartialEq, Default)]
@@ -765,6 +765,8 @@ struct Maser {
     shot_n: u32,
     /// The call we are in (or that just ended, until dismissed).
     call: Option<rtc::CallState>,
+    /// Where the room (header, timeline, composer) is on screen: the search dialog hangs under its header.
+    centre: Rect,
     /// Calls being offered (the toasts).
     rings: Vec<Ring>,
     /// The microphones and cameras there are, as the call in progress listed them.

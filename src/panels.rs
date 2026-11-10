@@ -98,7 +98,7 @@ impl Maser {
         });
         if self.rings.is_empty() { return }
         ctx.request_repaint_after(Duration::from_secs(1)); // lapsing needs no event
-        egui::Area::new(egui::Id::new("rings")).order(egui::Order::Foreground).anchor(egui::Align2::LEFT_TOP, Vec2::splat(12.0)).show(ctx, |ui| {
+        egui::Area::new(egui::Id::unique("rings")).order(egui::Order::Foreground).anchor(egui::Align2::LEFT_TOP, Vec2::splat(12.0)).show(ctx, |ui| {
             for ring in self.rings.clone() {
                 let name = self.rooms.iter().find(|s| s.id == ring.room).map(|s| s.name.clone()).unwrap_or_default();
                 egui::Frame::popup(ui.style()).inner_margin(12).show(ui, |ui| {
@@ -488,6 +488,7 @@ impl Maser {
                     None if self.restoring || self.restore_room.is_some() => {}
                     None => { ui.label(RichText::new("Pick a room").color(c(TEXT_SECONDARY))); }
                 }
+                self.centre = ui.clip_rect();
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if self.icon_button(ui, "members").clicked() && let Some(id) = self.selected.clone() {
                         self.panel = if self.panel == Panel::Members { Panel::None } else { self.send(Cmd::Members(id)); Panel::Members };
@@ -524,7 +525,10 @@ impl Maser {
 
     /// A message in brief, as the timeline has one: the sender's avatar, their name (when it was
     /// sent at the right, over `badge`'s unread count) and two lines at most of what they said.
-    fn said(&mut self, ui: &mut egui::Ui, s: &Said, badge: Option<&ThreadRow>) {
+    pub(crate) fn said(&mut self, ui: &mut egui::Ui, s: &Said, badge: Option<&ThreadRow>) { self.said_with(ui, s, badge, "", 2) }
+
+    /// As `said`, with the words of `marked` highlighted where the message has them, in `rows` lines at most.
+    pub(crate) fn said_with(&mut self, ui: &mut egui::Ui, s: &Said, badge: Option<&ThreadRow>, marked: &str, rows: usize) {
         ui.horizontal_top(|ui| {
             self.avatar(ui, s.avatar.as_ref(), &s.id, &s.who, AVATAR);
             ui.vertical(|ui| {
@@ -535,8 +539,8 @@ impl Maser {
                         ui.with_layout(Layout::left_to_right(Align::Center), |ui| ui.add(Label::new(bold(&s.who).size(BODY).color(c(decorative(&s.id).1))).truncate().selectable(false)));
                     });
                 });
-                let mut body = plain_job(&s.body, 13.0, ui.visuals().text_color());
-                body.wrap.max_rows = 2;
+                let mut body = marked_job(&s.body, marked, 13.0, ui.visuals().text_color());
+                body.wrap.max_rows = rows;
                 ui.add(Label::new(body).selectable(false));
             });
         });
