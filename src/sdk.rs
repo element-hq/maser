@@ -114,7 +114,7 @@ impl Sdk {
         } });
         let sync = SyncService::builder(client.clone()).build().await.map_err(|e| e.to_string())?;
         sync.start().await;
-        Ok(Sdk { client, sync, timelines: HashMap::new(), live: None, dir, fetched: HashSet::new(), profiled: HashSet::new(), replies_fetched: HashSet::new(), avatar_tx, sas, call: None, typing: None, thread: None, thread_of: None, in_thread: false, thread_rows: Default::default(), listed: HashMap::new() })
+        Ok(Sdk { client, sync, timelines: HashMap::new(), live: None, dir, fetched: HashSet::new(), profiled: HashSet::new(), replies_fetched: HashSet::new(), avatar_tx, sas, call: None, typing: None, thread: None, thread_of: None, in_thread: false, thread_rows: Default::default(), listed: HashMap::new(), reacted: Default::default() })
     }
 
     /// Fetch + decode an avatar thumbnail once; the UI gets it through `avatar_tx`.

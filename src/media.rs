@@ -138,8 +138,8 @@ impl Maser {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 send |= ui.add(egui::Button::new(RichText::new("Send").color(Color32::WHITE)).fill(c(ACCENT))).clicked();
                 cancel |= ui.button("Cancel").clicked();
-                // With a thread open: which of the two it goes to (as it was picked or dropped, by default).
-                if self.thread.is_some() { ui.with_layout(Layout::left_to_right(Align::Center), |ui| ui.checkbox(&mut self.to_thread, "Send in thread")); }
+                // With a thread open: which of the two it goes to (where it was picked from or dropped).
+                if self.thread.is_some() { ui.with_layout(Layout::left_to_right(Align::Center), |ui| ui.label(RichText::new(if self.to_thread { "To the thread" } else { "To the room" }).size(12.0).color(c(TEXT_SECONDARY)))); }
             });
         });
         self.uploading = if cancel || resp.should_close() { None } else { Some((path, caption)) };
@@ -203,7 +203,8 @@ impl Maser {
         let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
         // The video playing here takes over its thumbnail (and its clicks).
         if m.video && self.video.as_ref().is_some_and(|v| v.key == m.key) { return self.video_view(ui, rect, &resp); }
-        if m.video {
+        // (Its play button shows while pointed at; the real controls need the video, which is not fetched for a hover.)
+        if m.video && ui.rect_contains_pointer(rect) {
             let play = self.icon(ui.ctx(), "play");
             ui.painter().circle_filled(rect.center(), 24.0, Color32::from_black_alpha(160));
             egui::Image::from_texture((play, Vec2::splat(48.0))).paint_at(ui, Rect::from_center_size(rect.center(), Vec2::splat(28.0)));

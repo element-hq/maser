@@ -455,6 +455,13 @@ impl eframe::App for Maser {
             // Drag and drop onto the window: the first file goes to the open room's upload preview.
             let (dropped, hovering) = ctx.input(|i| (i.raw.dropped_files.first().map(|f| f.path().to_path_buf()), !i.raw.hovered_files.is_empty()));
             if let Some(path) = dropped { self.dropped = Some((path, ctx.input(|i| i.pointer.latest_pos()), t())); }
+            // A file dragged over the window (or dropped on it) brings it forward: the preview is
+            // then answered without a first click that only raises the window (and can cancel it).
+            let over = egui::Id::unique("files over");
+            if (hovering || self.dropped.is_some()) != ctx.data(|d| d.get_temp(over).unwrap_or(false)) {
+                ctx.data_mut(|d| d.insert_temp(over, hovering || self.dropped.is_some()));
+                if hovering || self.dropped.is_some() { ctx.send_viewport_cmd(egui::ViewportCommand::Focus); }
+            }
             // Onto the thread panel: into the thread. No pointer positions arrive during an OS drag, so
             // where it landed is known when the pointer next moves: wait for that (briefly).
             if let Some((path, was, at)) = self.dropped.clone() {
@@ -477,6 +484,7 @@ impl eframe::App for Maser {
             self.source_modal(ctx);
             self.dialog(ctx);
             self.add_account_modal(ctx);
+            self.logout_modal(ctx);
             // What pills were drawn without this frame: textures we have go in next frame, the
             // rest is asked of the SDK (which fetches each thing once).
             for w in pill_wants() { match w {
@@ -484,8 +492,20 @@ impl eframe::App for Maser {
                 Want::User(u) => if let (Some(room), Ok(u)) = (self.selected.clone(), matrix_sdk::ruma::OwnedUserId::try_from(u)) { self.send(Cmd::Profile(room, u)); },
                 Want::Sender(room, event) => if let Some(r) = self.rooms.iter().find(|r| r.id.as_str() == room || r.alias.as_deref() == Some(room.as_str())) { self.send(Cmd::Sender(r.id.clone(), event)); },
             } }
-            self.logout_modal(ctx);
-            if hovering && self.selected.is_some() { ui.painter().rect_stroke(ctx.content_rect().shrink(2.0), 6.0, Stroke::new(3.0, c(ACCENT)), egui::StrokeKind::Inside); }
+            // Where a dragged file can be dropped: the room, and (with one open) its thread, each outlined and named.
+            // ponytail: the OS sends no pointer positions during a drag, so the one under the pointer cannot be lit alone.
+            if hovering && self.selected.is_some() {
+                let (all, p) = (ctx.content_rect(), ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("drop zones"))));
+                let edge = all.right() - self.layout.right.unwrap_or(260.0);
+                let zones = if self.panel == Panel::Thread { vec![(all.with_max_x(edge), "Drop to send to the room"), (all.with_min_x(edge), "Drop to send in the thread")] } else { vec![(all, "Drop to send to the room")] };
+                for (zone, label) in zones {
+                    p.rect_stroke(zone.shrink(2.0), 6.0, Stroke::new(3.0, c(ACCENT)), egui::StrokeKind::Inside);
+                    let text = p.layout_no_wrap(label.to_owned(), FontId::proportional(14.0), Color32::WHITE);
+                    let pill = Rect::from_center_size(zone.center(), text.size() + Vec2::new(24.0, 12.0));
+                    p.rect_filled(pill, pill.height() / 2.0, c(ACCENT));
+                    p.galley(pill.center() - text.size() / 2.0, text, Color32::PLACEHOLDER);
+                }
+            }
             self.lightbox(ctx);
             self.switcher(ctx);
             self.verify_modal(ctx);
