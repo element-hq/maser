@@ -62,7 +62,7 @@ pub(crate) enum RoomCmd {
     Invite(OwnedRoomId, Vec<OwnedUserId>),
     /// Favourite (true) or low priority (false), on or off.
     Tag(OwnedRoomId, bool, bool),
-    /// Mark as unread, or not.
+    /// Mark as unread, or as read (the flag off, and a receipt on the newest message).
     Unread(OwnedRoomId, bool),
     /// Copy a `matrix:` link to the room to the clipboard.
     Link(OwnedRoomId),
@@ -218,7 +218,8 @@ impl Maser {
                     if ui.ctx().memory(|m| m.focused().is_none()) { edit.request_focus(); }
                     if edit.changed() { *found = None; self.send_as(self.dialog_as.clone(), Cmd::Rooms(RoomCmd::Directory(q.trim().to_owned()))); }
                     ui.add_space(4.0);
-                    egui::ScrollArea::vertical().max_height(320.0).min_scrolled_height(320.0).auto_shrink([false, true]).show(ui, |ui| match found {
+                    // As high searching or empty as with a screenful of rooms: the buttons under it stay put.
+                    egui::ScrollArea::vertical().max_height(320.0).min_scrolled_height(320.0).auto_shrink(false).show(ui, |ui| match found {
                         None => { ui.spinner(); }
                         Some(f) if f.is_empty() => { ui.label(RichText::new("No rooms found").color(c(TEXT_SECONDARY))); }
                         Some(f) => for r in f.iter() {
@@ -231,7 +232,8 @@ impl Maser {
             }
             if let Some(e) = &self.dialog_err { ui.add_space(4.0); ui.label(RichText::new(e).color(c(CRITICAL))); }
             ui.add_space(12.0);
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            // A row of its own height: `with_layout` would take all the height left and centre them in it.
+            ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), 28.0), Layout::right_to_left(Align::Center), |ui| {
                 if !action.is_empty() && ui.add_enabled(ready && !self.dialog_busy, egui::Button::new(RichText::new(action).color(Color32::WHITE)).fill(c(ACCENT))).clicked() { submit = true; }
                 if ui.button(if action.is_empty() { "Close" } else { "Cancel" }).clicked() { close = true; }
                 if self.dialog_busy { ui.spinner(); }
@@ -388,7 +390,14 @@ pub(crate) fn run(client: Client, ui: UiSender, cmd: RoomCmd) {
                 return;
             }
             RoomCmd::Unread(room, on) => {
-                if let Some(r) = client.get_room(&room) && let Err(e) = r.set_unread_flag(on).await { eprintln!("maser: unread flag on {room}: {e}"); }
+                let Some(r) = client.get_room(&room) else { return };
+                if let Err(e) = r.set_unread_flag(on).await { eprintln!("maser: unread flag on {room}: {e}"); }
+                // Read: the flag off and a receipt on its newest message too.
+                // ponytail: the newest event the room list previews; a later one it does not show (a state change) can leave the count up until the room is opened.
+                if !on && let Some(ev) = matrix_sdk::BaseRoom::latest_event(&r).event_id() {
+                    use matrix_sdk::ruma::{api::client::receipt::create_receipt::v3::ReceiptType, events::receipt::ReceiptThread};
+                    if let Err(e) = r.send_single_receipt(ReceiptType::Read, ReceiptThread::Unthreaded, ev).await { eprintln!("maser: read receipt on {room}: {e}"); }
+                }
                 return;
             }
             RoomCmd::Link(room) => {

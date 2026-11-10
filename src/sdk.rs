@@ -69,6 +69,8 @@ pub(crate) struct Sdk {
     /// Threads per room for the room list, and the (activity, unread count) each was listed at.
     pub(crate) thread_rows: Arc<std::sync::Mutex<HashMap<OwnedRoomId, Vec<ThreadRow>>>>,
     pub(crate) listed: HashMap<OwnedRoomId, (u64, u64)>,
+    /// What reactions previewed in the room list were to: the target event's first line.
+    pub(crate) reacted: Arc<std::sync::Mutex<HashMap<matrix_sdk::ruma::OwnedEventId, String>>>,
 }
 
 impl Sdk {
@@ -157,11 +159,11 @@ pub(crate) fn fetch_avatar(media: matrix_sdk::Media, uri: OwnedMxcUri, tx: Unbou
             let _ = tx.send((if square { format!("sq:{uri}") } else { uri.to_string() }, Arc::new(img)));
         });
     }
-
-    pub(crate) async fn timeline(&mut self, id: &OwnedRoomId) -> Option<Arc<Timeline>> {
 }
 
 impl Sdk {
+
+    pub(crate) async fn timeline(&mut self, id: &OwnedRoomId) -> Option<Arc<Timeline>> {
         if self.in_thread && let Some((_, _, t)) = &self.thread { return Some(t.clone()); }
         if let Some(t) = self.timelines.get(id) {
             return Some(t.clone());
@@ -180,10 +182,14 @@ impl Sdk {
             let latest = matrix_sdk::BaseRoom::latest_event(&r); // the sync one, not Room::latest_event().await
             let preview = match &latest {
                 LatestEventValue::Remote(ev) => ev.raw().get_field::<serde_json::Value>("content").ok().flatten()
-                    .and_then(|c| c.get("body")?.as_str().map(|s| s.chars().take(80).collect::<String>()))
+                    // A reaction is "who reacted with what" (`threads` adds what to); anything else "who: its body".
+                    .and_then(|c| match c.get("m.relates_to").and_then(|r| r.get("key")?.as_str()) {
+                        Some(key) => Some((" reacted ", key.to_owned())),
+                        None => c.get("body")?.as_str().map(|s| (": ", s.chars().take(80).collect::<String>())),
+                    })
                     // ponytail: the author by username; resolve display names (async) if that reads badly.
-                    .map(|body| match ev.raw().get_field::<OwnedUserId>("sender").ok().flatten() {
-                        Some(u) => format!("{}: {body}", if Some(&*u) == me.as_deref() { "You" } else { u.localpart() }),
+                    .map(|(sep, body)| match ev.raw().get_field::<OwnedUserId>("sender").ok().flatten() {
+                        Some(u) => format!("{}{sep}{body}", if Some(&*u) == me.as_deref() { "You" } else { u.localpart() }),
                         None => body,
                     }),
                 _ => None,
@@ -241,6 +247,24 @@ impl Sdk {
         let day = (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)).saturating_sub(86_400_000);
         for r in rooms.iter_mut().filter(|r| r.section != Section::Invite) {
             let Some(room) = self.client.get_room(&r.id) else { continue };
+            // A reaction previewed: "... to <what it was to>", that message looked up once (the
+            // event cache, else the server).
+            if let LatestEventValue::Remote(ev) = matrix_sdk::BaseRoom::latest_event(&room) && ev.raw().get_field::<String>("type").ok().flatten().as_deref() == Some("m.reaction")
+                && let Some(to) = ev.raw().get_field::<serde_json::Value>("content").ok().flatten().and_then(|c| c.get("m.relates_to")?.get("event_id")?.as_str()?.parse::<matrix_sdk::ruma::OwnedEventId>().ok())
+            {
+                // ponytail: looked up off to the side (never holding up the room list), so it shows from the list's next update.
+                let known = self.reacted.lock().unwrap().get(&to).cloned();
+                if known.is_none() {
+                    self.reacted.lock().unwrap().insert(to.clone(), String::new());
+                    let (cache, room, to) = (self.reacted.clone(), room.clone(), to.clone());
+                    tokio::spawn(async move {
+                        let body = room.load_or_fetch_event(&to, None).await.ok().and_then(|e| e.raw().get_field::<serde_json::Value>("content").ok().flatten())
+                            .and_then(|c| Some(strip_reply_fallback(c.get("body")?.as_str()?).lines().next().unwrap_or("").chars().take(60).collect::<String>())).unwrap_or_default();
+                        cache.lock().unwrap().insert(to, body);
+                    });
+                }
+                if let (Some(p), Some(b)) = (&mut r.preview, known.filter(|b| !b.is_empty())) { *p = format!("{p} to {b}"); }
+            }
             // ponytail: only rooms active in the last day or unread are asked, and only for their
             // first page of threads; an older unread thread in a quiet, read room is missed.
             if (r.ts >= day || r.unread > 0) && self.listed.get(&r.id) != Some(&(r.ts, r.unread)) {
@@ -416,6 +440,19 @@ pub(crate) async fn list_threads(room: &Room) -> Vec<ThreadRow> {
     let service = matrix_sdk_ui::timeline::thread_list_service::ThreadListService::new(room.clone());
     // ponytail: the first page only; page on (and keep the service, which follows new replies) for rooms with more.
     if let Err(e) = service.paginate().await { eprintln!("maser: threads: {e:?}"); }
+    // "Who: what they said" (its first line), as a room's preview.
+    let said = |e: &matrix_sdk_ui::timeline::thread_list_service::ThreadListItemEvent| {
+        let body: String = e.content.as_ref()?.as_message()?.body().lines().next().unwrap_or("").chars().take(80).collect();
+        let who = if e.is_own { "You".to_owned() } else { match &e.sender_profile { TimelineDetails::Ready(p) => p.display_name.clone(), _ => None }.unwrap_or_else(|| e.sender.localpart().to_owned()) };
+        (!body.is_empty()).then(|| format!("{who}: {body}"))
+    };
+    let full = |e: &matrix_sdk_ui::timeline::thread_list_service::ThreadListItemEvent| {
+        let p = match &e.sender_profile { TimelineDetails::Ready(p) => Some(p), _ => None };
+        Said {
+            id: e.sender.to_string(), who: p.and_then(|p| p.display_name.clone()).unwrap_or_else(|| e.sender.localpart().to_owned()), avatar: p.and_then(|p| p.avatar_url.clone()),
+            body: e.content.as_ref().and_then(|c| c.as_message()).map(|m| strip_reply_fallback(m.body()).chars().take(300).collect()).unwrap_or_default(), ts: e.timestamp.0.into(),
+        }
+    };
     service.items().into_iter().map(|t| ThreadRow {
         root: t.root_event.event_id.to_string(),
         first: full(&t.root_event),
@@ -443,19 +480,6 @@ pub(crate) async fn thread_unread(room: &Room, rows: &mut [ThreadRow]) {
 pub(crate) async fn room_topic(room: &Room) -> Option<(String, Option<String>)> {
     let plain = room.topic()?;
     let html = match room.get_state_event_static::<RoomTopicEventContent>().await {
-    // "Who: what they said" (its first line), as a room's preview.
-    let said = |e: &matrix_sdk_ui::timeline::thread_list_service::ThreadListItemEvent| {
-        let body: String = e.content.as_ref()?.as_message()?.body().lines().next().unwrap_or("").chars().take(80).collect();
-        let who = if e.is_own { "You".to_owned() } else { match &e.sender_profile { TimelineDetails::Ready(p) => p.display_name.clone(), _ => None }.unwrap_or_else(|| e.sender.localpart().to_owned()) };
-        (!body.is_empty()).then(|| format!("{who}: {body}"))
-    };
-    let full = |e: &matrix_sdk_ui::timeline::thread_list_service::ThreadListItemEvent| {
-        let p = match &e.sender_profile { TimelineDetails::Ready(p) => Some(p), _ => None };
-        Said {
-            id: e.sender.to_string(), who: p.and_then(|p| p.display_name.clone()).unwrap_or_else(|| e.sender.localpart().to_owned()), avatar: p.and_then(|p| p.avatar_url.clone()),
-            body: e.content.as_ref().and_then(|c| c.as_message()).map(|m| strip_reply_fallback(m.body()).chars().take(300).collect()).unwrap_or_default(), ts: e.timestamp.0.into(),
-        }
-    };
         Ok(Some(RawSyncOrStrippedState::Sync(raw))) => match raw.deserialize() {
             Ok(SyncStateEvent::Original(ev)) => ev.content.topic_block.text.find_html().map(str::to_owned),
             _ => None,
