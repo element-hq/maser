@@ -13,7 +13,11 @@ fn item_id(item: &str) -> TimelineEventItemId {
 /// Text typed in the composer as message content (`/me ` makes an emote): Markdown, sent
 /// with its HTML when it has any formatting.
 fn text_content(body: &str) -> RoomMessageEventContent {
-    match body.strip_prefix("/me ") { Some(e) => RoomMessageEventContent::emote_markdown(e), None => RoomMessageEventContent::text_markdown(body) }
+    let mut c = match body.strip_prefix("/me ") { Some(e) => RoomMessageEventContent::emote_markdown(e), None => RoomMessageEventContent::text_markdown(body) };
+    // The plain body names a pill by its label, not as the Markdown link it travels as.
+    use matrix_sdk::ruma::events::room::message::MessageType;
+    match &mut c.msgtype { MessageType::Text(t) => t.body = pill_plain(&t.body), MessageType::Emote(t) => t.body = pill_plain(&t.body), _ => {} }
+    c
 }
 
 /// Where accounts keep their session and stores: the first in `~/.maser` itself (as when there

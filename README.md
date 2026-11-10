@@ -266,6 +266,9 @@ at the right (over four: the three most recent and "+N"). HTML messages render a
 shows the decrypted and the encrypted form.
 
 Composer: multiline (Shift-Enter for a line break), sent as Markdown rendered to HTML. A
+matrix: or matrix.to link pasted in becomes a pill (its label on a pill background, the
+link on hover), sent as a link so readers get a pill; timeline pills and named links show
+their URL on hover too. Hooks: `focus`, `paste:<text>`, `send`. A
 file to send is previewed in a modal (up to 800x600, a video by its poster) with a caption.
 
 Members: a row opens the member's info: avatar (up to 256 px), power level (a dropdown
