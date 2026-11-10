@@ -198,7 +198,7 @@ impl Maser {
             // The thumbnail keeps its own aspect inside the box (info can be wrong or missing).
             Some((t, size)) if thumb.is_some() => { let k = (rect.width() / size.x).min(rect.height() / size.y); ui.painter().image(t, Rect::from_center_size(rect.center(), size * k), uv, Color32::WHITE); }
             Some((t, _)) => { ui.painter().image(t, rect, uv, Color32::WHITE); }
-            None => { ui.painter().rect_filled(rect, 4.0, Color32::from_white_alpha(16)); }
+            None => { ui.painter().rect_filled(rect, 4.0, veil(16)); }
         }
         let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
         // The video playing here takes over its thumbnail (and its clicks).

@@ -392,6 +392,7 @@ impl eframe::App for Maser {
                     // its newest message); threadsay:<text> sends into the open thread (threadattach:<path> a file, then upload); threadback / threadclose leave it.
                     None if k == "threads" => self.toggle_threads(),
                     None if k == "info" => self.panel = Panel::Info,
+                    None if k == "light" => { self.layout.light = true; apply_theme(ctx, true); },
                     None if k == "members" => if let Some(id) = self.selected.clone() { self.panel = Panel::Members; self.send(Cmd::Members(id)); },
                     None if k == "files" => self.panel = Panel::Files,
                     Some(("thread", n)) => {

@@ -231,6 +231,9 @@ struct Persisted {
     /// any not listed follow, in their own order.
     #[serde(default)]
     rail: Vec<String>,
+    /// The light theme, not the dark.
+    #[serde(default)]
+    light: bool,
 }
 
 impl Persisted {
@@ -344,7 +347,9 @@ const MEMBER_ROW: f32 = 44.0;
 const HEADER: f32 = 56.0;
 
 fn decorative(id: &str) -> (u32, u32) {
-    DECORATIVE[(id.encode_utf16().map(u32::from).sum::<u32>() % 6) as usize]
+    // (The same six in the light theme: pale backgrounds, deep text.)
+    const PALE: [(u32, u32); 6] = [(0xe0f8d9, 0x005f00), (0xe3f5f8, 0x00548c), (0xfaeefb, 0x822198), (0xf1efff, 0x5d26cd), (0xffecf0, 0x9f0850), (0xffefe4, 0x9b2200)];
+    (if light() { PALE } else { DECORATIVE })[(id.encode_utf16().map(u32::from).sum::<u32>() % 6) as usize]
 }
 
 /// Drop the legacy plain-text reply fallback ("> <@u> quoted\n\nbody").
@@ -506,8 +511,46 @@ impl UiSender {
     }
 }
 
+/// The light theme is on (the colours below are the dark theme's: `c` gives each its light counterpart).
+static LIGHT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+fn light() -> bool { LIGHT.load(std::sync::atomic::Ordering::Relaxed) }
+
+/// A colour by its dark-theme value, as the theme in use has it (Compound's light tokens for the dark ones).
 fn c(rgb: u32) -> Color32 {
+    let rgb = if !light() { rgb } else { match rgb {
+        TEXT_PRIMARY => 0x1b1d22, TEXT_SECONDARY => 0x656d77, TEXT_DISABLED => 0x818a95,
+        BG_CANVAS => 0xffffff, BG_SUBTLE => 0xf0f2f5, BORDER => 0xcdd3da, SELECTED => 0xe1e6ec,
+        ACCENT => 0x0d8a6a, 0x60a5fa => 0x0467dd /* links */, 0xfd3e3c => 0xd51928 /* critical */,
+        other => other,
+    } };
     Color32::from_rgb((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8)
+}
+
+/// A faint wash over the background (hover, placeholders): lighter on dark, darker on light.
+fn veil(alpha: u8) -> Color32 { if light() { Color32::from_black_alpha(alpha) } else { Color32::from_white_alpha(alpha) } }
+
+/// Dress egui in the theme: Compound's canvas background, primary text, subtle fills and hairlines.
+fn apply_theme(ctx: &egui::Context, on_light: bool) {
+    LIGHT.store(on_light, std::sync::atomic::Ordering::Relaxed);
+    ctx.set_theme(if on_light { egui::Theme::Light } else { egui::Theme::Dark });
+    ctx.all_styles_mut(|s| {
+        s.visuals = if on_light { egui::Visuals::light() } else { egui::Visuals::dark() };
+        let v = &mut s.visuals;
+        v.panel_fill = c(BG_CANVAS);
+        v.window_fill = c(BG_CANVAS);
+        v.extreme_bg_color = c(BG_SUBTLE);
+        v.faint_bg_color = c(BG_SUBTLE);
+        v.override_text_color = Some(c(TEXT_PRIMARY));
+        v.widgets.noninteractive.bg_stroke.color = c(BORDER);
+        v.widgets.noninteractive.fg_stroke.color = c(TEXT_PRIMARY);
+        v.widgets.inactive.bg_fill = c(SELECTED);
+        v.widgets.inactive.weak_bg_fill = c(SELECTED);
+        v.widgets.hovered.bg_fill = c(BORDER);
+        v.widgets.hovered.weak_bg_fill = c(BORDER);
+        v.widgets.active.bg_fill = c(BORDER);
+        v.widgets.active.weak_bg_fill = c(BORDER);
+        v.selection.bg_fill = c(ACCENT).linear_multiply(0.4);
+    });
 }
 
 struct Maser {
@@ -745,23 +788,8 @@ fn main() {
         // corrections the timeline makes when history is prepended.
         // Pad, prepend and stale-offset corrections can each need a re-run of the same frame.
         cc.egui_ctx.options_mut(|o| o.max_passes = std::num::NonZeroUsize::new(4).unwrap());
+        apply_theme(&cc.egui_ctx, saved.light);
         cc.egui_ctx.all_styles_mut(|s| {
-            // Compound dark: canvas background, primary text, subtle fills and hairlines.
-            let v = &mut s.visuals;
-            v.panel_fill = c(BG_CANVAS);
-            v.window_fill = c(BG_CANVAS);
-            v.extreme_bg_color = c(BG_SUBTLE);
-            v.faint_bg_color = c(BG_SUBTLE);
-            v.override_text_color = Some(c(TEXT_PRIMARY));
-            v.widgets.noninteractive.bg_stroke.color = c(BORDER);
-            v.widgets.noninteractive.fg_stroke.color = c(TEXT_PRIMARY);
-            v.widgets.inactive.bg_fill = c(SELECTED);
-            v.widgets.inactive.weak_bg_fill = c(SELECTED);
-            v.widgets.hovered.bg_fill = c(BORDER);
-            v.widgets.hovered.weak_bg_fill = c(BORDER);
-            v.widgets.active.bg_fill = c(BORDER);
-            v.widgets.active.weak_bg_fill = c(BORDER);
-            v.selection.bg_fill = c(ACCENT).linear_multiply(0.4);
             s.scroll_animation = egui::style::ScrollAnimation::none();
             // No kinetic coasting or rubber band: a programmatic offset past the previous frame's
             // bounds (prepend shift, window shrink) would otherwise be treated as overscroll and
