@@ -132,7 +132,7 @@ mod imp {
 
 use imp::Player;
 
-fn mmss(secs: f64) -> String { format!("{}:{:02}", secs as u64 / 60, secs as u64 % 60) }
+fn mmss(secs: f64) -> String { format!("{}:{:06.3}", secs as u64 / 60, secs % 60.0) }
 
 impl Maser {
     /// A video in the timeline was clicked: fetch it (the player starts when it arrives).
@@ -152,7 +152,7 @@ impl Maser {
     }
 
     /// The playing video, drawn over its thumbnail in `rect`: the current frame, and (while
-    /// paused or under the pointer) play/pause, time, a seek bar and mute. A click on the
+    /// under the pointer) play/pause, time, a seek bar and mute. A click on the
     /// picture also toggles play.
     pub(crate) fn video_view(&mut self, ui: &mut egui::Ui, rect: Rect, resp: &egui::Response) {
         let icons = ["play", "pause", "volume-on", "volume-off"].map(|n| self.icon(ui.ctx(), n));
@@ -173,7 +173,7 @@ impl Maser {
         let poked = ui.ctx().data(|d| d.get_temp::<f64>(poke)).is_some_and(|at| t() - at < 0.5);
         if playing || poked { ui.ctx().request_repaint(); } else if v.tex.is_none() { ui.ctx().request_repaint_after(Duration::from_millis(50)); }
         let mut toggle = resp.clicked();
-        if !playing || ui.rect_contains_pointer(rect) {
+        if ui.rect_contains_pointer(rect) {
             let bar = Rect::from_min_max(pos2(rect.left(), rect.bottom() - 36.0), rect.max);
             paint.rect_filled(bar, 0.0, Color32::from_black_alpha(160));
             let button = |ui: &mut egui::Ui, x: f32, name: &str, icon: egui::TextureId| {
@@ -184,9 +184,14 @@ impl Maser {
             };
             toggle |= button(ui, bar.left() + 22.0, "play", icons[if playing { 1 } else { 0 }]);
             if button(ui, bar.right() - 22.0, "mute", icons[if v.muted { 3 } else { 2 }]) { v.muted = !v.muted; p.set_muted(v.muted); }
-            let time = paint.layout_no_wrap(format!("{} / {}", mmss(pos), mmss(dur)), FontId::proportional(12.0), Color32::WHITE);
-            let track = Rect::from_min_max(pos2(bar.left() + 44.0 + time.size().x + 12.0, bar.center().y - 2.0), pos2(bar.right() - 44.0, bar.center().y + 2.0));
-            paint.galley(pos2(bar.left() + 44.0, bar.center().y - time.size().y / 2.0), time, Color32::PLACEHOLDER);
+            // The position is right-aligned in a slot as wide as the duration, so "/ duration" stays put as it ticks.
+            let [now, total] = [mmss(pos), format!(" / {}", mmss(dur))].map(|s| paint.layout_no_wrap(s, FontId::proportional(12.0), Color32::WHITE));
+            // (As wide as the duration could be in the widest digit: digits are not all one width in this font.)
+            let slot = ('0'..='9').map(|d| paint.layout_no_wrap(mmss(dur.max(pos)).chars().map(|ch| if ch.is_ascii_digit() { d } else { ch }).collect(), FontId::proportional(12.0), Color32::WHITE).size().x).fold(0.0, f32::max);
+            let (x, y) = (bar.left() + 44.0, bar.center().y - now.size().y / 2.0);
+            let track = Rect::from_min_max(pos2(x + slot + total.size().x + 12.0, bar.center().y - 2.0), pos2(bar.right() - 44.0, bar.center().y + 2.0));
+            paint.galley(pos2(x + slot - now.size().x, y), now, Color32::PLACEHOLDER);
+            paint.galley(pos2(x + slot, y), total, Color32::PLACEHOLDER);
             if track.width() > 20.0 {
                 let at = track.left() + track.width() * if dur > 0.0 { (pos / dur).clamp(0.0, 1.0) as f32 } else { 0.0 };
                 paint.rect_filled(track, 2.0, Color32::from_white_alpha(70));
