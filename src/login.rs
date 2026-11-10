@@ -26,10 +26,10 @@ impl Maser {
         });
     }
 
-    /// "Add another account": the login form again, on the homeserver of the first account to start with.
+    /// "Add another account": the login form again, on matrix.org to start with.
     pub(crate) fn add_account(&mut self) {
         (self.adding, self.probed) = (true, None);
-        self.hs = self.accounts.first().map(|a| a.hs.clone()).unwrap_or_default();
+        self.hs = "https://matrix.org".into();
         self.user.clear();
         self.status.clear();
     }
@@ -46,6 +46,24 @@ impl Maser {
             });
         });
         if resp.should_close() { self.adding = false; }
+    }
+
+    /// "Log out" asks first: this device's keys go with the session.
+    pub(crate) fn logout_modal(&mut self, ctx: &egui::Context) {
+        let Some(user) = self.logging_out.clone() else { return };
+        let resp = egui::Modal::new(egui::Id::unique("log out")).show(ctx, |ui| {
+            ui.set_width(360.0);
+            ui.label(bold("Log out?").size(18.0));
+            ui.add_space(8.0);
+            ui.label(format!("{user} will be logged out of maser on this device."));
+            ui.label(RichText::new("Its encryption keys here are deleted: without a verified session elsewhere or your recovery key, its encrypted messages cannot be read again.").color(c(TEXT_SECONDARY)));
+            ui.add_space(12.0);
+            ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), 28.0), Layout::right_to_left(Align::Center), |ui| {
+                if ui.add(egui::Button::new(RichText::new("Log out").color(Color32::WHITE)).fill(c(CRITICAL))).clicked() { self.send(Cmd::Logout(user.clone())); self.logging_out = None; }
+                if ui.button("Cancel").clicked() { self.logging_out = None; }
+            });
+        });
+        if resp.should_close() { self.logging_out = None; }
     }
 
     /// Homeserver, then what it takes to log in there: a password, or the browser (OAuth/MAS).
