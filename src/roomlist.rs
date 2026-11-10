@@ -22,6 +22,8 @@ impl Maser {
             let last_open = open.iter().rposition(|o| *o);
             for (n, (label, list)) in groups.iter().enumerate() {
                 let (rect, head) = ui.allocate_exact_size(Vec2::new(ui.available_width(), SECTION_LABEL), Sense::click());
+                // A hairline along the top of each section (the first has the header's under it already), across the panel's margins.
+                if n > 0 { ui.painter().with_clip_rect(ui.clip_rect().expand2(Vec2::new(8.0, 0.0))).hline((rect.left() - 8.0)..=(rect.right() + 8.0), rect.top(), Stroke::new(1.0, c(BORDER))); }
                 let chevron = self.icon(ui.ctx(), if open[n] { "chevron-down" } else { "chevron-right" });
                 egui::Image::from_texture((chevron, Vec2::splat(48.0))).tint(c(TEXT_SECONDARY)).paint_at(ui, Rect::from_center_size(pos2(rect.left() + 8.0, rect.center().y), Vec2::splat(16.0)));
                 ui.painter().text(pos2(rect.left() + 20.0, rect.center().y), egui::Align2::LEFT_CENTER, label, FontId::proportional(12.0), c(TEXT_SECONDARY));
