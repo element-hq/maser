@@ -86,7 +86,7 @@ impl Maser {
         for (n, a) in self.accounts.clone().into_iter().enumerate() {
             let on = self.account_on(&a.user);
             let resp = self.avatar(ui, a.avatar.as_ref(), a.user.as_str(), &a.name, 36.0).on_hover_cursor(egui::CursorIcon::PointingHand);
-            if on { self.account_line(ui.painter(), Rect::from_min_size(resp.rect.left_top() - Vec2::new(8.0, 0.0), Vec2::new(4.0, 36.0)), std::slice::from_ref(&a.user)); }
+            if on { self.account_line(ui, Rect::from_min_size(pos2(ui.ctx().content_rect().left(), resp.rect.top()), Vec2::new(3.0, 36.0)), std::slice::from_ref(&a.user)); }
             else { ui.painter().circle_filled(resp.rect.center(), 18.5, c(BG_CANVAS).gamma_multiply(0.7)); }
             let open = egui::Id::unique("account open");
             if ui.ctx().data(|d| d.get_temp::<usize>(open)) == Some(n) {
@@ -252,7 +252,6 @@ impl Maser {
                     ui.painter().circle_filled(pos2(b.right() - 9.0, b.center().y), 4.0, c(TEXT_SECONDARY));
                 }
                 ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), 40.0), Layout::left_to_right(Align::Center), |ui| {
-                    if self.accounts.len() > 1 { ui.add_space(4.0); } // clear of the account line
                     self.avatar(ui, r.avatar.as_ref(), r.id.as_str(), &r.name, 40.0);
                     ui.vertical(|ui| {
                         ui.set_max_width(ui.available_width());
@@ -267,7 +266,7 @@ impl Maser {
             ui.painter().set(bg, egui::Shape::rect_filled(resp.rect.expand2(Vec2::new(4.0, 4.0)), 8.0, colour));
         }
         // With several accounts, whose room this is: their colours down its left edge.
-        if self.accounts.len() > 1 { self.account_line(ui.painter(), Rect::from_min_size(resp.rect.left_top() - Vec2::new(4.0, 0.0), Vec2::new(4.0, resp.rect.height())), &r.who); }
+        if self.accounts.len() > 1 { self.account_line(ui, Rect::from_min_size(resp.rect.left_top() - Vec2::new(8.0, 0.0), Vec2::new(3.0, resp.rect.height())), &r.who); }
         let invite = r.section == Section::Invite;
         // An invitation is answered from its menu; any other room opens.
         if resp.secondary_clicked() || (invite && resp.clicked()) { self.room_menu = resp.interact_pointer_pos().map(|p| (r.id.clone(), p)); }

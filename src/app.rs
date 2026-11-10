@@ -7,7 +7,7 @@ impl Maser {
         Maser {
             tx, rx, logged_in: false, restoring: data_dir().join("session.json").exists(),
             restore_room: std::fs::read_to_string(data_dir().join("last_room")).ok().and_then(|s| s.trim().parse().ok()), layout: Persisted::default(), seen: Persisted::default(), layout_dirty: None, probed: None, verified: None, verify: Verify::Idle, recovery_key: String::new(), verify_later: false, verify_as: None, accounts: vec![], acting: None, adding: false, hairline: 0.0, hs: std::env::var("MASER_HS").unwrap_or_default(), status: String::new(), user: String::new(), pass: String::new(),
-            rooms: vec![], selected: None, items: vec![], draft: String::new(), compose: Compose::New, focus_composer: false, menu: None, removing: None, history: None, source: None, spaces: vec![], space: None, space_filter: String::new(), space_open: false, room_menu: None, video: None, dialog: None, dialog_as: None, dialog_busy: false, dialog_err: None, goto: None, flash: None, can_redact: false, images: HashMap::new(), textures: HashMap::new(), lightbox: None, tiles: None, map_mem: walkers::MapMemory::default(), inject_scroll: None, pad: 0.0, icons: HashMap::new(), member_filter: String::new(), switcher: None, call: None, call_frames: HashMap::new(), call_tex: HashMap::new(), call_tile_h: HashMap::new(), geo: None,
+            rooms: vec![], selected: None, trail: (vec![], 0), items: vec![], draft: String::new(), compose: Compose::New, focus_composer: false, menu: None, removing: None, history: None, source: None, spaces: vec![], space: None, space_filter: String::new(), space_open: false, room_menu: None, video: None, dialog: None, dialog_as: None, dialog_busy: false, dialog_err: None, goto: None, flash: None, can_redact: false, images: HashMap::new(), textures: HashMap::new(), lightbox: None, tiles: None, map_mem: walkers::MapMemory::default(), inject_scroll: None, pad: 0.0, icons: HashMap::new(), member_filter: String::new(), switcher: None, call: None, call_frames: HashMap::new(), call_tex: HashMap::new(), call_tile_h: HashMap::new(), geo: None,
             topic: None, topic_open: false, panel: Panel::None, members: vec![], shown: WINDOW, rescroll: 0, last: None, anchor: None,
             set_offset: None, last_off: 0.0, paginating: false, at_start: false, shot: None, shot_n: 0,
         }
@@ -53,14 +53,24 @@ impl Maser {
         self.send(Cmd::Off(self.layout.accounts.iter().filter(|(_, a)| !a.1).filter_map(|(u, _)| u.parse().ok()).collect()));
     }
 
-    /// An account's colour as a chunky line with rounded ends; several accounts share it top to bottom.
-    pub(crate) fn account_line(&self, p: &egui::Painter, rect: Rect, who: &[OwnedUserId]) {
+    /// An account's colour as a chunky line, rounded on its right (it sits against a left
+    /// edge, which may be in a scroll area's margin: hence the wider clip); several accounts
+    /// share it top to bottom.
+    pub(crate) fn account_line(&self, ui: &egui::Ui, rect: Rect, who: &[OwnedUserId]) {
+        let p = ui.painter().with_clip_rect(ui.clip_rect().union(Rect::from_min_max(pos2(rect.left(), ui.clip_rect().top()), ui.clip_rect().left_bottom())));
         let h = rect.height() / who.len().max(1) as f32;
         for (n, u) in who.iter().enumerate() {
             let r = Rect::from_min_size(rect.left_top() + Vec2::new(0.0, n as f32 * h), Vec2::new(rect.width(), h));
             let (top, bottom) = (if n == 0 { 2 } else { 0 }, if n + 1 == who.len() { 2 } else { 0 });
-            p.rect_filled(r, egui::CornerRadius { nw: top, ne: top, sw: bottom, se: bottom }, self.account_colour(u));
+            p.rect_filled(r, egui::CornerRadius { nw: 0, ne: top, sw: 0, se: bottom }, self.account_colour(u));
         }
+    }
+
+    /// Back (-1) or forward (1) through the rooms viewed.
+    pub(crate) fn step(&mut self, by: isize) {
+        let Some(id) = self.trail.1.checked_add_signed(by).and_then(|n| Some((n, self.trail.0.get(n)?.clone()))) else { return };
+        self.trail.1 = id.0;
+        self.open(id.1);
     }
 
     pub(crate) fn paginate(&mut self) {
@@ -109,6 +119,12 @@ impl Maser {
 
     pub(crate) fn open(&mut self, id: OwnedRoomId) {
         if self.selected.as_ref() == Some(&id) { return; } // re-opening would blank the room for a frame
+        // A room come to other than by stepping through the trail goes on its end (dropping what was ahead).
+        if self.trail.0.get(self.trail.1) != Some(&id) {
+            self.trail.0.truncate(self.trail.1 + 1);
+            self.trail.0.push(id.clone());
+            self.trail.1 = self.trail.0.len() - 1;
+        }
         // Talk as whoever we were if they are in this room too, else as the (first) account that is.
         if let Some(r) = self.rooms.iter().find(|r| r.id == id) && !self.acting.as_ref().is_some_and(|a| r.who.contains(a)) { self.acting = r.who.first().cloned(); }
         if let Some(u) = self.acting.clone() { self.send(Cmd::As(u)); }
@@ -172,6 +188,8 @@ impl eframe::App for Maser {
                 }
             }
             if !self.rooms.is_empty() { self.restore_room = None; }
+            if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::OpenBracket)) { self.step(-1); }
+            if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::CloseBracket)) { self.step(1); }
             if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::K)) {
                 self.switcher = if self.switcher.is_some() { None } else { Some((String::new(), 0)) };
             }
@@ -252,6 +270,7 @@ impl eframe::App for Maser {
                     Some(("as", n)) => if let Some(a) = n.parse().ok().and_then(|n: usize| self.accounts.get(n)).cloned() { self.act_as(a.user); },
                     Some(("login", up)) => if let (Some((u, p)), Some(a)) = (up.split_once(':'), self.accounts.first()) { self.send(Cmd::Login { hs: a.hs.clone(), user: u.to_owned(), pass: p.to_owned() }); },
                     None if k == "addaccount" => self.add_account(),
+                    None if k == "back" || k == "forward" => self.step(if k == "back" { -1 } else { 1 }),
                     None if k == "later" => self.verify_later = true, // the verify modal's "Not now"
                     Some(("dialogas", n)) => self.dialog_as = n.parse().ok().and_then(|n: usize| self.accounts.get(n)).map(|a| a.user.clone()),
                     Some(("collapse", label)) => self.toggle_section(&label.replace('_', " ")),

@@ -103,6 +103,9 @@ fn pill_labels() {
     assert_eq!(label("x", "matrix:roomid/r:hs/e/ev").as_deref(), Some("Message from Alice"));
     assert_eq!(label("x", "https://matrix.to/#/%23room:hs").as_deref(), Some("#room:hs"));
     assert_eq!(label("x", "https://example.org/"), None);
+    // An HTML mention is a pill too, under the link's text.
+    let t = rich("hi <a href=\"https://matrix.to/#/@c:hs\">Carol</a>!", "", 14.0, Color32::WHITE);
+    assert_eq!(t.pills.iter().map(|p| p.1.label.as_str()).collect::<Vec<_>>(), ["Carol"]);
 }
 
 /// Text with no links or pills, for previews and quotes.
@@ -316,6 +319,16 @@ pub(crate) fn rich(html: &str, lead: &str, size: f32, colour: Color32) -> Text {
             NodeData::Text(t) => { let t = t.borrow(); w.text(&t.replace('\n', " "), f) }
             NodeData::Element(el) => {
                 let attr = |k: &str| el.attrs.borrow().iter().find(|a| &*a.name.local == k).map(|a| a.value.to_string());
+                // A mention or other Matrix link: a pill, named by the link's text until we know better.
+                if &*el.name.local == "a" && let Some(href) = attr("href").filter(|h| h.starts_with("matrix:") || h.starts_with("https://matrix.to/")) {
+                    fn inner(n: NodeRef, out: &mut String) { if let NodeData::Text(t) = n.data() { out.push_str(&t.borrow()); } for ch in n.children() { inner(ch, out); } }
+                    let mut text = String::new();
+                    inner(n, &mut text);
+                    if w.at_line_start && !w.prefix.is_empty() { w.t.job.append(&w.prefix, 0.0, f.clone()); }
+                    w.at_line_start = false;
+                    w.t.link(&text, &href, f);
+                    return;
+                }
                 let mut f = f.clone();
                 let tag = el.name.local.to_string();
                 let block = matches!(tag.as_str(), "p" | "div" | "blockquote" | "ul" | "ol" | "li" | "pre" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "hr" | "table" | "tr");
