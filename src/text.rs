@@ -261,7 +261,7 @@ impl Text {
     }
 
     /// As one line of one size, for a preview: blocks run together, headings no bigger than the
-    /// rest, links not for clicking.
+    /// rest.
     pub(crate) fn inline(mut self, size: f32) -> Text {
         for b in std::mem::take(&mut self.then) {
             if !self.job.text.ends_with(' ') && let Some(last) = self.job.sections.last_mut() { self.job.text.push(' '); last.byte_range.end += 1; }
@@ -269,6 +269,7 @@ impl Text {
             self.job.text.push_str(&b.job.text);
             self.job.sections.extend(b.job.sections.into_iter().map(|mut s| { s.byte_range = s.byte_range.start + off..s.byte_range.end + off; s }));
             self.pills.extend(b.pills.into_iter().map(|(r, p)| (r.start + off..r.end + off, p)));
+            self.links.extend(b.links.into_iter().map(|(r, u)| (r.start + off..r.end + off, u)));
         }
         // Whitespace runs (a code block's lines and indents) are one space: `to[i]` is where byte i went.
         let (mut text, mut to) = (String::new(), Vec::with_capacity(self.job.text.len() + 1));
@@ -281,7 +282,7 @@ impl Text {
         for s in &mut self.job.sections { s.byte_range = egui::text::ByteIndex(to[s.byte_range.start.0])..egui::text::ByteIndex(to[s.byte_range.end.0]); s.format.font_id.size = size; s.format.line_height = None; }
         self.job.sections.retain(|s| s.byte_range.start != s.byte_range.end);
         for (r, _) in &mut self.pills { *r = to[r.start]..to[r.end]; }
-        self.links.clear();
+        for (r, _) in &mut self.links { *r = to[r.start]..to[r.end]; }
         self
     }
 
@@ -638,6 +639,9 @@ pub(crate) fn rich(html: &str, lead: &str, size: f32, colour: Color32) -> Text {
 
 #[test]
 fn inline_runs_blocks_together() {
+    // Links keep their place through the squeeze, in a later block too.
+    let l = rich("<p>a  b</p><p>see <a href=\"https://example.org/\">this</a></p>", "", 12.0, Color32::WHITE).inline(12.0);
+    assert_eq!(l.links.iter().map(|(r, u)| (&l.job.text[r.clone()], u.as_str())).collect::<Vec<_>>(), [("this", "https://example.org/")]);
     let t = rich("<h1>Big <b>title</b></h1><p>then<br>more</p><pre><code>a  b\n   c\n</code></pre>", "You: ", 12.0, Color32::WHITE).inline(12.0);
     assert_eq!(t.job.text, "You: Big title then more a b c ");
     assert!(t.then.is_empty() && t.job.sections.iter().all(|s| s.format.font_id.size == 12.0));
