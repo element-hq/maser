@@ -340,9 +340,15 @@ impl Maser {
                 let when = ui.painter().layout_no_wrap(if r.at > 0 { brief(r.at) } else { String::new() }, FontId::proportional(11.0), c(TEXT_SECONDARY));
                 let count = ui.painter().layout_no_wrap(if r.notifs > 0 { r.notifs.to_string() } else { String::new() }, FontId::proportional(11.0), Color32::WHITE);
                 let badge = Vec2::new((count.size().x + 10.0).max(18.0), 18.0);
-                let (side, _) = ui.allocate_exact_size(Vec2::new(when.size().x.max(badge.x), 40.0), Sense::hover());
+                // A call going on: a camera at the far right, the badge to its left.
+                let cam = if r.call { 22.0 } else { 0.0 };
+                let (side, _) = ui.allocate_exact_size(Vec2::new(when.size().x.max(badge.x + cam), 40.0), Sense::hover());
                 ui.painter().galley(pos2(side.right() - when.size().x, side.top() + 2.0), when, Color32::PLACEHOLDER);
-                let b = Rect::from_min_size(pos2(side.right() - badge.x, side.bottom() - badge.y), badge);
+                if r.call {
+                    let tex = self.icon(ui.ctx(), "video-call-solid");
+                    egui::Image::from_texture((tex, Vec2::splat(48.0))).tint(c(ACCENT)).paint_at(ui, Rect::from_min_size(pos2(side.right() - 18.0, side.bottom() - 18.0), Vec2::splat(18.0)));
+                }
+                let b = Rect::from_min_size(pos2(side.right() - cam - badge.x, side.bottom() - badge.y), badge);
                 if r.notifs > 0 {
                     ui.painter().rect_filled(b, 9.0, c(ACCENT));
                     ui.painter().galley(b.center() - count.size() / 2.0, count, Color32::PLACEHOLDER);

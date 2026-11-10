@@ -99,6 +99,7 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
     // Every logged-in account. `cur` is the one commands act as: the view says which with
     // Cmd::As (the identity talking in the open room). `off`: accounts toggled off.
     let mut accounts: Vec<Sdk> = vec![];
+    let mut devices: rtc::Devices = Default::default();
     let mut cur = 0usize;
     let mut off: Vec<OwnedUserId> = vec![];
     let mut last_rooms: Vec<RoomSummary> = vec![];
@@ -249,7 +250,16 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                         ui.send(|m| m.call = Some(rtc::CallState { status: "Calls need an encrypted room".into(), ended: true, ..Default::default() }));
                     } else {
                         let ui2 = ui.clone();
-                        s.call = Some(rtc::start(s.client.clone(), id.to_string(), sfu, Arc::new(move |up| match up {
+                        // Starting a call tells the room (a DM rings); joining one that is going on is quiet.
+                        // (The call library sends nothing either way once someone else is in.)
+                        use matrix_rtc_call::{CallKind, GroupNotify, RingConfig};
+                        let room = s.client.get_room(&id);
+                        let start = !room.as_ref().is_some_and(|r| r.has_active_room_call());
+                        let direct = match &room { Some(r) => r.is_direct().await.unwrap_or(false), None => false };
+                        let intent = Some("video".to_owned());
+                        let kind = if direct { CallKind::Direct { ring: start.then(|| RingConfig { intent, ..Default::default() }) } } else { CallKind::Group { notify: start.then(|| GroupNotify { intent, ..Default::default() }) } };
+                        s.call = Some(rtc::start(s.client.clone(), id.to_string(), sfu, kind, devices.clone(), Arc::new(move |up| match up {
+                            rtc::Up::Devices(mics, cams) => ui2.send(move |m| m.call_devices = (mics, cams)),
                             rtc::Up::State(state) => ui2.send(move |m| { if state.ended { m.call_frames.clear(); } m.call = Some(state); }),
                             rtc::Up::Frame(id, Some(img)) => ui2.send(move |m| { m.call_frames.insert(id, img); }),
                             rtc::Up::Frame(id, None) => ui2.send(move |m| { m.call_frames.remove(&id); }),
@@ -257,6 +267,13 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                     }
                 }
                 Cmd::Hangup => for s in &mut accounts { s.call = None; },
+                Cmd::Devices(mic, cam) => {
+                    devices = (mic, cam);
+                    if let Some(c) = accounts.iter().find_map(|s| s.call.as_ref()) { c.set_devices(devices.clone()); }
+                }
+                Cmd::Decline(room, event) => if let Some(r) = accounts.iter().find_map(|s| s.client.get_room(&room)) && let Ok(event) = matrix_sdk::ruma::OwnedEventId::try_from(event) {
+                    tokio::spawn(async move { let _ = r.send(matrix_sdk::ruma::events::rtc::decline::RtcDeclineEventContent::new(event)).await; });
+                },
                 Cmd::As(u) => if let Some(i) = accounts.iter().position(|s| is(s, &u)) { cur = i; },
                 Cmd::Off(list) => { off = list; tick.reset_immediately(); },
                 Cmd::Manage(u) => if let Some(s) = accounts.iter().find(|s| is(s, &u)) {

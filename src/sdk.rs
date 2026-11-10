@@ -114,6 +114,24 @@ impl Sdk {
                 }
             });
         } });
+        // Someone starts a call (MSC4075): offered as a toast while the notification lasts.
+        let ui2 = ui.clone();
+        // (Every message-like event is looked at, and read raw: the event travels under its unstable
+        // name, which the typed enum here does not decode.)
+        client.add_event_handler(move |ev: matrix_sdk::ruma::events::AnySyncMessageLikeEvent, raw: matrix_sdk::event_handler::RawEvent, room: Room| { let ui = ui2.clone(); async move {
+            if !ev.event_type().to_string().ends_with("rtc.notification") || ev.sender() == room.own_user_id() { return }
+            let Ok(c) = serde_json::from_str::<serde_json::Value>(raw.get()) else { return };
+            let c = &c["content"];
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+            // (Two minutes is the longest a receiver honours; the server's stamp, should the sender's clock be off.)
+            let server_ts = u64::from(ev.origin_server_ts().0);
+            let until = c["sender_ts"].as_u64().unwrap_or(server_ts).min(server_ts) + c["lifetime"].as_u64().unwrap_or(30_000).min(120_000);
+            if std::env::var_os("MASER_TRACE").is_some() { eprintln!("ring: t {:.3} from {} for {} ms", t(), ev.sender(), until.saturating_sub(now)); }
+            if now >= until { return }
+            let who = room.get_member_no_sync(ev.sender()).await.ok().flatten().map_or_else(|| ev.sender().localpart().to_owned(), |m| m.name().to_owned());
+            let ring = Ring { room: room.room_id().to_owned(), event: ev.event_id().to_string(), who, ring: c["notification_type"] == "ring", until, seen: false };
+            ui.send(move |m| if !m.rings.iter().any(|r| r.event == ring.event) { m.rings.push(ring); });
+        } });
         let sync = SyncService::builder(client.clone()).build().await.map_err(|e| e.to_string())?;
         sync.start().await;
         Ok(Sdk { client, sync, timelines: HashMap::new(), live: None, dir, fetched: HashSet::new(), profiled: HashSet::new(), replies_fetched: HashSet::new(), avatar_tx, sas, call: None, typing: None, thread: None, thread_of: None, in_thread: false, thread_rows: Default::default(), listed: HashMap::new(), reacted: Default::default() })
@@ -211,6 +229,7 @@ impl Sdk {
                 marked: r.is_marked_unread(),
                 who: me.clone().into_iter().collect(),
                 threads: vec![],
+                call: r.has_active_room_call(),
                 members: r.joined_members_count(),
                 ts: ts.max(r.recency_stamp().map(u64::from).unwrap_or(0)),
             }
