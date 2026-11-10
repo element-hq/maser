@@ -200,6 +200,12 @@ impl Maser {
                         }
                         ui.add_space(LINE_PAD.1);
                         self.reactions(ui, i);
+                        // A thread hangs off it: into the thread panel.
+                        if let Some(n) = i.thread && !self.in_thread {
+                            let label = RichText::new(format!("{n} {} in thread", if n == 1 { "reply" } else { "replies" })).size(12.0).color(c(ACCENT));
+                            if ui.add(Label::new(label).selectable(false).sense(Sense::click())).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() { self.open_thread(i.id.clone()); }
+                            ui.add_space(4.0);
+                        }
                     });
                 }).response.rect;
                 // The whole row: where a permalink lands (lit up for a moment), and what hovering
@@ -256,7 +262,7 @@ impl Maser {
         let view = out.inner_rect;
         let hold = self.hairline + 8.0;
         let now = ui.input(|i| i.time);
-        let key = egui::Id::unique("day scroll");
+        let key = egui::Id::unique(("day scroll", self.in_thread));
         let (was, mut moved): (f32, f64) = ui.ctx().data(|d| d.get_temp(key)).unwrap_or((off, f64::NEG_INFINITY));
         if self.rescroll > 0 { moved = f64::NEG_INFINITY; } else if (off - was).abs() > 0.5 { moved = now; }
         ui.ctx().data_mut(|d| d.insert_temp(key, (off, moved)));
@@ -265,7 +271,7 @@ impl Maser {
         if let Some((_, label)) = days.iter().filter(|(top, _)| *top <= hold).last() {
             let next = pills.iter().find(|(r, _)| r.top() > hold);
             let visible = recent && !next.is_some_and(|(r, _)| r.top() - hold < DAY_PILL + 8.0);
-            let a = ui.ctx().animate_bool_with_time(egui::Id::unique("stuck day"), visible, 0.25);
+            let a = ui.ctx().animate_bool_with_time(egui::Id::unique(("stuck day", self.in_thread)), visible, 0.25);
             if a > 0.0 {
                 let band = Rect::from_min_size(pos2(view.left(), hold), Vec2::new(view.width(), DAY_PILL));
                 // `Painter::with_clip_rect` intersects with the panel's clip; the layer painter doesn't.

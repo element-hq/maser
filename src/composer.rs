@@ -40,7 +40,7 @@ impl Maser {
     }
 
     pub(crate) fn composer(&mut self, ui: &mut egui::Ui) {
-        egui::Panel::bottom("composer").show(ui, |ui| {
+        egui::Panel::bottom(if self.in_thread { "thread composer" } else { "composer" }).show(ui, |ui| {
             ui.add_space(6.0);
             // What the message is attached to, above the input.
             let context = match &self.compose {
@@ -61,7 +61,8 @@ impl Maser {
                 let enabled = self.selected.is_some();
                 ui.add_enabled_ui(enabled, |ui| if !self.draft.trim().is_empty() {
                     if self.icon_button(ui, "send").clicked() { self.send_draft(); }
-                } else if self.compose == Compose::New {
+                // ponytail: no attachments or locations into a thread yet (their modals send to the room); route them when wanted.
+                } else if self.compose == Compose::New && !self.in_thread {
                     let plus = self.icon_button(ui, "plus");
                     egui::Popup::menu(&plus).show(|ui| {
                         if ui.button("Send attachment").clicked() && let Some(id) = self.selected.clone()
@@ -78,12 +79,12 @@ impl Maser {
                 if self.compose != Compose::New && (self.icon_button(ui, "close").on_hover_text("Cancel").clicked() || esc) {
                     self.cancel_compose();
                 }
-                let hint = if matches!(self.compose, Compose::Reply(..)) { "Reply…" } else { "Message…" };
+                let hint = if matches!(self.compose, Compose::Reply(..)) { "Reply…" } else if self.in_thread { "Reply in thread…" } else { "Message…" };
                 // With several accounts: who we are talking as here, at the far left.
                 let me = self.acting.clone().filter(|_| enabled && self.accounts.len() > 1).and_then(|u| self.accounts.iter().find(|a| a.user == u).cloned());
                 // Enter sends; Shift-Enter is a line break (what Enter is to a multiline edit).
                 // ponytail: the input grows with its lines without limit; scroll it past a dozen if essays get pasted.
-                let input = egui::Id::unique("composer input");
+                let input = egui::Id::unique(("composer input", self.in_thread));
                 let send = enabled && ui.memory(|m| m.has_focus(input)) && ui.input_mut(|i| !i.modifiers.shift && i.consume_key(i.modifiers, egui::Key::Enter));
                 let edit = ui.add_enabled(enabled, TextEdit::multiline(&mut self.draft).id(input).desired_rows(1).margin(egui::Margin::symmetric(8, 6)).hint_text(hint).desired_width(ui.available_width() - if me.is_some() { 44.0 } else { 0.0 }));
                 if let Some(a) = me {

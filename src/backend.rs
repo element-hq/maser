@@ -125,17 +125,21 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
     let mut tick = tokio::time::interval(Duration::from_secs(1));
     let (mut ticks, mut last_spaces) = (0u32, Vec::<Space>::new());
     loop {
+        // The next diffs of the open room's timeline or (true) of the open thread's.
         let diffs = async {
-            match accounts.get_mut(cur).and_then(|s| s.live.as_mut()) {
-                Some((_, stream, _)) => stream.next().await,
-                None => std::future::pending().await,
+            let Some(s) = accounts.get_mut(cur) else { return std::future::pending().await };
+            match (s.live.as_mut(), s.thread.as_mut()) {
+                (Some((_, a, _)), Some((_, b, _))) => tokio::select! { d = a.next() => (false, d), d = b.next() => (true, d) },
+                (Some((_, a, _)), None) => (false, a.next().await),
+                (None, Some((_, b, _))) => (true, b.next().await),
+                (None, None) => std::future::pending().await,
             }
         };
         tokio::select! {
             Some((key, img)) = avatar_rx.recv() => {
                 ui.send(move |m| { m.images.insert(key, img); });
             },
-            Some(diffs) = diffs => if let Some(s) = accounts.get_mut(cur) && let Some((items, _, tl)) = &mut s.live {
+            (threaded, Some(diffs)) = diffs => if let Some(s) = accounts.get_mut(cur) && let Some((items, _, tl)) = (if threaded { &mut s.thread } else { &mut s.live }) {
                 if std::env::var_os("MASER_TRACE").is_some() { eprintln!("diffs: t {:.3} {}", t(), diffs.iter().map(|d| match d { VectorDiff::PushBack { .. } => "push".to_owned(), VectorDiff::Set { index, .. } => format!("set {index}"), VectorDiff::Remove { index } => format!("remove {index}"), VectorDiff::Insert { index, .. } => format!("insert {index}"), VectorDiff::Reset { values } => format!("reset {}", values.len()), VectorDiff::PushFront { .. } => "pushfront".into(), VectorDiff::Clear => "clear".into(), VectorDiff::Append { values } => format!("append {}", values.len()), _ => "other".into() }).collect::<Vec<_>>().join(" ")); }
                 for d in diffs { d.apply(items); }
                 if std::env::var_os("MASER_TRACE").is_some() { eprintln!("items: {}", items.iter().filter_map(|i| i.as_event()).map(|e| format!("{}{}", if e.is_local_echo() { "L:" } else { "" }, format!("{:?}", e.identifier()))).collect::<Vec<_>>().join(" ")); }
@@ -143,13 +147,44 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                 let tl = tl.clone();
                 tokio::spawn(async move {
                     use matrix_sdk::ruma::api::client::receipt::create_receipt::v3::ReceiptType;
+                    // (In a thread's timeline this is a receipt on the thread.)
                     let _ = tl.mark_as_read(ReceiptType::Read).await;
                     // The read marker too: it is where the "new since you were here" line goes next time.
-                    let _ = tl.mark_as_read(ReceiptType::FullyRead).await;
+                    if !threaded { let _ = tl.mark_as_read(ReceiptType::FullyRead).await; }
                 });
-                s.push_items(&ui);
+                if threaded {
+                    // Its row in the room list has changed: list the room's threads again.
+                    if let Some((room, _)) = &s.thread_of { s.listed.remove(room); }
+                    s.push_thread_items(&ui);
+                } else { s.push_items(&ui); }
             },
-            Some(cmd) = rx.recv() => match cmd {
+            Some(cmd) = rx.recv() => { let (cmd, threaded) = match cmd { Cmd::InThread(c) => (*c, true), c => (c, false) };
+              if let Some(s) = accounts.get_mut(cur) { s.in_thread = threaded; }
+              match cmd {
+                Cmd::InThread(_) => {}
+                Cmd::OpenThread(room, root) => {
+                    for s in &mut accounts { (s.thread, s.thread_of) = (None, None); }
+                    if let Some(s) = accounts.get_mut(cur) && let Some(root) = root && let Some(r) = s.client.get_room(&room) && let Ok(id) = matrix_sdk::ruma::OwnedEventId::try_from(root.as_str()) {
+                        match r.timeline_builder().with_focus(TimelineFocus::Thread { thread_id: id }).build().await {
+                            Ok(tl) => {
+                                let tl = Arc::new(tl);
+                                let (items, stream) = tl.subscribe().await;
+                                s.thread = Some((items, Box::pin(stream), tl));
+                                s.thread_of = Some((room, root));
+                                s.push_thread_items(&ui);
+                            }
+                            Err(e) => eprintln!("maser: thread: {e}"),
+                        }
+                    }
+                }
+                Cmd::Threads(room) => if let Some(r) = accounts.get(cur).and_then(|s| s.client.get_room(&room)) {
+                    let ui = ui.clone();
+                    tokio::spawn(async move {
+                        let mut rows = list_threads(&r).await;
+                        thread_unread(&r, &mut rows).await;
+                        ui.send(move |m| if m.selected.as_ref() == Some(&room) { m.threads = Some(rows); });
+                    });
+                }
                 Cmd::Login { hs, user, pass } => {
                     let dir = free_slot(&accounts);
                     let r: anyhow_lite::Result<Sdk> = async {
@@ -226,7 +261,7 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                 Cmd::Mute(muted) => if let Some(c) = accounts.iter().find_map(|s| s.call.as_ref()) { c.set_muted(muted); },
                 Cmd::Video(muted) => if let Some(c) = accounts.iter().find_map(|s| s.call.as_ref()) { c.set_video_muted(muted); },
                 Cmd::Tile(member, w, h) => if let Some(c) = accounts.iter().find_map(|s| s.call.as_ref()) { c.set_tile(member, w, h); },
-                Cmd::Open(id) => { for s in &mut accounts { s.live = None; if let Some(t) = s.typing.take() { t.abort(); } } if let Some(s) = accounts.get_mut(cur) {
+                Cmd::Open(id) => { for s in &mut accounts { s.live = None; (s.thread, s.thread_of) = (None, None); if let Some(t) = s.typing.take() { t.abort(); } } if let Some(s) = accounts.get_mut(cur) {
                     // Who is typing, by name, for as long as the room is open (listening before the
                     // room is subscribed to, whose first response says who is typing now).
                     if let Some(room) = s.client.get_room(&id) {
@@ -368,14 +403,14 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                     // An error is not "reached the start": leave at_start false so a scroll retries.
                     let res = tl.paginate_backwards(40).await;
                     if let Err(e) = &res { eprintln!("maser: paginate: {e}"); }
-                    ui.send(move |m| {
+                    ui.send(move |m| m.within(threaded, |m| {
                         if m.selected.as_ref() == Some(&id) {
                             m.paginating = false; m.at_start = res.as_ref().is_ok_and(|&s| s);
                             // A page of hidden events changes nothing on screen; let the scroll trigger
                             // ask again. Not after an error, or a dead session would loop on the server.
                             if res.is_ok() { m.anchor = None; }
                         }
-                    });
+                    }));
                     });
                 }
                 Cmd::React(room, item, key) => if let Some(s) = accounts.get_mut(cur) && let Some(tl) = s.timeline(&room).await {
@@ -509,13 +544,15 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                        
                     });
                 }
-            },
+            } },
             _ = tick.tick() => if !accounts.is_empty() {
                 // One list from every account that is on; a room several of them are in appears once.
                 let mut rooms: Vec<RoomSummary> = vec![];
                 let mut at: HashMap<OwnedRoomId, usize> = HashMap::new();
                 for s in accounts.iter_mut().filter(|s| !off.iter().any(|u| is(s, u))) {
-                    for r in s.rooms() {
+                    let mut list = s.rooms();
+                    s.threads(&mut list).await;
+                    for r in list {
                         match at.get(&r.id) {
                             Some(&i) => { rooms[i].who.extend(r.who); rooms[i].notifs = rooms[i].notifs.max(r.notifs); }
                             None => { at.insert(r.id.clone(), rooms.len()); rooms.push(r); }

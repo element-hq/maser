@@ -8,13 +8,58 @@ impl Maser {
             tx, rx, logged_in: false, restoring: data_dir().join("session.json").exists(),
             restore_room: std::fs::read_to_string(data_dir().join("last_room")).ok().and_then(|s| s.trim().parse().ok()), layout: Persisted::default(), seen: Persisted::default(), layout_dirty: None, probed: None, verified: None, verify: Verify::Idle, recovery_key: String::new(), verify_later: false, typing: vec![], typing_hole: false, marker: None, marker_done: false, uploading: None, power: None, power_asked: String::new(), custom_level: None, moderate: None, verify_as: None, accounts: vec![], acting: None, adding: false, hairline: 0.0, hs: std::env::var("MASER_HS").unwrap_or_default(), status: String::new(), user: String::new(), pass: String::new(),
             rooms: vec![], selected: None, trail: (vec![], 0), items: vec![], draft: String::new(), compose: Compose::New, focus_composer: false, menu: None, removing: None, history: None, source: None, spaces: vec![], space: None, space_filter: String::new(), space_open: false, room_menu: None, video: None, dialog: None, dialog_as: None, dialog_busy: false, dialog_err: None, goto: None, flash: None, can_redact: false, images: HashMap::new(), textures: HashMap::new(), lightbox: None, tiles: None, map_mem: walkers::MapMemory::default(), inject_scroll: None, pad: 0.0, icons: HashMap::new(), member_filter: String::new(), switcher: None, call: None, call_frames: HashMap::new(), call_tex: HashMap::new(), call_tile_h: HashMap::new(), geo: None,
-            topic: None, topic_open: false, panel: Panel::None, members: vec![], shown: WINDOW, rescroll: 0, last: None, anchor: None,
+            topic: None, topic_open: false, panel: Panel::None, thread: None, in_thread: false, threads: None, pending_open: None, members: vec![], shown: WINDOW, rescroll: 0, last: None, anchor: None,
             set_offset: None, last_off: 0.0, paginating: false, at_start: false, shot: None, shot_n: 0,
         }
     }
 
     pub(crate) fn send(&self, cmd: Cmd) {
-        let _ = self.tx.send(cmd);
+        let _ = self.tx.send(if self.in_thread { Cmd::InThread(Box::new(cmd)) } else { cmd });
+    }
+
+    /// Run `f` on the open thread's view (`thread`), or on the room's as things are. A room
+    /// opened from inside a thread opens once the room's view is back.
+    pub(crate) fn within(&mut self, thread: bool, f: impl FnOnce(&mut Maser)) {
+        if !thread { return f(self); }
+        let Some(mut t) = self.thread.take() else { return };
+        self.swap_view(&mut t.view);
+        self.in_thread = true;
+        f(self);
+        self.in_thread = false;
+        self.swap_view(&mut t.view);
+        self.thread = Some(t);
+        if let Some(id) = self.pending_open.take() { self.open(id); }
+    }
+
+    fn swap_view(&mut self, v: &mut View) {
+        macro_rules! swap { ($($f:ident),*) => { $(std::mem::swap(&mut self.$f, &mut v.$f);)* } }
+        swap!(items, shown, pad, last, last_off, anchor, set_offset, paginating, at_start, rescroll, goto, flash, marker, marker_done, typing, typing_hole, draft, compose, focus_composer, menu, removing, hairline);
+    }
+
+    /// Show a thread of the open room in the right panel.
+    pub(crate) fn open_thread(&mut self, root: String) {
+        let Some(room) = self.selected.clone() else { return };
+        // From a thread to another: back still goes to what was there before either.
+        let back = match &self.panel { Panel::Thread => self.thread.as_ref().map_or(Panel::None, |t| t.back.clone()), p => p.clone() };
+        self.panel = Panel::Thread;
+        if self.thread.as_ref().is_some_and(|t| t.root == root) { return; }
+        self.thread = Some(Thread { root: root.clone(), back, view: View { shown: WINDOW, rescroll: 3, focus_composer: true, ..Default::default() } });
+        self.send(Cmd::OpenThread(room, Some(root)));
+    }
+
+    /// Leave the thread, for what the panel showed before it (back) or nothing (close).
+    pub(crate) fn close_thread(&mut self, to: Panel) {
+        self.thread = None;
+        self.panel = to;
+        if let Some(room) = self.selected.clone() { self.send(Cmd::OpenThread(room, None)); }
+    }
+
+    /// The thread index, on or off.
+    pub(crate) fn toggle_threads(&mut self) {
+        let Some(room) = self.selected.clone() else { return };
+        if self.panel == Panel::Threads { self.panel = Panel::None; return; }
+        self.panel = Panel::Threads;
+        self.send(Cmd::Threads(room));
     }
 
     /// Send as a given account, then go back to the one talking in the open room.
@@ -112,7 +157,7 @@ impl Maser {
     pub(crate) fn persist(&mut self, ctx: &egui::Context) {
         // Outer position (what `with_position` takes) and inner size (what `with_inner_size` takes).
         self.layout.win = ctx.input(|i| i.viewport().outer_rect.zip(i.viewport().inner_rect)).map(|(o, r)| [o.min.x, o.min.y, r.width(), r.height()]).or(self.layout.win);
-        self.layout.panel = match &self.panel { Panel::None => None, Panel::Members => Some("members".into()), Panel::Member(m) => Some(format!("member:{}", m.id)) };
+        self.layout.panel = match &self.panel { Panel::None | Panel::Threads | Panel::Thread => None, Panel::Members => Some("members".into()), Panel::Member(m) => Some(format!("member:{}", m.id)) };
         if self.layout != self.seen {
             if std::env::var_os("MASER_TRACE").is_some() { eprintln!("layout: {:?} {:?} -> {:?}", ctx.input(|i| i.viewport().outer_rect), ctx.input(|i| i.viewport().inner_rect), self.layout); }
             self.seen = self.layout.clone(); self.layout_dirty = Some(std::time::Instant::now());
@@ -129,6 +174,8 @@ impl Maser {
 
     pub(crate) fn open(&mut self, id: OwnedRoomId) {
         if self.selected.as_ref() == Some(&id) { return; } // re-opening would blank the room for a frame
+        if self.in_thread { self.pending_open = Some(id); return; } // the fields below are the thread's just now
+        (self.thread, self.threads) = (None, None);
         // A room come to other than by stepping through the trail goes on its end (dropping what was ahead).
         if self.trail.0.get(self.trail.1) != Some(&id) {
             self.trail.0.truncate(self.trail.1 + 1);
@@ -287,6 +334,17 @@ impl eframe::App for Maser {
                     Some(("member", p)) => if let Some(m) = self.members.iter().find(|m| m.id.starts_with(p)).cloned() { self.panel = Panel::Member(m); },
                     Some(("level", n)) => if let (Panel::Member(m), Some(room)) = (&self.panel, self.selected.clone()) && let (Ok(u), Ok(n)) = (m.id.parse(), n.parse()) { self.send(Cmd::Rooms(RoomCmd::Level(room, u, n))); },
                     None if k == "kick" || k == "ban" => if let Panel::Member(m) = &self.panel && let Ok(u) = m.id.parse() { self.moderate = Some((k == "ban", u, String::new())); },
+                    // threads toggles the thread index; thread:<n> opens the open room's nth listed thread (startthread: one on
+                    // its newest message); threadsay:<text> sends into the open thread; threadback / threadclose leave it.
+                    None if k == "threads" => self.toggle_threads(),
+                    Some(("thread", n)) => {
+                        let rows = self.threads.clone().or_else(|| self.selected.as_ref().and_then(|id| self.rooms.iter().find(|r| &r.id == id)).map(|r| r.threads.clone())).unwrap_or_default();
+                        if let Some(t) = n.parse().ok().and_then(|n: usize| rows.get(n)) { self.open_thread(t.root.clone()); }
+                    },
+                    None if k == "startthread" => if let Some(i) = self.items.iter().rev().find(|i| i.remote() && matches!(i.kind, Kind::Msg { .. })) { self.open_thread(i.id.clone()); },
+                    Some(("threadsay", text)) => { let text = text.replace('_', " "); self.within(true, |m| { m.draft = text; m.send_draft(); }); },
+                    None if k == "threadback" => if let Some(t) = &self.thread { let back = t.back.clone(); self.close_thread(back); },
+                    None if k == "threadclose" => self.close_thread(Panel::None),
                     None if k == "back" || k == "forward" => self.step(if k == "back" { -1 } else { 1 }),
                     None if k == "later" => self.verify_later = true, // the verify modal's "Not now"
                     Some(("dialogas", n)) => self.dialog_as = n.parse().ok().and_then(|n: usize| self.accounts.get(n)).map(|a| a.user.clone()),
@@ -329,9 +387,11 @@ impl eframe::App for Maser {
             if let Some(path) = dropped && let Some(id) = self.selected.clone() { self.upload(id, path); }
             if let Some(url) = ctx.data_mut(|d| d.remove_temp::<String>(egui::Id::unique("follow"))) { self.follow(&url); }
             self.message_menu(ctx);
+            self.within(true, |m| m.message_menu(ctx));
             self.room_menu(ctx);
             self.main(ui);
             self.remove_modal(ctx);
+            self.within(true, |m| m.remove_modal(ctx));
             self.moderate_modal(ctx);
             self.upload_modal(ctx);
             self.history_modal(ctx);
