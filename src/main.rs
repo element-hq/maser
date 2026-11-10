@@ -197,6 +197,7 @@ struct Thread { root: String, back: Panel, view: View }
 /// `~/.maser/layout`: window rect, panel widths and the right panel's contents, so a relaunch
 /// draws the same skeleton before the SDK has anything to put in it.
 #[derive(Clone, PartialEq, Default, Debug, Serialize, Deserialize)]
+    edit: Option<(String, String, bool)>,
 struct Persisted {
     win: Option<[f32; 4]>,
     left: Option<f32>,
@@ -226,11 +227,11 @@ impl Persisted {
             Some("threads") => Panel::Threads,
             Some(p) if let Some(id) = p.strip_prefix("member:") => Panel::Member(Member { id: id.to_owned(), name: id.to_owned(), avatar: None, resolved: false }),
             _ => Panel::None,
-        }
     /// The rail's accounts and spaces (user and room ids) in the order they were dragged into;
     /// any not listed follow, in their own order.
     #[serde(default)]
     rail: Vec<String>,
+        }
     }
 }
 
@@ -521,14 +522,13 @@ struct Maser {
     layout: Persisted,
     seen: Persisted, // last layout noticed by `persist` (panel widths are written into `layout` directly)
     /// Layout changed and not yet written (written once it has been still for half a second).
-    layout_dirty: Option<std::time::Instant>,
     /// The accounts whose session here is not verified.
     unverified: HashSet<OwnedUserId>,
+    layout_dirty: Option<std::time::Instant>,
     status: String,
     hs: String,
     user: String,
     pass: String,
-    rooms: Vec<RoomSummary>,
     /// The account being asked about logging out of.
     logging_out: Option<OwnedUserId>,
     /// The spaces in tree order with what was missed in each (id, name, avatar, count): worked
@@ -541,6 +541,7 @@ struct Maser {
     panel_was: Panel,
     panel_back: bool,
     rail_cache: Option<Vec<(OwnedRoomId, String, Option<OwnedMxcUri>, u64)>>,
+    rooms: Vec<RoomSummary>,
     selected: Option<OwnedRoomId>,
     /// Rooms viewed, oldest first, and where in them we are (Cmd/Ctrl-[ and ] step through).
     trail: (Vec<OwnedRoomId>, usize),
@@ -549,7 +550,10 @@ struct Maser {
     /// Pills in the draft: (their marked label as it sits in the text, the link).
     draft_pills: Vec<(String, String)>,
     compose: Compose,
-    /// Give the composer keyboard focus on the next frame (a reply or edit was just started).
+    /// A sent message being rewritten where it stands in the timeline: (its id, the new text,
+    /// whether its box still wants the keyboard).
+    edit: Option<(String, String, bool)>,
+    /// Give the composer keyboard focus on the next frame (a reply was just started, an edit ended).
     focus_composer: bool,
     /// The message menu: (item id, where it was opened).
     menu: Option<(String, egui::Pos2)>,
@@ -648,16 +652,16 @@ struct Maser {
     /// Content height when a widen/paginate was requested; gates another until it grows.
     anchor: Option<f32>,
     set_offset: Option<f32>,
-    /// Back-pagination in flight / the room's start was reached.
-    paginating: bool,
-    at_start: bool,
-    /// `--screenshot path`: capture after `shot_wait` seconds and exit (smoke test).
     /// While the thread's view is in place: the thread's root, and (asked for from there) the
     /// event to go to in the room once its view is back.
     thread_root: Option<String>,
     pending_goto: Option<String>,
     /// The SDK side has sent all there is to show of the room just opened (`Maser::open` waits for it).
     opened: bool,
+    /// Back-pagination in flight / the room's start was reached.
+    paginating: bool,
+    at_start: bool,
+    /// `--screenshot path`: capture after `shot_wait` seconds and exit (smoke test).
     shot: Option<(String, std::time::Instant, f64)>,
     shot_n: u32,
     /// The call we are in (or that just ended, until dismissed).
@@ -699,10 +703,6 @@ fn main() {
         _ => viewport.with_inner_size([900.0, 600.0]),
     };
     viewport = viewport.with_min_inner_size([200.0 + Maser::CENTRE_MIN + 160.0, 300.0]);
-    if let Some(icon) = icon { viewport = viewport.with_icon(icon); }
-    // Test runs: macOS stops painting an occluded window, which would stall the frame-driven hook
-    // steps and the screenshot, so keep it on top.
-    if shot.is_some() { viewport = viewport.with_always_on_top(); }
     // Each account holds a pool of connections to each of its four SQLite stores (two or three
     // files apiece): a few accounts are past the 256 files a macOS app may have open by default,
     // after which stores, sockets and logins all fail. Ask for more (10240 is macOS's most).
@@ -714,6 +714,10 @@ fn main() {
             libc::setrlimit(libc::RLIMIT_NOFILE, &l);
         }
     }
+    if let Some(icon) = icon { viewport = viewport.with_icon(icon); }
+    // Test runs: macOS stops painting an occluded window, which would stall the frame-driven hook
+    // steps and the screenshot, so keep it on top.
+    if shot.is_some() { viewport = viewport.with_always_on_top(); }
     let opts = eframe::NativeOptions { viewport, ..Default::default() };
     eframe::run_native("maser", opts, Box::new(move |cc| {
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel();

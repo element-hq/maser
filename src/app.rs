@@ -34,7 +34,7 @@ impl Maser {
 
     fn swap_view(&mut self, v: &mut View) {
         macro_rules! swap { ($($f:ident),*) => { $(std::mem::swap(&mut self.$f, &mut v.$f);)* } }
-        swap!(items, shown, pad, last, last_off, anchor, set_offset, paginating, at_start, rescroll, goto, flash, marker, marker_done, typing, typing_hole, draft, draft_pills, compose, focus_composer, menu, removing, hairline);
+        swap!(items, shown, pad, last, last_off, anchor, set_offset, paginating, at_start, rescroll, goto, flash, marker, marker_done, typing, typing_hole, draft, draft_pills, compose, edit, focus_composer, menu, removing, hairline);
     }
 
     /// Show a thread of the open room in the right panel.
@@ -219,6 +219,8 @@ impl Maser {
         (self.menu, self.removing, self.history, self.source, self.goto, self.flash, self.can_redact) = (None, None, None, None, None, None, false);
         self.focus_composer = true; // typing goes to the room just opened
         (self.typing, self.typing_hole, self.marker, self.marker_done) = (vec![], false, None, false);
+        self.edit = None;
+        (self.files, self.files_asked) = (None, None);
         self.video = None;
         if self.rooms.iter().any(|r| r.id == id && r.marked) { self.send(Cmd::Rooms(RoomCmd::Unread(id.clone(), false))); }
         let _ = std::fs::write(data_dir().join("last_room"), id.as_str());
@@ -244,14 +246,14 @@ impl Maser {
         if let Some(root) = thread { self.open_thread(root); }
     }
 
-}
-
         // The room arrives in pieces (members, topic, timeline): wait for the lot, so that it
         // shows in one frame instead of filling in over several. Not for long: a room that
         // takes longer (its first visit, a slow store) fills in as it comes after all.
         self.opened = false;
         let until = std::time::Instant::now() + Duration::from_millis(250);
         while !self.opened && let Ok(f) = self.rx.recv_timeout(until.saturating_duration_since(std::time::Instant::now())) { f(self); }
+}
+
 impl eframe::App for Maser {
     /// Leave a live call before the process goes, so the SFU session is closed and the
     /// membership left now (not at the idle timeout or the dead man's switch).
@@ -274,12 +276,12 @@ impl eframe::App for Maser {
         let key = egui::Id::unique("window title");
         if ctx.data(|d| d.get_temp::<String>(key)).as_ref() != Some(&title) { ctx.data_mut(|d| d.insert_temp(key, title.clone())); ctx.send_viewport_cmd(egui::ViewportCommand::Title(title)); }
         if self.logged_in {
-            // Smoke test hooks: MASER_OPEN=<room name substring>, MASER_PANEL=members.
-            if self.selected.is_none() && let Ok(want) = std::env::var("MASER_OPEN") && let Some(r) = self.rooms.iter().find(|r| r.name.contains(&want)) {
         // MASER_TRACE: what asked for this frame, about once a second (for when it paints without pause).
         if std::env::var_os("MASER_TRACE").is_some() && ui.ctx().current_pass_index() == 0 && ui.ctx().cumulative_frame_nr() % 60 == 0 {
             eprintln!("repaint: t {:.3} frame {} dt {:.1}ms {}", t(), ui.ctx().cumulative_frame_nr(), ui.input(|i| i.unstable_dt) * 1e3, ui.ctx().repaint_causes().iter().map(|c| c.to_string()).collect::<Vec<_>>().join("; "));
         }
+            // Smoke test hooks: MASER_OPEN=<room name substring>, MASER_PANEL=members.
+            if self.selected.is_none() && let Ok(want) = std::env::var("MASER_OPEN") && let Some(r) = self.rooms.iter().find(|r| r.name.contains(&want)) {
                 let id = r.id.clone();
                 self.open(id.clone());
                 if std::env::var("MASER_PANEL").is_ok() { self.panel = Panel::Members; self.send(Cmd::Members(id)); }
@@ -482,9 +484,9 @@ impl eframe::App for Maser {
             self.switcher(ctx);
             self.verify_modal(ctx);
         } else if self.restoring {
+            self.logout_modal(ctx);
             self.main(ui); // empty skeleton in the saved layout
         } else {
-            self.logout_modal(ctx);
             egui::CentralPanel::default().show(ui, |ui| self.login(ui));
         }
         self.persist(ctx);
