@@ -9,6 +9,7 @@ const GRIP: f32 = 6.0;
 
 impl Maser {
     pub(crate) fn room_list(&mut self, ui: &mut egui::Ui, max: f32) {
+        self.row_rects.clear();
         let left = egui::Panel::left("rooms").default_size(self.layout.left.unwrap_or(300.0)).min_size(200.0).max_size(max).show(ui, |ui| {
             self.room_list_header(ui);
             let gap = std::mem::replace(&mut ui.spacing_mut().item_spacing.y, 0.0);
@@ -365,6 +366,7 @@ impl Maser {
                 });
             });
         }).response;
+        self.row_rects.push((resp.rect.intersect(ui.clip_rect()), r.id.clone()));
         if sel || resp.hovered() {
             let colour = if sel { c(SELECTED) } else { veil(8) };
             ui.painter().set(bg, egui::Shape::rect_filled(resp.rect.expand2(Vec2::new(4.0, 4.0)), 8.0, colour));
