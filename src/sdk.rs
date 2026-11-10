@@ -277,6 +277,7 @@ impl Sdk {
             let mut rows = self.thread_rows.lock().unwrap().get(&r.id).cloned().unwrap_or_default();
             thread_unread(&room, &mut rows).await;
             rows.retain(|t| t.ts >= day || t.unread > 0);
+            rows.sort_by(|a, b| b.ts.cmp(&a.ts)); // the most recently active first
             r.threads = rows;
         }
     }
