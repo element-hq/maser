@@ -516,7 +516,7 @@ pub(crate) fn rich(html: &str, lead: &str, size: f32, colour: Color32) -> Text {
                     "i" | "em" => f.italics = true,
                     "u" => f.underline = Stroke::new(1.0, f.color),
                     "s" | "del" => f.strikethrough = Stroke::new(1.0, f.color),
-                    "code" | "pre" => { f.font_id = FontId::monospace(size); f.background = Color32::from_gray(30); }
+                    "code" | "pre" => { f.font_id = FontId::monospace(size); f.background = c(BG_SUBTLE); }
                     "a" => f = link_format(&f),
                     "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => { f.font_id = FontId::new(size * 1.3, bold_family()); f.line_height = None; }
                     "blockquote" => f.color = c(TEXT_SECONDARY),
