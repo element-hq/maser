@@ -6,9 +6,9 @@ impl Maser {
     pub(crate) fn fresh(tx: UnboundedSender<Cmd>, rx: std::sync::mpsc::Receiver<Box<dyn FnOnce(&mut Maser) + Send>>) -> Maser {
         Maser {
             tx, rx, logged_in: false, restoring: data_dir().join("session.json").exists(),
-            restore_room: std::fs::read_to_string(data_dir().join("last_room")).ok().and_then(|s| s.trim().parse().ok()), layout: Persisted::default(), seen: Persisted::default(), layout_dirty: None, probed: None, verified: None, verify: Verify::Idle, recovery_key: String::new(), verify_later: false, typing: vec![], typing_hole: false, marker: None, marker_done: false, uploading: None, power: None, power_asked: String::new(), custom_level: None, moderate: None, verify_as: None, accounts: vec![], acting: None, adding: false, hairline: 0.0, hs: std::env::var("MASER_HS").unwrap_or_default(), status: String::new(), user: String::new(), pass: String::new(),
-            rooms: vec![], selected: None, trail: (vec![], 0), items: vec![], draft: String::new(), draft_pills: vec![], compose: Compose::New, focus_composer: false, menu: None, removing: None, history: None, source: None, spaces: vec![], space: None, space_filter: String::new(), space_open: false, room_menu: None, video: None, dialog: None, dialog_as: None, dialog_busy: false, dialog_err: None, goto: None, flash: None, can_redact: false, images: HashMap::new(), textures: HashMap::new(), lightbox: None, tiles: None, map_mem: walkers::MapMemory::default(), inject_scroll: None, pad: 0.0, icons: HashMap::new(), member_filter: String::new(), switcher: None, call: None, call_frames: HashMap::new(), call_tex: HashMap::new(), call_tile_h: HashMap::new(), geo: None,
-            topic: None, topic_open: false, panel: Panel::None, thread: None, in_thread: false, to_thread: false, dropped: None, ac_sel: 0, ac_off: None, ac_asked: None, threads: None, pending_open: None, members: vec![], shown: WINDOW, rescroll: 0, last: None, anchor: None,
+            restore_room: std::fs::read_to_string(data_dir().join("last_room")).ok().and_then(|s| s.trim().parse().ok()), layout: Persisted::default(), seen: Persisted::default(), layout_dirty: None, probed: None, verified: None, verify: Verify::Idle, recovery_key: String::new(), verify_later: false, typing: vec![], typing_hole: false, marker: None, marker_done: false, uploading: None, power: None, power_asked: String::new(), custom_level: None, moderate: None, verify_as: None, unverified: HashSet::new(), accounts: vec![], acting: None, adding: false, logging_out: None, rail_cache: None, files_asked: None, panel_stack: vec![], panel_was: Panel::None, panel_back: false, hairline: 0.0, hs: std::env::var("MASER_HS").unwrap_or_default(), status: String::new(), user: String::new(), pass: String::new(),
+            rooms: vec![], selected: None, trail: (vec![], 0), items: vec![], draft: String::new(), draft_pills: vec![], compose: Compose::New, edit: None, focus_composer: false, menu: None, removing: None, history: None, source: None, spaces: vec![], space: None, space_filter: String::new(), space_open: false, room_menu: None, video: None, dialog: None, dialog_as: None, dialog_busy: false, dialog_err: None, goto: None, flash: None, can_redact: false, images: HashMap::new(), textures: HashMap::new(), lightbox: None, tiles: None, map_mem: walkers::MapMemory::default(), inject_scroll: None, pad: 0.0, icons: HashMap::new(), member_filter: String::new(), switcher: None, call: None, call_frames: HashMap::new(), call_tex: HashMap::new(), call_tile_h: HashMap::new(), geo: None,
+            topic: None, topic_open: false, panel: Panel::None, thread: None, in_thread: false, to_thread: false, dropped: None, ac_sel: 0, ac_off: None, ac_asked: None, threads: None, files: None, pending_open: None, thread_root: None, pending_goto: None, opened: false, members: vec![], shown: WINDOW, rescroll: 0, last: None, anchor: None,
             set_offset: None, last_off: 0.0, paginating: false, at_start: false, shot: None, shot_n: 0,
         }
     }
@@ -154,6 +154,7 @@ impl Maser {
         self.marker_done |= !items.is_empty();
         // Something new moves the timeline anyway: the typing line's hole can go with it.
         if self.typing.is_empty() && items.len() != self.items.len() { self.typing_hole = false; }
+        self.rail_cache = None;
         self.shown += items.len().saturating_sub(self.items.len());
         self.items = items;
         if self.items.iter().filter(|i| matches!(i.kind, Kind::Msg { .. })).count() < 15 {
@@ -245,6 +246,12 @@ impl eframe::App for Maser {
             self.send(Cmd::Quit(ack));
             let _ = done.recv_timeout(Duration::from_secs(4));
         }
+        // The room arrives in pieces (members, topic, timeline): wait for the lot, so that it
+        // shows in one frame instead of filling in over several. Not for long: a room that
+        // takes longer (its first visit, a slow store) fills in as it comes after all.
+        self.opened = false;
+        let until = std::time::Instant::now() + Duration::from_millis(250);
+        while !self.opened && let Ok(f) = self.rx.recv_timeout(until.saturating_duration_since(std::time::Instant::now())) { f(self); }
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
@@ -253,7 +260,10 @@ impl eframe::App for Maser {
         // Only on the first pass: a snapshot landing between passes would need yet another re-run.
         if ui.ctx().current_pass_index() == 0 { while let Ok(f) = self.rx.try_recv() { f(self); } }
         let room = self.selected.as_ref().and_then(|id| self.rooms.iter().find(|r| &r.id == id));
-        ctx.send_viewport_cmd(egui::ViewportCommand::Title(room.map_or_else(|| "maser".to_owned(), |r| format!("{} — maser", r.name))));
+        // Only when it changes: a viewport command asks for another frame, so one a frame never idles.
+        let title = room.map_or_else(|| "maser".to_owned(), |r| format!("{} — maser", r.name));
+        let key = egui::Id::unique("window title");
+        if ctx.data(|d| d.get_temp::<String>(key)).as_ref() != Some(&title) { ctx.data_mut(|d| d.insert_temp(key, title.clone())); ctx.send_viewport_cmd(egui::ViewportCommand::Title(title)); }
         if self.logged_in {
             // Smoke test hooks: MASER_OPEN=<room name substring>, MASER_PANEL=members.
             if self.selected.is_none() && let Ok(want) = std::env::var("MASER_OPEN") && let Some(r) = self.rooms.iter().find(|r| r.name.contains(&want)) {
@@ -266,6 +276,10 @@ impl eframe::App for Maser {
                 let saved = self.panel.clone();
                 self.open(id.clone());
                 // `open` resets a profile to the member list; the saved one comes back and resolves.
+        // MASER_TRACE: what asked for this frame, about once a second (for when it paints without pause).
+        if std::env::var_os("MASER_TRACE").is_some() && ui.ctx().current_pass_index() == 0 && ui.ctx().cumulative_frame_nr() % 60 == 0 {
+            eprintln!("repaint: t {:.3} frame {} dt {:.1}ms {}", t(), ui.ctx().cumulative_frame_nr(), ui.input(|i| i.unstable_dt) * 1e3, ui.ctx().repaint_causes().iter().map(|c| c.to_string()).collect::<Vec<_>>().join("; "));
+        }
                 if let Panel::Member(m) = saved {
                     if let Ok(uid) = m.id.parse::<OwnedUserId>() { self.send(Cmd::Profile(id, uid)); }
                     self.panel = Panel::Member(m);

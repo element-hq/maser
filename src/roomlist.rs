@@ -13,9 +13,10 @@ impl Maser {
             self.room_list_header(ui);
             let gap = std::mem::replace(&mut ui.spacing_mut().item_spacing.y, 0.0);
             let within = self.space.clone().map(|s| self.space_rooms(&s));
-            let rooms: Vec<RoomSummary> = self.rooms.iter().filter(|r| within.as_ref().is_none_or(|w| w.contains(&r.id))).cloned().collect();
             // Sections with nothing in them are left out (bar Rooms, so the list is never bare).
-            let groups: Vec<(&str, Vec<RoomSummary>)> = SECTIONS.iter().map(|(s, label)| (*label, rooms.iter().filter(|r| r.section == *s).cloned().collect::<Vec<_>>()))
+            // Rows are (which room, how tall): with thousands of rooms only those in view are laid out.
+            let row = |r: &RoomSummary| ROW + if r.threads.is_empty() { 0.0 } else { r.threads.len() as f32 * THREAD_ROW + 8.0 };
+            let groups: Vec<(&str, Vec<(usize, f32)>)> = SECTIONS.iter().map(|(s, label)| (*label, self.rooms.iter().enumerate().filter(|(_, r)| r.section == *s && within.as_ref().is_none_or(|w| w.contains(&r.id))).map(|(n, r)| (n, row(r))).collect::<Vec<_>>()))
                 .filter(|(label, list)| !list.is_empty() || *label == "Rooms").collect();
             let open: Vec<bool> = groups.iter().map(|(l, _)| !self.layout.collapsed.iter().any(|c| c == l)).collect();
             let last_open = open.iter().rposition(|o| *o);
@@ -35,10 +36,20 @@ impl Maser {
                 let last = last_open == Some(n);
                 let h = if last { room } else { self.layout.sections.get(*label).copied().unwrap_or(content).min(content).min(room) };
                 let measured = ui.allocate_ui(Vec2::new(ui.available_width(), h), |ui| {
-                    egui::ScrollArea::vertical().id_salt(*label).auto_shrink(false).show(ui, |ui| {
-                        ui.spacing_mut().item_spacing.y = gap;
-                        ui.add_space(4.0);
-                        for r in list { self.room_row(ui, r); }
+                    egui::ScrollArea::vertical().id_salt(*label).auto_shrink(false).show_viewport(ui, |ui, view| {
+                        let (mut y, mut skipped, w) = (4.0, 4.0, ui.available_width());
+                        for (n, h) in list {
+                            if y + h < view.top() || y > view.bottom() { skipped += h; } else {
+                                ui.add_space(std::mem::take(&mut skipped));
+                                let (rect, _) = ui.allocate_exact_size(Vec2::new(w, *h), Sense::hover());
+                                let mut row = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+                                row.spacing_mut().item_spacing.y = gap;
+                                let r = self.rooms[*n].clone();
+                                self.room_row(&mut row, &r);
+                            }
+                            y += h;
+                        }
+                        ui.add_space(skipped);
                     }).content_size.y
                 }).inner;
                 ui.ctx().data_mut(|d| d.insert_temp(key, measured));
@@ -59,7 +70,13 @@ impl Maser {
         let missed = |m: &Maser, within: Option<&HashSet<OwnedRoomId>>| m.rooms.iter().filter(|r| within.is_none_or(|w| w.contains(&r.id))).map(|r| r.notifs).sum::<u64>();
         let mut entries = vec![];
         if !self.spaces.is_empty() { entries.push((None, "All chats".to_owned(), None, missed(self, None))); }
-        entries.extend(self.space_tree().into_iter().map(|(_, s)| { let n = missed(self, Some(&self.space_rooms(&s.id))); (Some(s.id), s.name, s.avatar, n) }));
+        if self.rail_cache.is_none() { self.rail_cache = Some(self.space_tree(None).into_iter().map(|(_, s)| { let n = missed(self, Some(&self.space_rooms(&s.id))); (s.id, s.name, s.avatar, n) }).collect()); }
+        let mut spaces: Vec<_> = self.rail_cache.iter().flatten().filter(|(id, _, _, n)| *n > 0 || Some(id) == self.space.as_ref()).cloned().collect();
+        spaces.sort_by_key(|s| self.rail_rank(s.0.as_str()));
+        entries.extend(spaces.into_iter().map(|(id, name, avatar, n)| (Some(id), name, avatar, n)));
+        // What can be dragged to another place among its kind (accounts 0, spaces 1): its id,
+        // where it is, and whether it is being dragged or was just dropped.
+        let mut rail: Vec<(String, u8, Rect, bool, bool)> = vec![];
         egui::Panel::left("spaces").resizable(false).default_size(56.0).min_size(56.0).max_size(56.0).show(ui, |ui| {
             egui::ScrollArea::vertical().auto_shrink(false).scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(ui, |ui| ui.vertical_centered(|ui| {
                 ui.add_space(6.0);
@@ -269,7 +286,7 @@ impl Maser {
         if self.accounts.len() > 1 { self.account_line(ui, Rect::from_min_size(resp.rect.left_top() - Vec2::new(8.0, 0.0), Vec2::new(3.0, resp.rect.height())), &r.who); }
         let invite = r.section == Section::Invite;
         // An invitation is answered from its menu; any other room opens.
-        if resp.secondary_clicked() || (invite && resp.clicked()) { self.room_menu = resp.interact_pointer_pos().map(|p| (r.id.clone(), p)); }
+        if resp.secondary_clicked() || (invite && resp.clicked()) { self.room_menu = resp.interact_pointer_pos().map(|p| (r.id.clone(), p)); ui.ctx().request_discard("menu"); }
         else if resp.clicked() { self.open(r.id.clone()); }
         ui.add_space(8.0);
         // Its threads, as a one-deep tree hanging off the avatar: a line of preview each.
@@ -324,5 +341,19 @@ impl Maser {
     }
 }
 
-/// A thread under its room in the list: as high as a line of the room's preview.
-const THREAD_ROW: f32 = 20.0;
+/// A thread under its room in the list: its name and a line of preview.
+const THREAD_ROW: f32 = 36.0;
+/// A room's row: 40 of avatar and 8 under it, each followed by the list's item spacing.
+const ROW: f32 = 54.0;
+
+/// A menu about to be shown is there at once: its first (measuring) pass is redone rather than
+/// shown blank, and it does not fade in. Returns the animation time to put back after showing it.
+pub(crate) fn instant(ctx: &egui::Context, menu: egui::Id) -> f32 {
+    if !egui::Popup::is_id_open(ctx, menu) { ctx.request_discard("menu"); }
+    // ponytail: `Popup` has no `fade_in(false)`, so animations are off while it is laid out.
+    let t = ctx.global_style().animation_time;
+    ctx.global_style_mut(|s| s.animation_time = 1e-6);
+    t
+}
+        let anim = instant(ctx, menu);
+        ctx.global_style_mut(|s| s.animation_time = anim);

@@ -8,10 +8,12 @@ impl Maser {
         let Some((mut q, mut sel)) = self.switcher.take() else { return };
         let ql = q.to_lowercase();
         let mut hits: Vec<(OwnedRoomId, String, Option<String>, Option<OwnedMxcUri>)> = self.rooms.iter()
-            .filter(|r| ql.is_empty() || r.name.to_lowercase().contains(&ql) || r.alias.as_ref().is_some_and(|a| a.to_lowercase().contains(&ql)))
+            .filter(|r| r.section != Section::Invite).filter(|r| ql.is_empty() || r.name.to_lowercase().contains(&ql) || r.alias.as_ref().is_some_and(|a| a.to_lowercase().contains(&ql)))
             .map(|r| (r.id.clone(), r.name.clone(), r.alias.clone(), r.avatar.clone())).collect();
         // Spaces too (after the rooms): picking one narrows the room list to it.
         hits.extend(self.spaces.iter().filter(|s| !ql.is_empty() && s.name.to_lowercase().contains(&ql)).map(|s| (s.id.clone(), s.name.clone(), Some("Space".to_owned()), s.avatar.clone())));
+        // ponytail: the first 50 only (every row is laid out each frame); type more to narrow it.
+        hits.truncate(50);
         sel = sel.min(hits.len().saturating_sub(1));
         let (esc, enter, up, down) = ctx.input_mut(|i| (
             i.consume_key(egui::Modifiers::NONE, egui::Key::Escape), i.consume_key(egui::Modifiers::NONE, egui::Key::Enter),
@@ -22,6 +24,7 @@ impl Maser {
         let mut keep = !esc && pick.is_none();
         let win = egui::Window::new("switcher").title_bar(false).resizable(false).collapsible(false).fixed_size([480.0, 0.0])
             .anchor(egui::Align2::CENTER_TOP, [0.0, 80.0]).show(ctx, |ui| {
+                ui.set_width(480.0); // whatever the results: long names truncate
                 let edit = ui.add(egui::TextEdit::singleline(&mut q).margin(egui::Margin::symmetric(8, 6)).hint_text("Switch to room…").desired_width(f32::INFINITY));
                 if edit.changed() { sel = 0; }
                 edit.request_focus();

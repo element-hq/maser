@@ -529,6 +529,18 @@ struct Maser {
     draft: String,
     /// Pills in the draft: (their marked label as it sits in the text, the link).
     draft_pills: Vec<(String, String)>,
+    /// The account being asked about logging out of.
+    logging_out: Option<OwnedUserId>,
+    /// The spaces in tree order with what was missed in each (id, name, avatar, count): worked
+    /// out when the rooms or spaces change, not every frame (it is spaces x rooms).
+    /// The right panel's views before this one (what Back returns to), the one shown last frame,
+    /// and whether this frame's change was Back itself.
+    /// The room whose files were last asked for.
+    files_asked: Option<OwnedRoomId>,
+    panel_stack: Vec<Panel>,
+    panel_was: Panel,
+    panel_back: bool,
+    rail_cache: Option<Vec<(OwnedRoomId, String, Option<OwnedMxcUri>, u64)>>,
     compose: Compose,
     /// Give the composer keyboard focus on the next frame (a reply or edit was just started).
     focus_composer: bool,
@@ -640,6 +652,12 @@ struct Maser {
     /// Latest video frame per tile ("you" = our preview, else member id) and its texture.
     call_frames: HashMap<String, Arc<egui::ColorImage>>,
     call_tex: HashMap<String, (egui::TextureHandle, usize)>,
+    /// While the thread's view is in place: the thread's root, and (asked for from there) the
+    /// event to go to in the room once its view is back.
+    thread_root: Option<String>,
+    pending_goto: Option<String>,
+    /// The SDK side has sent all there is to show of the room just opened (`Maser::open` waits for it).
+    opened: bool,
     /// The tile height last reported per member, so a layout change reports once.
     call_tile_h: HashMap<String, u32>,
     /// CoreLocation, started when the location picker first opens.
@@ -685,8 +703,19 @@ fn main() {
         install_fonts(&cc.egui_ctx);
         // Animated scroll targets outlive the frame that set them and fight the offset
         // corrections the timeline makes when history is prepended.
+    // Each account holds a pool of connections to each of its four SQLite stores (two or three
+    // files apiece): a few accounts are past the 256 files a macOS app may have open by default,
+    // after which stores, sockets and logins all fail. Ask for more (10240 is macOS's most).
+    #[cfg(unix)]
+    unsafe {
+        let mut l = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+        if libc::getrlimit(libc::RLIMIT_NOFILE, &mut l) == 0 && l.rlim_cur < 10240 {
+            l.rlim_cur = l.rlim_max.min(10240);
+            libc::setrlimit(libc::RLIMIT_NOFILE, &l);
+        }
+    }
         // Pad, prepend and stale-offset corrections can each need a re-run of the same frame.
-        cc.egui_ctx.options_mut(|o| o.max_passes = std::num::NonZeroUsize::new(3).unwrap());
+        cc.egui_ctx.options_mut(|o| o.max_passes = std::num::NonZeroUsize::new(4).unwrap());
         cc.egui_ctx.all_styles_mut(|s| {
             // Compound dark: canvas background, primary text, subtle fills and hairlines.
             let v = &mut s.visuals;

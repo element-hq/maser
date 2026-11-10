@@ -107,3 +107,6 @@ strip = false
 [profile.bloat]
 inherits = "release"
 strip = false
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2" # setrlimit
