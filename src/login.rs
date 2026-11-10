@@ -22,6 +22,35 @@ impl Maser {
             ui.add_space(8.0);
             ui.heading("maser");
             ui.add_space(16.0);
+            self.login_form(ui);
+        });
+    }
+
+    /// "Add another account": the login form again, on the homeserver of the first account to start with.
+    pub(crate) fn add_account(&mut self) {
+        (self.adding, self.probed) = (true, None);
+        self.hs = self.accounts.first().map(|a| a.hs.clone()).unwrap_or_default();
+        self.user.clear();
+        self.status.clear();
+    }
+
+    pub(crate) fn add_account_modal(&mut self, ctx: &egui::Context) {
+        if !self.adding { return; }
+        let resp = egui::Modal::new(egui::Id::unique("add account")).show(ctx, |ui| {
+            ui.set_width(320.0);
+            ui.vertical_centered(|ui| {
+                ui.label(bold("Add another account").size(18.0));
+                ui.add_space(12.0);
+                self.login_form(ui);
+                if ui.button("Cancel").clicked() { self.adding = false; }
+            });
+        });
+        if resp.should_close() { self.adding = false; }
+    }
+
+    /// Homeserver, then what it takes to log in there: a password, or the browser (OAuth/MAS).
+    fn login_form(&mut self, ui: &mut egui::Ui) {
+        {
             let hs = ui.add(TextEdit::singleline(&mut self.hs).margin(egui::Margin::symmetric(8, 6)).hint_text("Homeserver (matrix.org)").desired_width(f32::INFINITY));
             // Ask the server about OIDC once the homeserver has been typed (or at first paint for the default).
             if !hs.has_focus() && self.probed.as_ref().is_none_or(|(h, _)| *h != self.hs()) {
@@ -41,6 +70,6 @@ impl Maser {
             }
             ui.add_space(8.0);
             ui.small(&self.status);
-        });
+        }
     }
 }

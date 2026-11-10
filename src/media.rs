@@ -248,7 +248,7 @@ impl Maser {
             let upload = matches!(lb, Lightbox::Upload(..));
             let inner = if upload || pick { Rect::from_min_max(inner.min, pos2(inner.max.x, inner.max.y - 56.0)) } else { inner };
             if let Some((t, size)) = tex {
-                let s = (inner.width() / size.x).min(inner.height() / size.y).min(if full.is_some() || upload { f32::INFINITY } else { 1.0 });
+                let s = (inner.width() / size.x).min(inner.height() / size.y).min(1.0); // never beyond natural size (one image pixel per point, as browsers do)
                 let r = egui::Rect::from_center_size(inner.center(), size * s);
                 ui.painter().image(t, r, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::WHITE);
             }

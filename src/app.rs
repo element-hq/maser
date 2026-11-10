@@ -6,8 +6,8 @@ impl Maser {
     pub(crate) fn fresh(tx: UnboundedSender<Cmd>, rx: std::sync::mpsc::Receiver<Box<dyn FnOnce(&mut Maser) + Send>>) -> Maser {
         Maser {
             tx, rx, logged_in: false, restoring: data_dir().join("session.json").exists(),
-            restore_room: std::fs::read_to_string(data_dir().join("last_room")).ok().and_then(|s| s.trim().parse().ok()), layout: Persisted::default(), seen: Persisted::default(), layout_dirty: None, probed: None, verified: None, verify: Verify::Idle, recovery_key: String::new(), verify_later: false, hairline: 0.0, hs: std::env::var("MASER_HS").unwrap_or_default(), status: String::new(), user: String::new(), pass: String::new(),
-            rooms: vec![], selected: None, items: vec![], draft: String::new(), compose: Compose::New, focus_composer: false, menu: None, removing: None, history: None, source: None, spaces: vec![], space: None, space_filter: String::new(), space_open: false, room_menu: None, video: None, dialog: None, dialog_busy: false, dialog_err: None, goto: None, flash: None, can_redact: false, images: HashMap::new(), textures: HashMap::new(), lightbox: None, tiles: None, map_mem: walkers::MapMemory::default(), inject_scroll: None, pad: 0.0, icons: HashMap::new(), member_filter: String::new(), switcher: None, call: None, call_frames: HashMap::new(), call_tex: HashMap::new(), call_tile_h: HashMap::new(), geo: None,
+            restore_room: std::fs::read_to_string(data_dir().join("last_room")).ok().and_then(|s| s.trim().parse().ok()), layout: Persisted::default(), seen: Persisted::default(), layout_dirty: None, probed: None, verified: None, verify: Verify::Idle, recovery_key: String::new(), verify_later: false, verify_as: None, accounts: vec![], acting: None, adding: false, hairline: 0.0, hs: std::env::var("MASER_HS").unwrap_or_default(), status: String::new(), user: String::new(), pass: String::new(),
+            rooms: vec![], selected: None, items: vec![], draft: String::new(), compose: Compose::New, focus_composer: false, menu: None, removing: None, history: None, source: None, spaces: vec![], space: None, space_filter: String::new(), space_open: false, room_menu: None, video: None, dialog: None, dialog_as: None, dialog_busy: false, dialog_err: None, goto: None, flash: None, can_redact: false, images: HashMap::new(), textures: HashMap::new(), lightbox: None, tiles: None, map_mem: walkers::MapMemory::default(), inject_scroll: None, pad: 0.0, icons: HashMap::new(), member_filter: String::new(), switcher: None, call: None, call_frames: HashMap::new(), call_tex: HashMap::new(), call_tile_h: HashMap::new(), geo: None,
             topic: None, topic_open: false, panel: Panel::None, members: vec![], shown: WINDOW, rescroll: 0, last: None, anchor: None,
             set_offset: None, last_off: 0.0, paginating: false, at_start: false, shot: None, shot_n: 0,
         }
@@ -15,6 +15,52 @@ impl Maser {
 
     pub(crate) fn send(&self, cmd: Cmd) {
         let _ = self.tx.send(cmd);
+    }
+
+    /// Send as a given account, then go back to the one talking in the open room.
+    pub(crate) fn send_as(&self, user: Option<OwnedUserId>, cmd: Cmd) {
+        if let Some(u) = user { self.send(Cmd::As(u)); }
+        self.send(cmd);
+        if let Some(u) = self.acting.clone() { self.send(Cmd::As(u)); }
+    }
+
+    /// Talk in the open room as another of the accounts that are in it.
+    pub(crate) fn act_as(&mut self, user: OwnedUserId) {
+        self.acting = Some(user);
+        if let Some(id) = self.selected.take() { self.open(id); }
+    }
+
+    pub(crate) fn account_colour(&self, user: &OwnedUserId) -> Color32 {
+        let n = self.accounts.iter().position(|a| a.user == *user).unwrap_or(0);
+        c(self.layout.accounts.get(user.as_str()).map_or(SWATCHES[n % SWATCHES.len()], |a| a.0))
+    }
+
+    pub(crate) fn account_on(&self, user: &OwnedUserId) -> bool {
+        self.layout.accounts.get(user.as_str()).is_none_or(|a| a.1)
+    }
+
+    /// Recolour an account or toggle it (remembered in the layout).
+    pub(crate) fn set_account(&mut self, user: &OwnedUserId, colour: Option<u32>, on: Option<bool>) {
+        let n = self.accounts.iter().position(|a| a.user == *user).unwrap_or(0);
+        let e = self.layout.accounts.entry(user.to_string()).or_insert((SWATCHES[n % SWATCHES.len()], true));
+        *e = (colour.unwrap_or(e.0), on.unwrap_or(e.1));
+        self.send_off();
+    }
+
+    /// Tell the SDK side which accounts are toggled off.
+    // ponytail: an account that is off still syncs, its rooms are only left out; stop its sync if that costs.
+    pub(crate) fn send_off(&self) {
+        self.send(Cmd::Off(self.layout.accounts.iter().filter(|(_, a)| !a.1).filter_map(|(u, _)| u.parse().ok()).collect()));
+    }
+
+    /// An account's colour as a chunky line with rounded ends; several accounts share it top to bottom.
+    pub(crate) fn account_line(&self, p: &egui::Painter, rect: Rect, who: &[OwnedUserId]) {
+        let h = rect.height() / who.len().max(1) as f32;
+        for (n, u) in who.iter().enumerate() {
+            let r = Rect::from_min_size(rect.left_top() + Vec2::new(0.0, n as f32 * h), Vec2::new(rect.width(), h));
+            let (top, bottom) = (if n == 0 { 2 } else { 0 }, if n + 1 == who.len() { 2 } else { 0 });
+            p.rect_filled(r, egui::CornerRadius { nw: top, ne: top, sw: bottom, se: bottom }, self.account_colour(u));
+        }
     }
 
     pub(crate) fn paginate(&mut self) {
@@ -63,6 +109,9 @@ impl Maser {
 
     pub(crate) fn open(&mut self, id: OwnedRoomId) {
         if self.selected.as_ref() == Some(&id) { return; } // re-opening would blank the room for a frame
+        // Talk as whoever we were if they are in this room too, else as the (first) account that is.
+        if let Some(r) = self.rooms.iter().find(|r| r.id == id) && !self.acting.as_ref().is_some_and(|a| r.who.contains(a)) { self.acting = r.who.first().cloned(); }
+        if let Some(u) = self.acting.clone() { self.send(Cmd::As(u)); }
         // What was aimed at the old room's messages goes with it (an edit gives the draft back).
         self.cancel_compose();
         (self.menu, self.removing, self.history, self.source, self.goto, self.flash, self.can_redact) = (None, None, None, None, None, None, false);
@@ -195,6 +244,16 @@ impl eframe::App for Maser {
                     },
                     Some(("space", n)) => self.space = self.spaces.iter().find(|s| !n.is_empty() && s.name.starts_with(&n.replace('_', " "))).map(|s| s.id.clone()),
                     None if k == "spaces" => self.space_open = true,
+                    // account:<n> opens the nth account's menu; acctoggle:<n> toggles it; swatch:<n>:<m> gives it the mth colour;
+                    // as:<n> talks as it in the open room; login:<user>:<pass> adds an account on the first one's homeserver.
+                    Some(("account", n)) => { ctx.data_mut(|d| d.insert_temp(egui::Id::unique("account open"), n.parse::<usize>().unwrap_or(0))); },
+                    Some(("acctoggle", n)) => if let Some(a) = n.parse().ok().and_then(|n: usize| self.accounts.get(n)).cloned() { let on = self.account_on(&a.user); self.set_account(&a.user, None, Some(!on)); },
+                    Some(("swatch", nm)) => if let Some((n, m)) = nm.split_once(':') && let Some(a) = n.parse().ok().and_then(|n: usize| self.accounts.get(n)).cloned() { self.set_account(&a.user, m.parse().ok().and_then(|m: usize| SWATCHES.get(m)).copied(), None); },
+                    Some(("as", n)) => if let Some(a) = n.parse().ok().and_then(|n: usize| self.accounts.get(n)).cloned() { self.act_as(a.user); },
+                    Some(("login", up)) => if let (Some((u, p)), Some(a)) = (up.split_once(':'), self.accounts.first()) { self.send(Cmd::Login { hs: a.hs.clone(), user: u.to_owned(), pass: p.to_owned() }); },
+                    None if k == "addaccount" => self.add_account(),
+                    None if k == "later" => self.verify_later = true, // the verify modal's "Not now"
+                    Some(("dialogas", n)) => self.dialog_as = n.parse().ok().and_then(|n: usize| self.accounts.get(n)).map(|a| a.user.clone()),
                     Some(("collapse", label)) => self.toggle_section(&label.replace('_', " ")),
                     Some(("find", q)) => self.dialog_find(&q.replace('_', " ")),
                     None if k == "choose" => self.dialog_choose(),
@@ -240,6 +299,7 @@ impl eframe::App for Maser {
             self.history_modal(ctx);
             self.source_modal(ctx);
             self.dialog(ctx);
+            self.add_account_modal(ctx);
             // What pills were drawn without this frame: textures we have go in next frame, the
             // rest is asked of the SDK (which fetches each thing once).
             for w in pill_wants() { match w {

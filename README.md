@@ -262,7 +262,23 @@ the header title opens the space switcher (filterable tree of joined spaces, rea
 `m.space.child` state every 5 s); choosing a space narrows the list to its rooms, through
 subspaces. Cmd/Ctrl-K finds spaces too. When in any spaces, a rail at the far left shows
 "All chats" and each space (tree order) with a badge of the notifications missed in its rooms. Hooks: `roomact:fav|low|unread|link|menu`,
-`space:<name prefix>`, `spaces`, `collapse:<section label>`.
+`space:<name prefix>`, `spaces`, `collapse:<section label>`. Within a section, rooms with
+missed notifications come first.
+
+Accounts: several can be logged in at once. Each has its own session and stores (the first
+in `~/.maser`, others in `~/.maser/accounts/<n>`) and its own SDK client and sync; the
+backend merges their room lists (a room several are in appears once, tagged with each) and
+acts as one "current" account, which the view sets (`Cmd::As`) to the identity talking in
+the open room. Their avatars sit at the top of the rail: clicking one shows who it is, a
+toggle (off: greyed, its rooms and spaces left out; it still syncs), a colour swatch,
+Manage (the MAS account page, OAuth accounts only), Log out (click twice) and "Add another
+account" (the login form in a modal). A toggled-on account has its colour as a line left
+of its avatar; with more than one account every room row has the line of the account(s)
+in it (split between them), and the composer shows who is talking, with a menu to switch
+when several of ours are in the room. The DM, create-room and directory dialogs get a
+dropdown for which account acts. The verify modal names the account it is for. Colours and
+toggles persist in `~/.maser/layout`. Hooks: `account:<n>` (open its menu), `acctoggle:<n>`,
+`swatch:<n>:<m>`, `as:<n>`, `login:<user>:<pass>`, `addaccount`, `dialogas:<n>`, `later`.
 
 Video (`video.rs`): sending one attaches a poster frame, size and length (Quick Look and
 Spotlight, so macOS only); clicking one in the timeline downloads it and plays it in place

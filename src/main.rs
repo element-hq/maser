@@ -84,7 +84,23 @@ struct RoomSummary {
     notifs: u64,
     /// Marked as unread by hand.
     marked: bool,
+    /// Which of our accounts are in it.
+    who: Vec<OwnedUserId>,
 }
+
+/// One of the accounts we are logged in as.
+#[derive(Clone, PartialEq)]
+struct Account {
+    user: OwnedUserId,
+    name: String,
+    avatar: Option<OwnedMxcUri>,
+    hs: String,
+    /// Logged in through the server's account service (MAS), which then has a page to manage it.
+    oidc: bool,
+}
+
+/// What an account can be colour coded with (the nth account starts with the nth).
+const SWATCHES: [u32; 8] = [0x0dbd8b, 0x4a9eff, 0xf5a623, 0xe64f7a, 0xa66cf0, 0x2ec4c4, 0xd9d94a, 0xff7847];
 
 #[derive(Clone, PartialEq)]
 struct Member {
@@ -122,6 +138,9 @@ struct Persisted {
     sections: HashMap<String, f32>,
     #[serde(default)]
     collapsed: Vec<String>,
+    /// Per account (user id): its colour, and whether it is toggled on.
+    #[serde(default)]
+    accounts: HashMap<String, (u32, bool)>,
 }
 
 impl Persisted {
@@ -310,7 +329,14 @@ enum Cmd {
     /// Resolve a member row's profile (members scrolled into view).
     Profile(OwnedRoomId, OwnedUserId),
     /// Invalidate the session, wipe the local store, back to the login screen.
-    Logout,
+    /// Log an account out and forget its stores.
+    Logout(OwnedUserId),
+    /// Act as this account from here on (the identity talking in the open room).
+    As(OwnedUserId),
+    /// The accounts toggled off: their rooms and spaces are left out.
+    Off(Vec<OwnedUserId>),
+    /// Open the account's page at its account service (MAS).
+    Manage(OwnedUserId),
     /// Recovery key: restores the cross-signing secrets (so this device signs itself) and key backup.
     Recover(String),
     /// Ask the user's other devices to verify this one (emoji SAS).
@@ -382,6 +408,13 @@ struct Maser {
     verify: Verify,
     recovery_key: String,
     verify_later: bool,
+    /// The account the verify modal is about.
+    verify_as: Option<OwnedUserId>,
+    /// Who we are logged in as, the one talking in the open room, and whether the
+    /// "add another account" login is up.
+    accounts: Vec<Account>,
+    acting: Option<OwnedUserId>,
+    adding: bool,
     /// y of the bottom of the room header (or call panel): the top of the timeline.
     hairline: f32,
     /// A saved session is being restored: show nothing rather than flash the login form.
@@ -422,6 +455,8 @@ struct Maser {
     /// The open room/people dialog, whether its request is under way, and how that failed.
     dialog: Option<Dialog>,
     dialog_busy: bool,
+    /// The account the dialog acts as.
+    dialog_as: Option<OwnedUserId>,
     dialog_err: Option<String>,
     /// The source viewer: the event and its JSON (None while loading).
     source: Option<(String, Option<String>)>,
@@ -552,6 +587,7 @@ fn main() {
         let mut app = Maser::fresh(tx, ui_rx);
         app.panel = saved.panel();
         app.seen = saved.clone(); app.layout = saved;
+        app.send_off();
         app.shot = shot.map(|p| (p, std::time::Instant::now(), wait));
         std::thread::spawn(move || {
             tokio::runtime::Builder::new_multi_thread().enable_all().worker_threads(2).build().unwrap().block_on(backend(rx, ui));

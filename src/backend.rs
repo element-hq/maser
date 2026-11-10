@@ -15,29 +15,109 @@ fn text_content(body: &str) -> RoomMessageEventContent {
     match body.strip_prefix("/me ") { Some(e) => RoomMessageEventContent::emote_plain(e), None => RoomMessageEventContent::text_plain(body) }
 }
 
+/// Where accounts keep their session and stores: the first in `~/.maser` itself (as when there
+/// was only ever one), the others in `~/.maser/accounts/<n>`.
+fn slots() -> Vec<std::path::PathBuf> {
+    let mut more: Vec<_> = std::fs::read_dir(data_dir().join("accounts")).into_iter().flatten().flatten().map(|e| e.path()).collect();
+    more.sort();
+    std::iter::once(data_dir()).chain(more).collect()
+}
+
+/// A slot no account is saved in, for a new login.
+fn free_slot(accounts: &[Sdk]) -> std::path::PathBuf {
+    let free = |d: &std::path::PathBuf| !d.join("session.json").exists() && !accounts.iter().any(|s| &s.dir == d);
+    if free(&data_dir()) { return data_dir(); }
+    (1..).map(|n| data_dir().join("accounts").join(n.to_string())).find(free).unwrap()
+}
+
+/// Forget an account's session and stores (the layout and other accounts' directories stay).
+fn wipe(dir: &std::path::Path) {
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        if e.path().is_file() && e.file_name() != "layout" { let _ = std::fs::remove_file(e.path()); }
+    }
+    let _ = std::fs::remove_dir(dir); // only once empty: not `~/.maser` itself
+}
+
+fn is(s: &Sdk, user: &OwnedUserId) -> bool { s.client.user_id() == Some(&**user) }
+
+/// Tell the view who is logged in (in order), then fill in each profile.
+fn announce(accounts: &[Sdk], ui: &UiSender) {
+    let list: Vec<Account> = accounts.iter().filter_map(|s| {
+        let user = s.client.user_id()?.to_owned();
+        Some(Account { name: user.localpart().to_owned(), avatar: None, user, hs: s.client.homeserver().to_string(), oidc: matches!(s.client.session(), Some(matrix_sdk::AuthSession::OAuth(_))) })
+    }).collect();
+    ui.send(move |m| {
+        let list = list.into_iter().map(|a| m.accounts.iter().find(|b| b.user == a.user).cloned().unwrap_or(a)).collect();
+        m.accounts = list;
+    });
+    for s in accounts {
+        let (client, ui) = (s.client.clone(), ui.clone());
+        tokio::spawn(async move {
+            let (Some(user), Ok(p)) = (client.user_id().map(|u| u.to_owned()), client.account().fetch_user_profile().await) else { return };
+            let (name, avatar) = (p.get_static::<matrix_sdk::ruma::api::client::profile::DisplayName>().ok().flatten(), p.get_static::<matrix_sdk::ruma::api::client::profile::AvatarUrl>().ok().flatten());
+            ui.send(move |m| {
+                if let Some(u) = &avatar { m.send(Cmd::Avatar(u.clone())); }
+                if let Some(a) = m.accounts.iter_mut().find(|a| a.user == user) { if let Some(n) = name { a.name = n; } a.avatar = avatar; }
+            });
+        });
+    }
+}
+
+/// A login finished: one more account (unless that user already is one).
+async fn add(r: anyhow_lite::Result<Sdk>, dir: &std::path::Path, accounts: &mut Vec<Sdk>, ui: &UiSender) {
+    let r = match r {
+        Ok(s) if accounts.iter().any(|a| a.client.user_id() == s.client.user_id()) => {
+            let _ = s.client.logout().await;
+            let _ = s.sync.stop().await;
+            Err("That account is already logged in here".to_owned())
+        }
+        r => r,
+    };
+    match r {
+        Ok(s) => {
+            accounts.push(s);
+            announce(accounts, ui);
+            ui.send(|m| { m.logged_in = true; m.adding = false; m.pass.clear(); m.status.clear(); });
+        }
+        Err(e) => { wipe(dir); ui.send(move |m| m.status = e); }
+    }
+}
+
 pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
     let set = |ui: &UiSender, f: fn(&mut Maser, String), s: String| {
         ui.send(move |m| { f(m, s); });
     };
-    let session_file = data_dir().join("session.json");
-    let mut sdk: Option<Sdk> = None;
+    // Every logged-in account. `cur` is the one commands act as: the view says which with
+    // Cmd::As (the identity talking in the open room). `off`: accounts toggled off.
+    let mut accounts: Vec<Sdk> = vec![];
+    let mut cur = 0usize;
+    let mut off: Vec<OwnedUserId> = vec![];
+    let mut last_rooms: Vec<RoomSummary> = vec![];
     let (avatar_tx, mut avatar_rx) = tokio::sync::mpsc::unbounded_channel();
 
-    // Restore a saved session.
-    if let Ok(bytes) = std::fs::read(&session_file) {
+    // Restore the saved sessions.
+    let mut failed = None;
+    for dir in slots() {
+        let Ok(bytes) = std::fs::read(dir.join("session.json")) else { continue };
         let restored: anyhow_lite::Result<Sdk> = async {
             let (hs, saved): (String, Saved) = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
-            let client = build_client(&hs).await?;
+            let client = build_client(&hs, &dir).await?;
             match saved {
                 Saved::Matrix(s) => client.restore_session(s).await,
                 Saved::OAuth { client_id, user } => client.restore_session(OAuthSession { client_id: ClientId::new(client_id), user }).await,
             }.map_err(|e| e.to_string())?;
-            Sdk::start(client, avatar_tx.clone(), ui.clone()).await
+            Sdk::start(client, dir.clone(), avatar_tx.clone(), ui.clone()).await
         }.await;
         match restored {
-            Ok(s) => { sdk = Some(s); ui.send(move |m| { m.logged_in = true; }); }
-            Err(e) => set(&ui, |m, s| { m.status = s; m.restoring = false; }, format!("Restore failed: {e}")),
+            Ok(s) => accounts.push(s),
+            Err(e) => { eprintln!("maser: restoring {}: {e}", dir.display()); failed = Some(e); }
         }
+    }
+    if !accounts.is_empty() {
+        announce(&accounts, &ui);
+        ui.send(|m| m.logged_in = true);
+    } else if let Some(e) = failed {
+        set(&ui, |m, s| { m.status = s; m.restoring = false; }, format!("Restore failed: {e}"));
     }
 
     // The timeline is live (Timeline::subscribe diffs); the room list is a 1 s poll + diff.
@@ -45,7 +125,7 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
     let (mut ticks, mut last_spaces) = (0u32, Vec::<Space>::new());
     loop {
         let diffs = async {
-            match sdk.as_mut().and_then(|s| s.live.as_mut()) {
+            match accounts.get_mut(cur).and_then(|s| s.live.as_mut()) {
                 Some((_, stream, _)) => stream.next().await,
                 None => std::future::pending().await,
             }
@@ -54,7 +134,7 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
             Some((key, img)) = avatar_rx.recv() => {
                 ui.send(move |m| { m.images.insert(key, img); });
             },
-            Some(diffs) = diffs => if let Some(s) = &mut sdk && let Some((items, _, tl)) = &mut s.live {
+            Some(diffs) = diffs => if let Some(s) = accounts.get_mut(cur) && let Some((items, _, tl)) = &mut s.live {
                 if std::env::var_os("MASER_TRACE").is_some() { eprintln!("diffs: t {:.3} {}", t(), diffs.iter().map(|d| match d { VectorDiff::PushBack { .. } => "push".to_owned(), VectorDiff::Set { index, .. } => format!("set {index}"), VectorDiff::Remove { index } => format!("remove {index}"), VectorDiff::Insert { index, .. } => format!("insert {index}"), VectorDiff::Reset { values } => format!("reset {}", values.len()), VectorDiff::PushFront { .. } => "pushfront".into(), VectorDiff::Clear => "clear".into(), VectorDiff::Append { values } => format!("append {}", values.len()), _ => "other".into() }).collect::<Vec<_>>().join(" ")); }
                 for d in diffs { d.apply(items); }
                 if std::env::var_os("MASER_TRACE").is_some() { eprintln!("items: {}", items.iter().filter_map(|i| i.as_event()).map(|e| format!("{}{}", if e.is_local_echo() { "L:" } else { "" }, format!("{:?}", e.identifier()))).collect::<Vec<_>>().join(" ")); }
@@ -65,18 +145,16 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
             },
             Some(cmd) = rx.recv() => match cmd {
                 Cmd::Login { hs, user, pass } => {
+                    let dir = free_slot(&accounts);
                     let r: anyhow_lite::Result<Sdk> = async {
-                        let client = build_client(&hs).await?;
+                        let client = build_client(&hs, &dir).await?;
                         client.matrix_auth().login_username(&user, &pass).initial_device_display_name("maser").await.map_err(|e| e.to_string())?;
                         if let Some(matrix_sdk::AuthSession::Matrix(s)) = client.session() {
-                            save_session(&session_file, &client, Saved::Matrix(s));
+                            save_session(&dir.join("session.json"), &client, Saved::Matrix(s));
                         }
-                        Sdk::start(client, avatar_tx.clone(), ui.clone()).await
+                        Sdk::start(client, dir.clone(), avatar_tx.clone(), ui.clone()).await
                     }.await;
-                    match r {
-                        Ok(s) => { sdk = Some(s); ui.send(move |m| { m.logged_in = true; m.pass.clear(); }); }
-                        Err(e) => set(&ui, |m, s| m.status = s, e),
-                    }
+                    add(r, &dir, &mut accounts, &ui).await;
                 }
                 Cmd::Probe { hs } => {
                     // A throwaway in-memory client: just the auth metadata discovery.
@@ -87,19 +165,17 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                     ui.send(move |m| if m.probed.as_ref().is_some_and(|(h, _)| *h == hs) { m.probed = Some((hs, oidc)); });
                 }
                 Cmd::Oidc { hs } => {
+                    let dir = free_slot(&accounts);
                     let r: anyhow_lite::Result<Sdk> = async {
-                        let client = build_client(&hs).await?;
+                        let client = build_client(&hs, &dir).await?;
                         oidc_login(&client).await?;
                         let s = client.oauth().full_session().ok_or("no session after login")?;
-                        save_session(&session_file, &client, Saved::OAuth { client_id: s.client_id.to_string(), user: s.user });
-                        Sdk::start(client, avatar_tx.clone(), ui.clone()).await
+                        save_session(&dir.join("session.json"), &client, Saved::OAuth { client_id: s.client_id.to_string(), user: s.user });
+                        Sdk::start(client, dir.clone(), avatar_tx.clone(), ui.clone()).await
                     }.await;
-                    match r {
-                        Ok(s) => { sdk = Some(s); ui.send(move |m| { m.logged_in = true; }); }
-                        Err(e) => set(&ui, |m, s| m.status = s, e),
-                    }
+                    add(r, &dir, &mut accounts, &ui).await;
                 }
-                Cmd::Call(id) => if let Some(s) = &mut sdk {
+                Cmd::Call(id) => if let Some(s) = accounts.get_mut(cur) {
                     let encrypted = match s.client.get_room(&id) {
                         Some(r) => {
                             let cached = r.latest_encryption_state().await.map(|e| e.is_encrypted()).unwrap_or(false);
@@ -125,15 +201,26 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                         })));
                     }
                 }
-                Cmd::Hangup => if let Some(s) = &mut sdk { s.call = None; },
+                Cmd::Hangup => for s in &mut accounts { s.call = None; },
+                Cmd::As(u) => if let Some(i) = accounts.iter().position(|s| is(s, &u)) { cur = i; },
+                Cmd::Off(list) => { off = list; tick.reset_immediately(); },
+                Cmd::Manage(u) => if let Some(s) = accounts.iter().find(|s| is(s, &u)) {
+                    let oauth = s.client.oauth();
+                    tokio::spawn(async move {
+                        match oauth.server_metadata().await.map(|m| m.account_management_uri) {
+                            Ok(Some(url)) => open_external(url.as_str()),
+                            r => eprintln!("maser: no account page: {:?}", r.err().map(|e| e.to_string())),
+                        }
+                    });
+                },
                 Cmd::Quit(ack) => {
-                    if let Some(c) = sdk.as_mut().and_then(|s| s.call.take()) { c.hangup().await; }
+                    for s in &mut accounts { if let Some(c) = s.call.take() { c.hangup().await; } }
                     let _ = ack.send(());
                 }
-                Cmd::Mute(muted) => if let Some(c) = sdk.as_ref().and_then(|s| s.call.as_ref()) { c.set_muted(muted); },
-                Cmd::Video(muted) => if let Some(c) = sdk.as_ref().and_then(|s| s.call.as_ref()) { c.set_video_muted(muted); },
-                Cmd::Tile(member, w, h) => if let Some(c) = sdk.as_ref().and_then(|s| s.call.as_ref()) { c.set_tile(member, w, h); },
-                Cmd::Open(id) => if let Some(s) = &mut sdk {
+                Cmd::Mute(muted) => if let Some(c) = accounts.iter().find_map(|s| s.call.as_ref()) { c.set_muted(muted); },
+                Cmd::Video(muted) => if let Some(c) = accounts.iter().find_map(|s| s.call.as_ref()) { c.set_video_muted(muted); },
+                Cmd::Tile(member, w, h) => if let Some(c) = accounts.iter().find_map(|s| s.call.as_ref()) { c.set_tile(member, w, h); },
+                Cmd::Open(id) => { for s in &mut accounts { s.live = None; } if let Some(s) = accounts.get_mut(cur) {
                     // Sliding sync sends one event per room until the room is subscribed to.
                     s.sync.room_list_service().set_room_subscriptions(&[&id]).await;
                     s.live = None;
@@ -154,22 +241,22 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                         ui.send(move |m| { if m.selected.as_ref() == Some(&id2) { m.topic = topic; m.can_redact = can_redact; } });
                     }
                     s.push_items(&ui);
-                }
-                Cmd::Send(id, body, reply) => if let Some(s) = &mut sdk && let Some(tl) = s.timeline(&id).await {
+                } }
+                Cmd::Send(id, body, reply) => if let Some(s) = accounts.get_mut(cur) && let Some(tl) = s.timeline(&id).await {
                     let content = text_content(&body);
                     match reply.and_then(|r| matrix_sdk::ruma::OwnedEventId::try_from(r).ok()) {
                         Some(to) => if let Err(e) = tl.send_reply(content.into(), to).await { eprintln!("maser: reply: {e}"); },
                         None => { let _ = tl.send(content.into()).await; }
                     }
                 }
-                Cmd::Edit(room, item, body) => if let Some(s) = &mut sdk && let Some(tl) = s.timeline(&room).await {
+                Cmd::Edit(room, item, body) => if let Some(s) = accounts.get_mut(cur) && let Some(tl) = s.timeline(&room).await {
                     if let Err(e) = tl.edit(&item_id(&item), matrix_sdk::room::edit::EditedContent::RoomMessage(text_content(&body).into())).await { eprintln!("maser: edit: {e}"); }
                 }
-                Cmd::Redact(room, item) => if let Some(s) = &mut sdk && let Some(tl) = s.timeline(&room).await {
+                Cmd::Redact(room, item) => if let Some(s) = accounts.get_mut(cur) && let Some(tl) = s.timeline(&room).await {
                     if let Err(e) = tl.redact(&item_id(&item), None).await { eprintln!("maser: remove: {e}"); }
                 }
                 // Every version of a message: the original, then its edits in order.
-                Cmd::History(room, event) => if let Some(s) = &mut sdk && let Some(tl) = s.timeline(&room).await && let Ok(ev) = matrix_sdk::ruma::OwnedEventId::try_from(event.as_str()) {
+                Cmd::History(room, event) => if let Some(s) = accounts.get_mut(cur) && let Some(tl) = s.timeline(&room).await && let Ok(ev) = matrix_sdk::ruma::OwnedEventId::try_from(event.as_str()) {
                     let ui = ui.clone();
                     tokio::spawn(async move {
                         let revisions = tl.edit_revisions(&ev).await.unwrap_or_default();
@@ -177,8 +264,13 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                         ui.send(move |m| if let Some((id, v)) = &mut m.history && *id == event { *v = Some(versions); });
                     });
                 }
-                Cmd::Rooms(c) => if let Some(s) = &sdk { rooms::run(s.client.clone(), ui.clone(), c); },
-                Cmd::Sender(room, event) => if let Some(s) = &sdk && let Some(r) = s.client.get_room(&room) && let Ok(ev) = matrix_sdk::ruma::OwnedEventId::try_from(event.as_str()) {
+                Cmd::Rooms(c) => {
+                    // A room's own account acts on it: the current one if it is in the room, else whichever is.
+                    let room = c.room();
+                    let has = |s: &&Sdk| room.as_ref().is_none_or(|r| s.client.get_room(r).is_some());
+                    if let Some(s) = accounts.get(cur).filter(has).or_else(|| accounts.iter().find(has)).or(accounts.get(cur)) { rooms::run(s.client.clone(), ui.clone(), c); }
+                },
+                Cmd::Sender(room, event) => if let Some(s) = accounts.get(cur) && let Some(r) = s.client.get_room(&room) && let Ok(ev) = matrix_sdk::ruma::OwnedEventId::try_from(event.as_str()) {
                     let ui = ui.clone();
                     tokio::spawn(async move {
                         let Ok(e) = r.event(&ev, None).await else { return };
@@ -190,7 +282,7 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                         ui.send(move |_| { name_ids([(uid.to_string(), name, avatar)]); event_senders([(event, uid.to_string())]); });
                     });
                 }
-                Cmd::Source(room, event) => if let Some(s) = &sdk && let Some(r) = s.client.get_room(&room) && let Ok(ev) = matrix_sdk::ruma::OwnedEventId::try_from(event.as_str()) {
+                Cmd::Source(room, event) => if let Some(s) = accounts.get(cur) && let Some(r) = s.client.get_room(&room) && let Ok(ev) = matrix_sdk::ruma::OwnedEventId::try_from(event.as_str()) {
                     let ui = ui.clone();
                     tokio::spawn(async move {
                         let json = match r.event(&ev, None).await {
@@ -200,10 +292,10 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                         ui.send(move |m| if let Some((id, s)) = &mut m.source && *id == event { *s = Some(json); });
                     });
                 }
-                Cmd::Link(room, event) => if let Some(s) = &sdk && let Some(r) = s.client.get_room(&room) && let Ok(ev) = matrix_sdk::ruma::OwnedEventId::try_from(event) {
+                Cmd::Link(room, event) => if let Some(s) = accounts.get(cur) && let Some(r) = s.client.get_room(&room) && let Ok(ev) = matrix_sdk::ruma::OwnedEventId::try_from(event) {
                     match r.matrix_event_permalink(ev).await { Ok(uri) => ui.ctx.copy_text(uri.to_string()), Err(e) => eprintln!("maser: link: {e}") }
                 }
-                Cmd::Save(source, path) => if let Some(s) = &sdk {
+                Cmd::Save(source, path) => if let Some(s) = accounts.get(cur) {
                     let media = s.client.media();
                     tokio::spawn(async move {
                         match media.get_media_content(&MediaRequestParameters { source, format: MediaFormat::File }, true).await {
@@ -212,7 +304,7 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                         }
                     });
                 },
-                Cmd::Attach(id, path, caption) => if let Some(s) = &mut sdk && let Some(tl) = s.timeline(&id).await {
+                Cmd::Attach(id, path, caption) => if let Some(s) = accounts.get_mut(cur) && let Some(tl) = s.timeline(&id).await {
                     let mime = mime_guess2::from_path(&path).first_or_octet_stream();
                     let mut cfg = matrix_sdk_ui::timeline::AttachmentConfig::default();
                     if !caption.trim().is_empty() { cfg.caption = Some(matrix_sdk::ruma::events::room::message::TextMessageEventContent::plain(caption)); }
@@ -233,12 +325,12 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                     let tl = tl.clone();
                     tokio::spawn(async move { let _ = tl.send_attachment(path, mime, cfg).use_send_queue().await; });
                 }
-                Cmd::Location(id, lat, lon) => if let Some(s) = &mut sdk && let Some(tl) = s.timeline(&id).await {
+                Cmd::Location(id, lat, lon) => if let Some(s) = accounts.get_mut(cur) && let Some(tl) = s.timeline(&id).await {
                     use matrix_sdk::ruma::events::room::message::{LocationMessageEventContent, MessageType};
                     let geo = format!("geo:{lat:.6},{lon:.6}");
                     let _ = tl.send(RoomMessageEventContent::new(MessageType::Location(LocationMessageEventContent::new(geo.clone(), geo))).into()).await;
                 }
-                Cmd::Paginate(id) => if let Some(s) = &mut sdk && let Some(tl) = s.timeline(&id).await {
+                Cmd::Paginate(id) => if let Some(s) = accounts.get_mut(cur) && let Some(tl) = s.timeline(&id).await {
                     // Off the loop: a slow page must not hold up diffs and sends (no local echoes).
                     let ui = ui.clone();
                     tokio::spawn(async move {
@@ -255,19 +347,19 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                     });
                     });
                 }
-                Cmd::React(room, item, key) => if let Some(s) = &mut sdk && let Some(tl) = s.timeline(&room).await {
+                Cmd::React(room, item, key) => if let Some(s) = accounts.get_mut(cur) && let Some(tl) = s.timeline(&room).await {
                     let _ = tl.toggle_reaction(&item_id(&item), &key).await;
                 }
                 // Member list: ids only (one cheap store query); rows resolve their profile
                 // as they scroll into view. Sorted by id since names aren't known yet.
-                Cmd::Members(id) => if let Some(s) = &mut sdk {
+                Cmd::Members(id) => if let Some(s) = accounts.get_mut(cur) {
                     s.profiled.clear();
                     let mut ids = s.client.state_store().get_user_ids(&id, RoomMemberships::JOIN).await.unwrap_or_default();
                     ids.sort();
                     let list: Vec<Member> = ids.into_iter().map(|u| Member { name: u.localpart().to_owned(), id: u.to_string(), avatar: None, resolved: false }).collect();
                     ui.send(move |m| { if m.selected.as_ref() == Some(&id) { m.members = list; } });
                 }
-                Cmd::Profile(room, uid) => if let Some(s) = &mut sdk && s.profiled.insert(uid.clone()) && let Some(r) = s.client.get_room(&room) {
+                Cmd::Profile(room, uid) => if let Some(s) = accounts.get_mut(cur) && s.profiled.insert(uid.clone()) && let Some(r) = s.client.get_room(&room) {
                     let (name, avatar) = match r.get_member_no_sync(&uid).await {
                         Ok(Some(m)) => (m.name().to_owned(), m.avatar_url().map(|u| u.to_owned())),
                         _ => (uid.localpart().to_owned(), None),
@@ -284,10 +376,10 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                        
                     });
                 }
-                Cmd::Avatar(uri) => if let Some(s) = &mut sdk { s.fetch_avatar(Some(&uri)); },
+                Cmd::Avatar(uri) => if let Some(s) = accounts.get_mut(cur) { s.fetch_avatar(Some(&uri)); },
                 // ponytail: 4096 cap keeps textures under GPU limits; tile if anyone posts a 10k panorama.
-                Cmd::Fetch(key, source) => if let Some(s) = &mut sdk { s.fetch_media(format!("f:{key}"), source, MediaFormat::File, (4096, 4096)); },
-                Cmd::PlayVideo(key, source, name) => if let Some(s) = &sdk {
+                Cmd::Fetch(key, source) => if let Some(s) = accounts.get_mut(cur) { s.fetch_media(format!("f:{key}"), source, MediaFormat::File, (4096, 4096)); },
+                Cmd::PlayVideo(key, source, name) => if let Some(s) = accounts.get(cur) {
                     let (media, ui) = (s.client.media(), ui.clone());
                     tokio::spawn(async move {
                         // One file per video (keyed, so same-named ones do not collide), kept for replays.
@@ -301,7 +393,7 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                         ui.send(move |m| m.video_ready(key, path));
                     });
                 },
-                Cmd::OpenExternal(source, name) => if let Some(s) = &sdk {
+                Cmd::OpenExternal(source, name) => if let Some(s) = accounts.get(cur) {
                     let media = s.client.media();
                     tokio::spawn(async move {
                         let Ok(bytes) = media.get_media_content(&MediaRequestParameters { source, format: MediaFormat::File }, true).await else { return };
@@ -313,14 +405,14 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                         }
                     });
                 },
-                Cmd::Recover(key) => if let Some(s) = &sdk {
+                Cmd::Recover(key) => if let Some(s) = accounts.get(cur) {
                     let (enc, ui) = (s.client.encryption(), ui.clone());
                     tokio::spawn(async move {
                         let v = match enc.recovery().recover(&key).await { Ok(()) => Verify::Done, Err(e) => Verify::Failed(format!("Recovery failed: {e}")) };
                         ui.send(move |m| m.verify = v);
                     });
                 },
-                Cmd::Verify => if let Some(s) = &sdk {
+                Cmd::Verify => if let Some(s) = accounts.get(cur) {
                     let (client, ui, slot) = (s.client.clone(), ui.clone(), s.sas.clone());
                     tokio::spawn(async move {
                         let r: anyhow_lite::Result<VerificationRequest> = async {
@@ -332,14 +424,14 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                         match r { Ok(req) => verify_flow(req, ui, slot).await, Err(e) => ui.send(move |m| m.verify = Verify::Failed(e)) }
                     });
                 },
-                Cmd::Sas(ok) => if let Some(s) = &sdk && let Some(sas) = s.sas.lock().unwrap().1.clone() {
+                Cmd::Sas(ok) => if let Some(s) = accounts.get(cur) && let Some(sas) = s.sas.lock().unwrap().1.clone() {
                     tokio::spawn(async move { let r = if ok { sas.confirm().await } else { sas.mismatch().await }; if std::env::var_os("MASER_TRACE").is_some() { eprintln!("verify: t {:.3} sas confirm {ok} -> {:?}", t(), r.err()); } });
                 },
-                Cmd::VerifyCancel => if let Some(s) = &sdk {
+                Cmd::VerifyCancel => if let Some(s) = accounts.get(cur) {
                     let (req, sas) = std::mem::take(&mut *s.sas.lock().unwrap());
                     tokio::spawn(async move { if let Some(sas) = sas { let _ = sas.cancel().await; } else if let Some(req) = req { let _ = req.cancel().await; } });
                 },
-                Cmd::Bootstrap(pw) => if let Some(s) = &sdk {
+                Cmd::Bootstrap(pw) => if let Some(s) = accounts.get(cur) {
                     let r: anyhow_lite::Result<String> = async {
                         let enc = s.client.encryption();
                         let user = s.client.user_id().ok_or("not logged in")?.to_owned();
@@ -353,12 +445,19 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                     }.await;
                     match r { Ok(key) => eprintln!("maser: recovery key {key}"), Err(e) => eprintln!("maser: bootstrap failed: {e}") }
                 },
-                Cmd::Logout => {
-                    if let Some(s) = sdk.take() {
-                        let _ = s.client.logout().await;
-                        let _ = s.sync.stop().await;
-                    }
+                Cmd::Logout(u) => if let Some(i) = accounts.iter().position(|s| is(s, &u)) {
+                    let s = accounts.remove(i);
+                    let _ = s.client.logout().await;
+                    let _ = s.sync.stop().await;
+                    cur = 0;
                     // Stores belong to that user: start the next login clean.
+                    if !accounts.is_empty() {
+                        wipe(&s.dir);
+                        announce(&accounts, &ui);
+                        tick.reset_immediately();
+                        ui.send(move |m| if m.acting.as_ref() == Some(&u) { (m.acting, m.selected) = (None, None); m.items.clear(); });
+                        continue;
+                    }
                     let _ = std::fs::remove_dir_all(data_dir());
                     ui.send(move |m| {
                         let (tx, rx) = (m.tx.clone(), std::mem::replace(&mut m.rx, std::sync::mpsc::channel().1));
@@ -367,16 +466,32 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                     });
                 }
             },
-            _ = tick.tick() => if let Some(s) = &mut sdk {
-                let rooms = s.rooms();
-                if rooms != s.last_rooms {
-                    s.last_rooms = rooms.clone();
+            _ = tick.tick() => if !accounts.is_empty() {
+                // One list from every account that is on; a room several of them are in appears once.
+                let mut rooms: Vec<RoomSummary> = vec![];
+                let mut at: HashMap<OwnedRoomId, usize> = HashMap::new();
+                for s in accounts.iter_mut().filter(|s| !off.iter().any(|u| is(s, u))) {
+                    for r in s.rooms() {
+                        match at.get(&r.id) {
+                            Some(&i) => { rooms[i].who.extend(r.who); rooms[i].notifs = rooms[i].notifs.max(r.notifs); }
+                            None => { at.insert(r.id.clone(), rooms.len()); rooms.push(r); }
+                        }
+                    }
+                }
+                // Rooms with missed notifications first (within each section), then the latest activity.
+                rooms.sort_by(|a, b| (b.notifs > 0).cmp(&(a.notifs > 0)).then(b.ts.cmp(&a.ts)).then_with(|| a.id.cmp(&b.id)));
+                if rooms != last_rooms {
+                    last_rooms = rooms.clone();
                     ui.send(move |m| { m.set_rooms(rooms); });
                 }
                 // ponytail: spaces re-read from the store every 5 s; follow their state events if that lags or costs.
                 ticks += 1;
                 if ticks % 5 == 1 {
-                    let spaces = s.spaces().await;
+                    let mut spaces: Vec<Space> = vec![];
+                    for s in accounts.iter_mut().filter(|s| !off.iter().any(|u| is(s, u))) {
+                        for sp in s.spaces().await { if !spaces.iter().any(|x| x.id == sp.id) { spaces.push(sp); } }
+                    }
+                    spaces.sort_by_key(|s| s.name.to_lowercase());
                     if spaces != last_spaces {
                         last_spaces = spaces.clone();
                         ui.send(move |m| {
