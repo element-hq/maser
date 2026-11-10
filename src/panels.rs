@@ -417,7 +417,10 @@ impl Maser {
                     ui.add_space(4.0);
                     // ponytail: linear scan of ids + names per frame; index it if 7k members ever show up slow.
                     let q = self.member_filter.to_lowercase();
-                    let shown: Vec<usize> = (0..self.members.len()).filter(|&i| q.is_empty() || { let m = &self.members[i]; m.name.to_lowercase().contains(&q) || m.id.to_lowercase().contains(&q) }).collect();
+                    let mut shown: Vec<usize> = (0..self.members.len()).filter(|&i| q.is_empty() || { let m = &self.members[i]; m.name.to_lowercase().contains(&q) || m.id.to_lowercase().contains(&q) }).collect();
+                    // The most powerful first, then by name (the list itself stays in id order, which the sort keeps for ties).
+                    // ponytail: sorted every frame, by the localpart until a row's profile is read (so a row can move once); cache the order if big rooms drag.
+                    shown.sort_by_cached_key(|&i| { let m = &self.members[i]; (std::cmp::Reverse(self.powers.0.get(&m.id).copied().unwrap_or(self.powers.1)), m.name.to_lowercase()) });
                     // Virtual list: only the visible rows are laid out; they resolve their profile as they appear.
                     // Names more than one member goes by: those rows say which (their id) as well.
                     let mut seen: HashMap<&str, u32> = HashMap::new();
@@ -436,7 +439,7 @@ impl Maser {
                                 ui.set_width(ui.available_width());
                                 self.member_avatar(ui, &m, 32.0);
                                 // Under the name: their role when they have power here, and their id when the name alone does not say who.
-                                let role = match self.powers.0.get(&m.id).copied().unwrap_or(self.powers.1) { 0 => None, i64::MAX => Some("Creator".to_owned()), 100 => Some("Admin".to_owned()), 50 => Some("Mod".to_owned()), n => Some(format!("PL {n}")) };
+                                let role = match self.powers.0.get(&m.id).copied().unwrap_or(self.powers.1) { 0 => None, i64::MAX | 150 => Some("Owner".to_owned()), 100 => Some("Admin".to_owned()), 50 => Some("Mod".to_owned()), n => Some(format!("PL {n}")) };
                                 let under = role.into_iter().chain(shared.contains(&m.name).then(|| m.id.clone())).collect::<Vec<_>>().join(" · ");
                                 ui.vertical(|ui| {
                                     if under.is_empty() { ui.add_space(8.0); }
