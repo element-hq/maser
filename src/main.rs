@@ -307,6 +307,14 @@ impl Item {
     fn remote(&self) -> bool { self.id.starts_with('$') }
 }
 
+/// The message search dialog: what is asked, of this room or all, and what was found for search number `seq`.
+#[derive(Clone, Default)]
+struct Search { q: String, all: bool, hits: Vec<SearchHit>, seq: u64, busy: bool, focused: bool }
+
+/// A message found: where it is and what it says.
+#[derive(Clone)]
+struct SearchHit { room: OwnedRoomId, room_name: String, id: String, who: String, body: String, ts: u64 }
+
 /// What the composer is writing.
 #[derive(Clone, PartialEq, Default)]
 enum Compose {
@@ -418,6 +426,8 @@ enum Cmd {
     Sender(OwnedRoomId, String),
     /// Fetch an event's JSON for the source viewer.
     Source(OwnedRoomId, String),
+    /// Search messages for this, in the open room or (`true`) all of them; the number says which search it was.
+    Search(String, OwnedRoomId, bool, u64),
     /// Copy a `matrix:` permalink to the event to the clipboard.
     Link(OwnedRoomId, String),
     /// Download an attachment to a path the user picked.
@@ -636,6 +646,8 @@ struct Maser {
     dialog_err: Option<String>,
     /// The source viewer: the event and its JSON (None while loading).
     source: Option<(String, Option<String>)>,
+    /// The message search, while its dialog is up.
+    search: Option<Search>,
     goto: Option<Goto>,
     /// The message a permalink landed on, highlighted until this time (`t()`).
     flash: Option<(String, f64)>,

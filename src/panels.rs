@@ -35,6 +35,7 @@ impl Maser {
                 "threads" => include_bytes!("../assets/icons/threads.png"),
                 "home" => include_bytes!("../assets/icons/home-solid.png"),
                 "info" => include_bytes!("../assets/icons/info.png"),
+                "search" => include_bytes!("../assets/icons/search.png"),
                 "theme" => include_bytes!("../assets/icons/theme.png"),
                 "files" => include_bytes!("../assets/icons/files.png"),
                 "user-add" => include_bytes!("../assets/icons/user-add.png"),
@@ -413,7 +414,7 @@ impl Maser {
                         ui.add_space(gap - ui.spacing().item_spacing.x);
                         let topic = self.topic.clone().filter(|(t, _)| !t.trim().is_empty());
                         ui.vertical(|ui| {
-                            ui.set_max_width(ui.available_width() - (4.0 * 40.0 + 16.0)); // room for the four buttons and a gap before them, so the topic truncates (or wraps) short of them
+                            ui.set_max_width(ui.available_width() - (5.0 * 40.0 + 16.0)); // room for the five buttons and a gap before them, so the topic truncates (or wraps) short of them
                             // The column fills the row's height, so without a topic centre the name by hand.
                             if topic.is_none() { ui.add_space((ui.available_height() - ui.fonts_mut(|f| f.row_height(&FontId::proportional(16.0)))).max(0.0) / 2.0); }
                             ui.add(Label::new(bold(&r.name).size(16.0)).truncate());
@@ -445,6 +446,7 @@ impl Maser {
                         if b.clicked() { self.toggle_threads(); }
                     }
                     if room.is_some() && self.call.as_ref().is_none_or(|c| c.ended) && self.icon_button(ui, "video-call").clicked() && let Some(id) = self.selected.clone() { self.call(id); }
+                    if room.is_some() && self.icon_button(ui, "search").on_hover_text("Search messages").clicked() { self.search = Some(Search::default()); }
                     if room.is_some() && self.icon_button(ui, "info").on_hover_text("Room info").clicked() { self.panel = if self.panel == Panel::Info { Panel::None } else { Panel::Info }; }
                 });
         }));

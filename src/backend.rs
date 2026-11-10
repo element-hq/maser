@@ -357,6 +357,35 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                         ui.send(move |_| { name_ids([(uid.to_string(), name, avatar)]); event_senders([(event, uid.to_string())]); });
                     });
                 }
+                Cmd::Search(q, open, all, seq) => if let Some(s) = accounts.get(cur) {
+                    let (ui, client) = (ui.clone(), s.client.clone());
+                    tokio::spawn(async move {
+                        // The index is fed as events arrive; what the open room's cache already held is fed
+                        // to it here (once is enough: it skips what it has).
+                        // ponytail: other rooms' history from before the index existed is found once they have been opened and searched; walk every room's cache at start if that is not enough.
+                        if let Some(r) = client.get_room(&open) && let Ok((cache, _drop)) = r.event_cache().await && let Ok(events) = cache.events().await {
+                            let rules = r.clone_info().room_version_rules_or_default().redaction;
+                            let _ = client.search_index().lock().await.bulk_handle_timeline_event(events.into_iter(), &cache, &open, &rules).await;
+                        }
+                        let room = (!all).then_some(open);
+                        // The best page of results (the index pages on from there; one is plenty to choose from).
+                        let found: Vec<(OwnedRoomId, matrix_sdk::deserialized_responses::TimelineEvent)> = match room.as_ref().map(|r| client.get_room(r)) {
+                            Some(Some(r)) => Box::pin(r.search_messages_events(q)).next().await.and_then(|p| p.ok()).unwrap_or_default().into_iter().map(|e| (r.room_id().to_owned(), e)).collect(),
+                            Some(None) => vec![],
+                            None => Box::pin(client.search_messages(q).build_events()).next().await.and_then(|p| p.ok()).unwrap_or_default(),
+                        };
+                        let mut hits = vec![];
+                        for (room, e) in found {
+                            let Some(r) = client.get_room(&room) else { continue };
+                            let raw = e.raw();
+                            let (Some(id), Some(sender)) = (e.event_id(), raw.get_field::<OwnedUserId>("sender").ok().flatten()) else { continue };
+                            let body = raw.get_field::<serde_json::Value>("content").ok().flatten().and_then(|c| Some(strip_reply_fallback(c.get("body")?.as_str()?))).unwrap_or_default();
+                            let who = match r.get_member_no_sync(&sender).await { Ok(Some(m)) => m.name().to_owned(), _ => sender.localpart().to_owned() };
+                            hits.push(SearchHit { room_name: r.cached_display_name().map(|n| n.to_string()).unwrap_or_else(|| room.to_string()), room, id: id.to_string(), who, body, ts: raw.get_field::<u64>("origin_server_ts").ok().flatten().unwrap_or(0) });
+                        }
+                        ui.send(move |m| if let Some(s) = &mut m.search && s.seq == seq { (s.hits, s.busy) = (hits, false); });
+                    });
+                }
                 Cmd::Source(room, event) => if let Some(s) = accounts.get(cur) && let Some(r) = s.client.get_room(&room) && let Ok(ev) = matrix_sdk::ruma::OwnedEventId::try_from(event.as_str()) {
                     let ui = ui.clone();
                     tokio::spawn(async move {

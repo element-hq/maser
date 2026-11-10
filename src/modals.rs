@@ -54,6 +54,53 @@ impl Maser {
         if let Some(id) = pick { if self.spaces.iter().any(|s| s.id == id) { self.space = Some(id); } else { self.open(id); } }
         if keep { self.switcher = Some((q, sel)); }
     }
+    /// Search messages (the SDK's index of what the event cache has seen): of the open room or
+    /// all of them, searched as the term is typed; a result goes to its message.
+    // ponytail: the index holds what has been received since it was turned on (sync and scrollback), not a room's whole history; ask the server too if older messages matter.
+    pub(crate) fn search_modal(&mut self, ctx: &egui::Context) {
+        let Some(mut s) = self.search.take() else { return };
+        let (was, mut go) = ((s.q.clone(), s.all), None);
+        let resp = egui::Modal::new(egui::Id::unique("search")).show(ctx, |ui| {
+            ui.set_width(560.0);
+            let edit = ui.add(TextEdit::singleline(&mut s.q).margin(egui::Margin::symmetric(8, 6)).hint_text("Search messages…").desired_width(f32::INFINITY));
+            if !std::mem::replace(&mut s.focused, true) { edit.request_focus(); }
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                ui.radio_value(&mut s.all, false, "This room");
+                ui.radio_value(&mut s.all, true, "All rooms");
+                if s.busy { ui.spinner(); }
+            });
+            ui.add_space(8.0);
+            egui::ScrollArea::vertical().max_height(420.0).min_scrolled_height(420.0).auto_shrink(false).show(ui, |ui| {
+                if s.hits.is_empty() && !s.busy && !s.q.trim().is_empty() { ui.label(RichText::new("Nothing found").color(c(TEXT_SECONDARY))); }
+                for h in &s.hits {
+                    let bg = ui.painter().add(egui::Shape::Noop);
+                    let row = ui.scope_builder(egui::UiBuilder::new().sense(Sense::click()), |ui| {
+                        ui.set_width(ui.available_width());
+                        let head = if s.all { format!("{}  ·  {}  ·  {}", h.who, h.room_name, brief(h.ts)) } else { format!("{}  ·  {}", h.who, brief(h.ts)) };
+                        ui.add(Label::new(RichText::new(head).size(12.0).color(c(TEXT_SECONDARY))).truncate().selectable(false));
+                        let mut body = plain_job(&h.body, 14.0, ui.visuals().text_color());
+                        body.wrap.max_rows = 3;
+                        ui.add(Label::new(body).selectable(false));
+                    }).response.on_hover_cursor(egui::CursorIcon::PointingHand);
+                    if row.hovered() { ui.painter().set(bg, egui::Shape::rect_filled(row.rect.expand(4.0), 6.0, veil(8))); }
+                    if row.clicked() { go = Some((h.room.clone(), h.id.clone())); }
+                    ui.add_space(10.0);
+                }
+            });
+        });
+        // Searched again whenever what is asked changes; an answer to an earlier asking is dropped.
+        if (s.q.clone(), s.all) != was {
+            s.seq += 1;
+            if s.q.trim().is_empty() { (s.hits, s.busy) = (vec![], false); }
+            else if let Some(room) = self.selected.clone() { s.busy = true; self.send(Cmd::Search(s.q.clone(), room, s.all, s.seq)); }
+        }
+        if let Some((room, id)) = go {
+            if self.selected.as_ref() != Some(&room) { self.open(room); }
+            self.goto = Some(Goto { id, pages: 0, settle: 3 });
+        } else if !resp.should_close() { self.search = Some(s); }
+    }
+
     /// First launch of an unverified device: recovery key or emoji comparison with another device.
     /// Also hosts an incoming request from another device, whatever the state.
     pub(crate) fn verify_modal(&mut self, ctx: &egui::Context) {
