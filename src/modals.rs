@@ -60,6 +60,7 @@ impl Maser {
     pub(crate) fn search_modal(&mut self, ctx: &egui::Context) {
         let Some(mut s) = self.search.take() else { return };
         let (was, mut go, mut close) = ((s.q.clone(), s.all), None, ctx.input(|i| i.key_pressed(egui::Key::Escape)));
+        let opening = !s.focused; // the click that opened it is not a click away from it
         // A sheet hung from the room header: as wide as the room (to a point), most of its height.
         let width = (self.centre.width() - 32.0).clamp(320.0, 960.0);
         let height = (ctx.content_rect().height() - HEADER - 64.0).max(240.0);
@@ -100,7 +101,7 @@ impl Maser {
                 }
             });
         })).response;
-        close |= area.clicked_elsewhere();
+        close |= !opening && area.clicked_elsewhere();
         // Searched again whenever what is asked changes; an answer to an earlier asking is dropped.
         if (s.q.clone(), s.all) != was {
             s.seq += 1;
