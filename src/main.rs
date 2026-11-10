@@ -88,6 +88,23 @@ struct RoomSummary {
     who: Vec<OwnedUserId>,
     /// Its threads worth a row under it: active in the last day, or with something unread.
     threads: Vec<ThreadRow>,
+    /// A call is going on in it.
+    call: bool,
+}
+
+/// A call someone started, offered as a toast until answered, declined, closed or lapsed.
+#[derive(Clone)]
+struct Ring {
+    room: OwnedRoomId,
+    /// The notification event (what a decline refers to).
+    event: String,
+    who: String,
+    /// Asked to ring (a DM), not just to tell the room.
+    ring: bool,
+    /// When it lapses (ms since the epoch).
+    until: u64,
+    /// The room's call has been seen going on: the toast goes when it stops.
+    seen: bool,
 }
 
 /// A thread, as the room list and the thread index show it: named by its first message, as a room is by its name.
@@ -234,6 +251,11 @@ struct Persisted {
     /// The light theme, not the dark.
     #[serde(default)]
     light: bool,
+    /// The microphone and camera calls capture from, by name (none: the system's default).
+    #[serde(default)]
+    mic: Option<String>,
+    #[serde(default)]
+    cam: Option<String>,
 }
 
 impl Persisted {
@@ -478,6 +500,10 @@ enum Cmd {
     /// Join the room's voice call (needs an encrypted room and an SFU, `MASER_SFU`).
     Call(OwnedRoomId),
     Hangup,
+    /// The microphone and camera to capture from (this call and the next).
+    Devices(Option<String>, Option<String>),
+    /// Decline the call that notification event (in that room) announced.
+    Decline(OwnedRoomId, String),
     /// The app is exiting: hang up, then acknowledge.
     Quit(std::sync::mpsc::Sender<()>),
     Mute(bool),
@@ -739,6 +765,10 @@ struct Maser {
     shot_n: u32,
     /// The call we are in (or that just ended, until dismissed).
     call: Option<rtc::CallState>,
+    /// Calls being offered (the toasts).
+    rings: Vec<Ring>,
+    /// The microphones and cameras there are, as the call in progress listed them.
+    call_devices: (Vec<String>, Vec<String>),
     /// Latest video frame per tile ("you" = our preview, else member id) and its texture.
     call_frames: HashMap<String, Arc<egui::ColorImage>>,
     call_tex: HashMap<String, (egui::TextureHandle, usize)>,

@@ -23,6 +23,7 @@ impl Maser {
                 "back" => include_bytes!("../assets/icons/chevron-left.png"),
                 "members" => include_bytes!("../assets/icons/user-profile.png"),
                 "video-call" => include_bytes!("../assets/icons/video-call.png"),
+                "video-call-solid" => include_bytes!("../assets/icons/video-call-solid.png"),
                 "plus" => include_bytes!("../assets/icons/plus.png"),
                 "chevron-down" => include_bytes!("../assets/icons/chevron-down.png"),
                 "chevron-right" => include_bytes!("../assets/icons/chevron-right.png"),
@@ -74,7 +75,51 @@ impl Maser {
 
     pub(crate) fn call(&mut self, id: OwnedRoomId) {
         self.call = Some(rtc::CallState { status: "Joining…".into(), ..Default::default() });
+        self.rings.retain(|r| r.room != id);
+        self.send(Cmd::Devices(self.layout.mic.clone(), self.layout.cam.clone()));
         self.send(Cmd::Call(id));
+    }
+
+    /// Take the call on offer (open its room and join) or decline it.
+    pub(crate) fn answer(&mut self, ring: &Ring, accept: bool) {
+        self.rings.retain(|r| r.event != ring.event);
+        if accept { self.open(ring.room.clone()); self.call(ring.room.clone()); } else { self.send(Cmd::Decline(ring.room.clone(), ring.event.clone())); }
+    }
+
+    /// Calls on offer, as toasts down the top left: accept, decline, or close (which only puts
+    /// the toast away). One goes when its notification lapses or the call it announced is over.
+    pub(crate) fn ring_toasts(&mut self, ctx: &egui::Context) {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+        let rooms = &self.rooms;
+        self.rings.retain_mut(|r| {
+            let on = rooms.iter().any(|s| s.id == r.room && s.call);
+            r.seen |= on;
+            now < r.until && (on || !r.seen)
+        });
+        if self.rings.is_empty() { return }
+        ctx.request_repaint_after(Duration::from_secs(1)); // lapsing needs no event
+        egui::Area::new(egui::Id::new("rings")).order(egui::Order::Foreground).anchor(egui::Align2::LEFT_TOP, Vec2::splat(12.0)).show(ctx, |ui| {
+            for ring in self.rings.clone() {
+                let name = self.rooms.iter().find(|s| s.id == ring.room).map(|s| s.name.clone()).unwrap_or_default();
+                egui::Frame::popup(ui.style()).inner_margin(12).show(ui, |ui| {
+                    ui.set_width(260.0);
+                    ui.horizontal(|ui| {
+                        ui.vertical(|ui| {
+                            ui.set_width(220.0);
+                            ui.add(Label::new(bold(&if ring.ring { format!("{} is calling", ring.who) } else { format!("{} started a call", ring.who) })).wrap());
+                            if !ring.ring || name != ring.who { ui.add(Label::new(RichText::new(&name).color(c(TEXT_SECONDARY))).truncate()); }
+                        });
+                        ui.with_layout(Layout::right_to_left(Align::Min), |ui| if self.icon_button(ui, "close").clicked() { self.rings.retain(|r| r.event != ring.event); });
+                    });
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        if ui.add(egui::Button::new(RichText::new("Accept").color(Color32::WHITE)).fill(c(ACCENT))).clicked() { self.answer(&ring, true); }
+                        if ui.button("Decline").clicked() { self.answer(&ring, false); }
+                    });
+                });
+                ui.add_space(8.0);
+            }
+        });
     }
 
     /// The call strip under the room header: status, who is in, video tiles, mute and hang up.
@@ -90,6 +135,20 @@ impl Maser {
                         if self.icon_button(ui, "close").clicked() { self.call = None; }
                     } else {
                         if ui.button("Hang up").clicked() { self.send(Cmd::Hangup); self.call = None; }
+                        // Which microphone and camera: remembered, and switched under the call.
+                        let (mics, cams) = self.call_devices.clone();
+                        for (what, list, cam) in [("Camera", cams, true), ("Microphone", mics, false)] {
+                            if list.len() < 2 { continue }
+                            let cur = if cam { self.layout.cam.clone() } else { self.layout.mic.clone() };
+                            let mut pick = cur.clone();
+                            egui::ComboBox::from_id_salt(what).width(120.0).selected_text(cur.as_deref().filter(|n| list.iter().any(|l| l == n)).unwrap_or(what)).show_ui(ui, |ui| {
+                                for name in &list { ui.selectable_value(&mut pick, Some(name.clone()), name); }
+                            });
+                            if pick != cur {
+                                if cam { self.layout.cam = pick; } else { self.layout.mic = pick; }
+                                self.send(Cmd::Devices(self.layout.mic.clone(), self.layout.cam.clone()));
+                            }
+                        }
                         if ui.button(if call.muted { "Unmute" } else { "Mute" }).clicked() { self.send(Cmd::Mute(!call.muted)); if let Some(c) = &mut self.call { c.muted = !call.muted; } }
                         if ui.button(if call.video_muted { "Video on" } else { "Video off" }).clicked() { self.send(Cmd::Video(!call.video_muted)); if let Some(c) = &mut self.call { c.video_muted = !call.video_muted; } }
                     }

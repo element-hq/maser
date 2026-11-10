@@ -55,6 +55,8 @@ pub struct CallState {
 /// `None` clears the tile).
 pub enum Up {
     State(CallState),
+    /// The microphones and cameras there are to choose from, by name.
+    Devices(Vec<String>, Vec<String>),
     Frame(String, Option<Arc<egui::ColorImage>>),
 }
 
@@ -65,6 +67,18 @@ pub struct Call {
     mute: watch::Sender<bool>,
     video_mute: watch::Sender<bool>,
     tile: mpsc::UnboundedSender<(String, u32, u32)>,
+    devices: watch::Sender<Devices>,
+}
+
+/// The microphone and camera to capture from, by name (`None`: the system's default).
+pub type Devices = (Option<String>, Option<String>);
+
+/// The microphones and cameras there are.
+fn list_devices() -> (Vec<String>, Vec<String>) {
+    use cpal::traits::{DeviceTrait, HostTrait};
+    let mics = cpal::default_host().input_devices().map(|d| d.filter_map(|d| d.name().ok()).collect()).unwrap_or_default();
+    let cams = nokhwa::query(nokhwa::utils::ApiBackend::Auto).map(|c| c.iter().map(|c| c.human_name()).collect()).unwrap_or_default();
+    (mics, cams)
 }
 
 impl Call {
@@ -83,6 +97,10 @@ impl Call {
         let _ = self.tile.send((member_id, width, height));
     }
 
+    pub fn set_devices(&self, devices: Devices) {
+        let _ = self.devices.send(devices);
+    }
+
     pub fn set_video_muted(&self, muted: bool) {
         let _ = self.video_mute.send(muted);
     }
@@ -99,7 +117,7 @@ impl Drop for Call {
 type Ui = Arc<dyn Fn(Up) + Send + Sync>;
 
 /// Join the room's call (`m.call#ROOM`), publishing the microphone on the SFU at `authority`.
-pub fn start(client: matrix_sdk::Client, room_id: String, authority: String, ui: Ui) -> Call {
+pub fn start(client: matrix_sdk::Client, room_id: String, authority: String, kind: matrix_rtc_call::CallKind, devices: Devices, ui: Ui) -> Call {
     if std::env::var_os("MASER_TRACE").is_some() {
         struct Stderr;
         impl log::Log for Stderr {
@@ -113,23 +131,26 @@ pub fn start(client: matrix_sdk::Client, room_id: String, authority: String, ui:
     let (mute, mute_rx) = watch::channel(false);
     let (video_mute, video_mute_rx) = watch::channel(false);
     let (tile, tile_rx) = mpsc::unbounded_channel();
+    let (devices, devices_rx) = watch::channel(devices);
     let done = tokio::spawn(async move {
-        if let Err(e) = run(client, room_id, authority, ui.clone(), stop_rx, mute_rx, video_mute_rx, tile_rx).await {
+        if let Err(e) = run(client, room_id, authority, kind, ui.clone(), stop_rx, mute_rx, video_mute_rx, tile_rx, devices_rx).await {
             ui(Up::State(CallState { status: format!("Call failed: {e}"), ended: true, ..Default::default() }));
         }
     });
-    Call { stop: Some(stop_tx), done: Some(done), mute, video_mute, tile }
+    Call { stop: Some(stop_tx), done: Some(done), mute, video_mute, tile, devices }
 }
 
 async fn run(
     client: matrix_sdk::Client,
     room_id: String,
     authority: String,
+    kind: matrix_rtc_call::CallKind,
     ui: Ui,
     mut stop: tokio::sync::oneshot::Receiver<()>,
     mut mute: watch::Receiver<bool>,
     mut video_mute: watch::Receiver<bool>,
     mut tiles_rx: mpsc::UnboundedReceiver<(String, u32, u32)>,
+    mut devices: watch::Receiver<Devices>,
 ) -> Result<(), String> {
     let own_user_id = client.user_id().ok_or("not logged in")?.to_string();
     let own_device_id = client.device_id().ok_or("no device id")?.to_string();
@@ -143,7 +164,7 @@ async fn run(
         transport_type: RTC_TRANSPORT_TYPE.into(),
         extra_fields: BTreeMap::from([("service_url".to_owned(), serde_json::Value::String(authority.clone()))]),
     });
-    let opts = CallJoinOptions::new().transport(JoinTransport::Custom(transport));
+    let opts = CallJoinOptions::new().transport(JoinTransport::Custom(transport)).kind(kind);
     let members = room.observe(&opts.join.slot_id).await;
     let call = room.join_call(opts).await.map_err(|e| e.to_string())?;
 
@@ -184,7 +205,8 @@ async fn run(
         }
     };
     let mut state = CallState::default();
-    let audio = match mic.as_ref().map(|m| Audio::start(m.clone())) {
+    let mut chosen = devices.borrow_and_update().clone();
+    let mut audio = match mic.as_ref().map(|m| Audio::start(m.clone(), chosen.0.clone())) {
         Some(Ok(a)) => Some(a),
         Some(Err(e)) => { state.status = format!("No audio: {e}"); None }
         None => None,
@@ -193,12 +215,16 @@ async fn run(
     // The camera: published muted when nothing captures, so peers see a deliberate off.
     let tone = std::env::var_os("MASER_TONE").is_some();
     let cam = if mic.is_some() { engine.publish(PublishOptions::camera(VideoSourceConfig { width: VIDEO_W, height: VIDEO_H })).await.ok() } else { None };
-    let video = match cam.as_ref().map(|c| Video::start(c.clone(), tone, ui.clone())) {
+    let mut video = match cam.as_ref().map(|c| Video::start(c.clone(), tone, ui.clone(), chosen.1.clone())) {
         Some(Ok(v)) => Some(v),
         Some(Err(e)) => { let _ = engine.set_local_muted(MediaStreamKind::Camera, true).await; state.video_muted = true; state.status = format!("No camera: {e}"); None }
         None => None,
     };
     let mut tiles: HashMap<String, JoinHandle<()>> = HashMap::new();
+    // Listed once the camera has been opened (and so allowed), off the runtime.
+    { let ui = ui.clone(); tokio::task::spawn_blocking(move || { let (mics, cams) = list_devices(); ui(Up::Devices(mics, cams)); }); }
+    // Whose audio plays, for handing to a newly chosen device.
+    let mut playing: HashSet<String> = HashSet::new();
 
     let push = |state: &mut CallState, status: &CallStatus, who: &[matrix_rtc_call_sdk::Participant]| {
         if trace { eprintln!("rtc: t {:.3} status {status:?} participants {}", crate::t(), who.len()); }
@@ -233,6 +259,27 @@ async fn run(
                 Some((member, w, h)) = tiles_rx.recv() => {
                     engine.set_constraints(member, MediaStreamKind::Camera, MediaConstraints { detail: VideoDetail::Dimensions(Dimensions { width: w, height: h }), ..Default::default() });
                 }
+                Ok(()) = devices.changed() => {
+                    let (m, c) = devices.borrow_and_update().clone();
+                    if m != chosen.0 && let Some(h) = &mic {
+                        audio = None; // the device before goes first
+                        match Audio::start(h.clone(), m.clone()) {
+                            Ok(a) => {
+                                for id in &playing { if let Some(f) = engine.remote_track(id, MediaStreamKind::Microphone).and_then(|t| t.audio_frames()) { a.play(id.clone(), f); } }
+                                audio = Some(a);
+                            }
+                            Err(e) => { state.status = format!("No audio: {e}"); ui(Up::State(state.clone())); }
+                        }
+                    }
+                    if c != chosen.1 && !tone && let Some(h) = &cam {
+                        video = None;
+                        match Video::start(h.clone(), tone, ui.clone(), c.clone()) {
+                            Ok(v) => video = Some(v),
+                            Err(e) => { state.status = format!("No camera: {e}"); ui(Up::State(state.clone())); }
+                        }
+                    }
+                    chosen = (m, c);
+                }
                 Ok(()) = video_mute.changed() => {
                     let m = *video_mute.borrow() || video.is_none();
                     let _ = engine.set_local_muted(MediaStreamKind::Camera, m).await;
@@ -242,9 +289,10 @@ async fn run(
                 ev = events.recv() => match ev {
                     Ok(ref ev) if trace && { eprintln!("rtc: t {:.3} {ev:?}", crate::t()); false } => {}
                     Ok(CallEvent::StreamStarted { member_id, kind: MediaStreamKind::Microphone }) => {
+                        playing.insert(member_id.clone());
                         if let (Some(a), Some(h)) = (&audio, engine.remote_track(&member_id, MediaStreamKind::Microphone)) && let Some(frames) = h.audio_frames() { a.play(member_id, frames); }
                     }
-                    Ok(CallEvent::StreamStopped { member_id, kind: MediaStreamKind::Microphone }) => if let Some(a) = &audio { a.stop(&member_id); },
+                    Ok(CallEvent::StreamStopped { member_id, kind: MediaStreamKind::Microphone }) => { playing.remove(&member_id); if let Some(a) = &audio { a.stop(&member_id); } }
                     Ok(CallEvent::StreamStarted { member_id, kind: MediaStreamKind::Camera }) => {
                         if let Some(h) = engine.remote_track(&member_id, MediaStreamKind::Camera) && let Some(mut frames) = h.video_frames() {
                             let (ui, id) = (ui.clone(), member_id.clone());
@@ -1209,7 +1257,7 @@ struct Video {
 }
 
 impl Video {
-    fn start(cam: Arc<dyn LocalTrackHandle>, tone: bool, ui: Ui) -> Result<Video, String> {
+    fn start(cam: Arc<dyn LocalTrackHandle>, tone: bool, ui: Ui, device: Option<String>) -> Result<Video, String> {
         let stop = Arc::new(AtomicBool::new(false));
         let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Result<(), String>>();
         let stop2 = stop.clone();
@@ -1229,7 +1277,7 @@ impl Video {
                     std::thread::sleep((start + period * n as u32).saturating_duration_since(std::time::Instant::now()));
                 }
             } else {
-                let mut camera = match camera::open() { Ok(c) => { let _ = ready_tx.send(Ok(())); c } Err(e) => { let _ = ready_tx.send(Err(e)); return } };
+                let mut camera = match camera::open(device.as_deref()) { Ok(c) => { let _ = ready_tx.send(Ok(())); c } Err(e) => { let _ = ready_tx.send(Err(e)); return } };
                 let mut next = std::time::Instant::now();
                 while !stop2.load(Ordering::Relaxed) {
                     let Ok((rgb, w, h)) = camera.frame() else { break };
@@ -1274,13 +1322,14 @@ mod camera {
 
     pub struct Camera { inner: nokhwa::Camera, scale: u32 }
 
-    /// The default camera, RGB, downscaled by an integer factor to at most 640 wide.
-    pub fn open() -> Result<Camera, String> {
+    /// The camera of that name (else the default), RGB, downscaled by an integer factor to at most 640 wide.
+    pub fn open(name: Option<&str>) -> Result<Camera, String> {
         nokhwa::nokhwa_initialize(|_| {});
         let t0 = std::time::Instant::now();
         while !nokhwa::nokhwa_check() && t0.elapsed() < std::time::Duration::from_secs(10) { std::thread::sleep(std::time::Duration::from_millis(100)); }
         if !nokhwa::nokhwa_check() { return Err("no camera permission".into()) }
-        let mut inner = nokhwa::Camera::new(CameraIndex::Index(0), RequestedFormat::new::<RgbFormat>(RequestedFormatType::AbsoluteHighestFrameRate)).map_err(|e| e.to_string())?;
+        let index = name.and_then(|n| nokhwa::query(nokhwa::utils::ApiBackend::Auto).ok()?.into_iter().find(|c| c.human_name() == n).map(|c| c.index().clone())).unwrap_or(CameraIndex::Index(0));
+        let mut inner = nokhwa::Camera::new(index, RequestedFormat::new::<RgbFormat>(RequestedFormatType::AbsoluteHighestFrameRate)).map_err(|e| e.to_string())?;
         inner.open_stream().map_err(|e| e.to_string())?;
         let scale = (inner.resolution().width_x as u32).div_ceil(super::VIDEO_W).max(1);
         Ok(Camera { inner, scale })
@@ -1328,7 +1377,7 @@ struct Jitter {
 const PRIME: usize = 6 * OPUS_FRAME_SAMPLES;
 
 impl Audio {
-    fn start(mic: Arc<dyn LocalTrackHandle>) -> Result<Audio, String> {
+    fn start(mic: Arc<dyn LocalTrackHandle>, device: Option<String>) -> Result<Audio, String> {
         let stop = Arc::new(AtomicBool::new(false));
         let queues: Arc<Mutex<HashMap<String, Jitter>>> = Default::default();
         let (tx, mut rx) = mpsc::channel::<Vec<i16>>(32);
@@ -1343,7 +1392,7 @@ impl Audio {
         // Tests: a 440 Hz tone instead of the microphone (no device, no permission prompt).
         let tone = std::env::var_os("MASER_TONE").is_some();
         std::thread::Builder::new().name("audio".into()).spawn(move || {
-            match devices::open(tx, queues2, tone) {
+            match devices::open(tx, queues2, tone, device.as_deref()) {
                 Ok(streams) => {
                     let _ = ready_tx.send(Ok(()));
                     while !stop2.load(Ordering::Relaxed) { std::thread::park_timeout(Duration::from_millis(200)); }
@@ -1419,8 +1468,8 @@ mod devices {
     use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
     use cpal::{FromSample, Sample, SizedSample, Stream};
 
-    /// Open the default microphone and speaker; the streams stop when dropped.
-    pub fn open(tx: mpsc::Sender<Vec<i16>>, queues: Arc<Mutex<HashMap<String, Jitter>>>, tone: bool) -> Result<Vec<Stream>, String> {
+    /// Open the microphone of that name (else the default) and the default speaker; the streams stop when dropped.
+    pub fn open(tx: mpsc::Sender<Vec<i16>>, queues: Arc<Mutex<HashMap<String, Jitter>>>, tone: bool, mic: Option<&str>) -> Result<Vec<Stream>, String> {
         let host = cpal::default_host();
         let output = host.default_output_device().ok_or("no speaker")?;
         let ocfg = output.default_output_config().map_err(|e| e.to_string())?;
@@ -1440,7 +1489,7 @@ mod devices {
                 }
             });
         } else {
-            let input = host.default_input_device().ok_or("no microphone")?;
+            let input = mic.and_then(|n| host.input_devices().ok()?.find(|d| d.name().ok().as_deref() == Some(n))).or_else(|| host.default_input_device()).ok_or("no microphone")?;
             let icfg = input.default_input_config().map_err(|e| e.to_string())?;
             let (ich, irate) = (icfg.channels() as usize, icfg.sample_rate().0);
             let mut rs = Resampler::new(irate, 48_000);
