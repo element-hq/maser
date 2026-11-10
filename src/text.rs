@@ -260,6 +260,22 @@ impl Text {
         self
     }
 
+    /// As one line of one size, for a preview: blocks run together, headings no bigger than the
+    /// rest, links not for clicking.
+    pub(crate) fn inline(mut self, size: f32) -> Text {
+        for b in std::mem::take(&mut self.then) {
+            if !self.job.text.ends_with(' ') && let Some(last) = self.job.sections.last_mut() { self.job.text.push(' '); last.byte_range.end += 1; }
+            let off = self.job.text.len();
+            self.job.text.push_str(&b.job.text);
+            self.job.sections.extend(b.job.sections.into_iter().map(|mut s| { s.byte_range = s.byte_range.start + off..s.byte_range.end + off; s }));
+            self.pills.extend(b.pills.into_iter().map(|(r, p)| (r.start + off..r.end + off, p)));
+        }
+        self.job.text = self.job.text.replace('\n', " ");
+        for s in &mut self.job.sections { s.format.font_id.size = size; s.format.line_height = None; }
+        self.links.clear();
+        self
+    }
+
     /// Append, linkifying bare http(s) URLs.
     pub(crate) fn append(&mut self, text: &str, f: &TextFormat) {
         let mut rest = text;
@@ -336,7 +352,8 @@ impl Text {
         if truncate { self.job.wrap.max_rows = 1; self.job.wrap.break_anywhere = true; }
         let galley = ui.fonts_mut(|f| f.layout_job(self.job));
         let pill_bg = ui.painter().add(egui::Shape::Noop);
-        let mut resp = ui.add(Label::new(galley.clone()).sense(sense | Sense::click()));
+        // (Clicks are taken only where there is a link to click: text without one leaves them to what is under it.)
+        let mut resp = ui.add(Label::new(galley.clone()).selectable(!truncate || !self.links.is_empty()).sense(if self.links.is_empty() { sense } else { sense | Sense::click() }));
         if !self.pills.is_empty() {
             // ponytail: a pill that wraps across rows gets no background (its text still links).
             let at = |byte: usize| galley.pos_from_cursor(egui::text::CCursor::new(galley.text()[..byte].chars().count()));
@@ -608,6 +625,14 @@ pub(crate) fn rich(html: &str, lead: &str, size: f32, colour: Color32) -> Text {
     first.gap = 0.0;
     first.then = blocks.collect();
     first
+}
+
+#[test]
+fn inline_runs_blocks_together() {
+    let t = rich("<h1>Big <b>title</b></h1><p>then<br>more</p>", "You: ", 12.0, Color32::WHITE).inline(12.0);
+    assert_eq!(t.job.text, "You: Big title then more");
+    assert!(t.then.is_empty() && t.job.sections.iter().all(|s| s.format.font_id.size == 12.0));
+    assert_eq!(t.job.sections.last().unwrap().byte_range.end.0, t.job.text.len());
 }
 
 #[test]

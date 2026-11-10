@@ -216,6 +216,14 @@ impl Sdk {
                     }),
                 _ => None,
             };
+            let rich = match &latest {
+                LatestEventValue::Remote(ev) => ev.raw().get_field::<serde_json::Value>("content").ok().flatten()
+                    .filter(|c| c.get("format").and_then(|f| f.as_str()) == Some("org.matrix.custom.html"))
+                    .and_then(|c| Some(c.get("formatted_body")?.as_str()?.to_owned()))
+                    .zip(preview.as_ref().and_then(|p| p.split_once(": ")).map(|(who, _)| format!("{who}: ")))
+                    .map(|(html, lead)| (lead, html)),
+                _ => None,
+            };
             let ts: u64 = latest.timestamp().map(|t| t.0.into()).unwrap_or(0);
             RoomSummary {
                 id: r.room_id().to_owned(),
@@ -224,6 +232,7 @@ impl Sdk {
                 alias: r.canonical_alias().map(|a| a.to_string()),
                 unread: r.num_unread_messages(),
                 preview,
+                rich,
                 at: ts,
                 encrypted: r.encryption_state().is_encrypted(),
                 section: if invite { Section::Invite } else if r.is_favourite() { Section::Fav } else if r.is_low_priority() { Section::Low } else if r.direct_targets_length() > 0 { Section::Dm } else { Section::Room },
