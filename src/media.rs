@@ -95,12 +95,45 @@ pub(crate) fn credit(p: &egui::Painter, rect: Rect) {
 impl Maser {
     /// Preview a file before sending: decodes images for the thumbnail (synchronously; local files).
     pub(crate) fn upload(&mut self, _id: OwnedRoomId, path: std::path::PathBuf) {
-        // ponytail: decodes on the UI thread; move to a task if huge files stall a frame.
-        if let Some(img) = load_image(&path) {
-            let rgba = img.thumbnail(512, 512).to_rgba8();
+        // ponytail: decodes (or, for a video, asks Quick Look for a frame) on the UI thread; move to a task if big files stall a frame.
+        let preview = load_image(&path).or_else(|| image::load_from_memory(&video_thumbnail(&path)?.1.data).ok());
+        if let Some(img) = preview {
+            let rgba = img.thumbnail(1600, 1200).to_rgba8();
             self.images.insert(format!("u:{}", path.display()), Arc::new(Image::from_rgba_unmultiplied([rgba.width() as usize, rgba.height() as usize], &rgba)));
         }
-        self.lightbox = Some(Lightbox::Upload(path, String::new()));
+        self.uploading = Some((path, String::new()));
+    }
+
+    /// The file about to be sent: its preview (an image, or a video's poster frame; at most
+    /// 800x600) or failing that its name, over a caption and Cancel / Send.
+    pub(crate) fn upload_modal(&mut self, ctx: &egui::Context) {
+        let Some((path, mut caption)) = self.uploading.clone() else { return };
+        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let tex = self.tex(ctx, &format!("u:{}", path.display()));
+        let (mut send, mut cancel) = (false, false);
+        let resp = egui::Modal::new(egui::Id::unique("upload")).show(ctx, |ui| {
+            let max = Vec2::new(800.0, 600.0).min(ctx.content_rect().size() - Vec2::new(64.0, 180.0));
+            match tex {
+                Some((t, size)) => {
+                    // Previews are kept at twice the size they show at most, for sharp displays.
+                    let size = size * (max.x / size.x).min(max.y / size.y).min(0.5);
+                    ui.set_width(size.x.max(320.0));
+                    ui.vertical_centered(|ui| ui.add(egui::Image::from_texture((t, size)).corner_radius(4.0)));
+                }
+                None => { ui.set_width(320.0); ui.label(bold(&name).size(16.0)); }
+            }
+            ui.add_space(8.0);
+            let edit = ui.add(TextEdit::singleline(&mut caption).margin(egui::Margin::symmetric(8, 6)).hint_text(format!("Caption for {name}…")).desired_width(f32::INFINITY));
+            if ui.ctx().memory(|m| m.focused().is_none()) { edit.request_focus(); }
+            send |= edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            ui.add_space(12.0);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                send |= ui.add(egui::Button::new(RichText::new("Send").color(Color32::WHITE)).fill(c(ACCENT))).clicked();
+                cancel |= ui.button("Cancel").clicked();
+            });
+        });
+        self.uploading = if cancel || resp.should_close() { None } else { Some((path, caption)) };
+        if send { self.send_upload(); }
     }
 
     /// Open the location picker at a fallback point; it jumps to the device's fix when one arrives.
@@ -113,7 +146,7 @@ impl Maser {
     }
 
     pub(crate) fn send_upload(&mut self) {
-        if let (Some(id), Some(Lightbox::Upload(path, caption))) = (self.selected.clone(), self.lightbox.take()) {
+        if let (Some(id), Some((path, caption))) = (self.selected.clone(), self.uploading.take()) {
             self.rescroll = 3;
             self.send(Cmd::Attach(id, path, caption));
         }
@@ -236,7 +269,6 @@ impl Maser {
             Lightbox::Image(key) => { let full = self.tex(ctx, &format!("f:{key}")); (full, full.or_else(|| self.tex(ctx, &format!("t:{key}"))), None) }
             Lightbox::Map(id) => (None, None, self.items.iter().find(|i| i.id == *id).and_then(|i| if let Kind::Msg { loc, .. } = &i.kind { loc.clone() } else { None })),
             Lightbox::Pick(lat, lon) => (None, None, Some(Loc { lat: *lat, lon: *lon, live: None })),
-            Lightbox::Upload(path, _) => (None, self.tex(ctx, &format!("u:{}", path.display())), None),
         };
         let pick = matches!(lb, Lightbox::Pick(..));
         let screen = ctx.content_rect();
@@ -244,9 +276,7 @@ impl Maser {
             let (rect, resp) = ui.allocate_exact_size(screen.size(), Sense::click());
             ui.painter().rect_filled(rect, 0.0, Color32::from_black_alpha(235));
             let inner = rect.shrink(24.0);
-            // Upload: the preview sits above a caption row with Cancel / Send.
-            let upload = matches!(lb, Lightbox::Upload(..));
-            let inner = if upload || pick { Rect::from_min_max(inner.min, pos2(inner.max.x, inner.max.y - 56.0)) } else { inner };
+            let inner = if pick { Rect::from_min_max(inner.min, pos2(inner.max.x, inner.max.y - 56.0)) } else { inner };
             if let Some((t, size)) = tex {
                 let s = (inner.width() / size.x).min(inner.height() / size.y).min(1.0); // never beyond natural size (one image pixel per point, as browsers do)
                 let r = egui::Rect::from_center_size(inner.center(), size * s);
@@ -271,22 +301,6 @@ impl Maser {
                     }
                 }
             } else if matches!(lb, Lightbox::Image(_)) && full.is_none() { ui.put(egui::Rect::from_center_size(inner.center(), Vec2::splat(32.0)), egui::Spinner::new()); }
-            if let Lightbox::Upload(path, _) = &lb {
-                let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                if tex.is_none() { ui.put(Rect::from_center_size(inner.center(), Vec2::new(inner.width(), 24.0)), Label::new(RichText::new(&name).color(Color32::WHITE).size(16.0))); }
-                let row = Rect::from_min_max(pos2(inner.min.x, inner.max.y + 12.0), pos2(inner.max.x, inner.max.y + 44.0));
-                let mut send = false;
-                let mut caption = if let Some(Lightbox::Upload(_, c)) = &self.lightbox { c.clone() } else { String::new() };
-                ui.scope_builder(egui::UiBuilder::new().max_rect(row), |ui| ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    send |= ui.add(egui::Button::new(RichText::new("Send").color(Color32::WHITE)).fill(c(ACCENT))).clicked();
-                    if ui.button("Cancel").clicked() { self.lightbox = None; }
-                    let edit = ui.add(TextEdit::singleline(&mut caption).margin(egui::Margin::symmetric(8, 6)).hint_text(format!("Caption for {name}…")).desired_width(ui.available_width()));
-                    if !edit.has_focus() && !send && ui.ctx().memory(|m| m.focused().is_none()) { edit.request_focus(); }
-                    send |= edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                }));
-                if let Some(Lightbox::Upload(_, c)) = &mut self.lightbox { *c = caption; }
-                if send { self.send_upload(); }
-            }
             resp.clicked()
         }).inner;
         if clicked || ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) { self.lightbox = None; }

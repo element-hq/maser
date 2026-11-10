@@ -9,6 +9,14 @@ pub(crate) struct Text {
     pub(crate) links: Vec<(std::ops::Range<usize>, String)>,
     /// Byte ranges drawn as pills (Matrix links to rooms, users and messages).
     pills: Vec<(std::ops::Range<usize>, Pill)>,
+    /// As a block of formatted text: space above, the indent of its text, the x (and an id) of each
+    /// quote bar it sits in, and a list marker hung left of its first line.
+    gap: f32,
+    indent: f32,
+    bars: Vec<(f32, u32)>,
+    marker: Option<(String, TextFormat)>,
+    /// The blocks that follow this one (formatted messages are several: paragraphs, quotes, list items).
+    then: Vec<Text>,
 }
 
 /// A pill: its text, and whose avatar sits at its left (`id` and `name` pick the fallback
@@ -128,6 +136,8 @@ impl Text {
     /// Fixed line height (CSS `line-height`), so rows keep their pitch whatever font a glyph falls back to.
     pub(crate) fn leading(mut self, h: f32) -> Text {
         for s in &mut self.job.sections { s.format.line_height = Some(h); }
+        if let Some((_, f)) = &mut self.marker { f.line_height = Some(h); }
+        self.then = std::mem::take(&mut self.then).into_iter().map(|b| b.leading(h)).collect();
         self
     }
 
@@ -162,6 +172,8 @@ impl Text {
 
     /// A quiet trailing marker that is a link, such as " (edited)" to the edit history.
     pub(crate) fn note(mut self, text: &str, url: &str) -> Text {
+        // On the last block, where the text ends.
+        if let Some(last) = self.then.pop() { self.then.push(last.note(text, url)); return self; }
         let f = TextFormat { font_id: FontId::proportional(12.0), color: c(TEXT_SECONDARY), line_height: self.job.sections.last().and_then(|s| s.format.line_height), ..Default::default() };
         append(&mut self.job, " ", &f);
         let start = self.job.text.len();
@@ -171,7 +183,36 @@ impl Text {
     }
 
     /// Show as a label; clicks on a link open it (returns true), hovering shows a hand.
+    /// Blocks stack, each at its indent, with quote bars down their left (truncated: the first only).
     pub(crate) fn show(mut self, ui: &mut egui::Ui, truncate: bool, sense: Sense) -> (egui::Response, bool) {
+        let then = std::mem::take(&mut self.then);
+        if truncate || (then.is_empty() && self.indent == 0.0 && self.gap == 0.0) { return self.block(ui, truncate, sense); }
+        let left = ui.cursor().left();
+        let (mut all, mut opened, mut quoted): (Option<egui::Response>, bool, Vec<(f32, u32)>) = (None, false, vec![]);
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            for b in std::iter::once(self).chain(then) {
+                let (gap, bars, indent, marker) = (b.gap, b.bars.clone(), b.indent, b.marker.clone());
+                ui.add_space(gap);
+                let (r, o) = ui.horizontal_top(|ui| { ui.add_space(indent); b.block(ui, false, sense) }).inner;
+                if let Some((m, f)) = marker {
+                    let g = ui.painter().layout_job(LayoutJob::single_section(m, f));
+                    ui.painter().galley(pos2(r.rect.left() - 6.0 - g.size().x, r.rect.top()), g, Color32::PLACEHOLDER);
+                }
+                // A bar runs on through the gap from a block above in the same quote.
+                for (n, (x, _)) in bars.iter().enumerate() {
+                    let top = r.rect.top() - if quoted.get(n) == Some(&bars[n]) { gap } else { 0.0 };
+                    ui.painter().rect_filled(Rect::from_min_max(pos2(left + x, top), pos2(left + x + 2.0, r.rect.bottom())), 1.0, c(TEXT_SECONDARY));
+                }
+                quoted = bars;
+                opened |= o;
+                all = Some(match all.take() { Some(a) => a.union(r), None => r });
+            }
+        });
+        (all.unwrap(), opened)
+    }
+
+    fn block(mut self, ui: &mut egui::Ui, truncate: bool, sense: Sense) -> (egui::Response, bool) {
         self.job.wrap.max_width = ui.available_width();
         if truncate { self.job.wrap.max_rows = 1; self.job.wrap.break_anywhere = true; }
         let galley = ui.fonts_mut(|f| f.layout_job(self.job));
@@ -297,26 +338,43 @@ pub(crate) fn append(job: &mut LayoutJob, text: &str, f: &TextFormat) {
 /// line breaks. ponytail: no clickable links or images; egui's fonts have no bold face,
 /// so <b> is rendered brighter. `lead` is plain text put before it on the first line (an
 /// emote's "* sender ").
+/// A message's HTML as blocks of text: paragraphs apart, quotes indented behind a bar (in
+/// the secondary colour), list items behind their bullet or number, code as it was typed.
 pub(crate) fn rich(html: &str, lead: &str, size: f32, colour: Color32) -> Text {
     use matrix_sdk::ruma::html::{Html, NodeData, NodeRef};
-    struct W { t: Text, at_line_start: bool, prefix: String }
+    #[derive(Default)]
+    struct W {
+        done: Vec<Text>,
+        cur: Text,
+        /// Space owed above the next block (margins collapse: the largest wins).
+        gap: f32,
+        indent: f32,
+        bars: Vec<(f32, u32)>,
+        quotes: u32,
+        marker: Option<(String, TextFormat)>,
+        /// The lists we are in: the next number of an ordered one.
+        lists: Vec<Option<u64>>,
+        pre: bool,
+    }
     impl W {
-        fn text(&mut self, t: &str, f: &TextFormat) {
-            for (n, line) in t.split('\n').enumerate() {
-                if n > 0 { self.newline(); }
-                if line.is_empty() { continue; }
-                if self.at_line_start && !self.prefix.is_empty() { self.t.job.append(&self.prefix, 0.0, f.clone()); }
-                self.at_line_start = false;
-                self.t.append(line, f);
-            }
+        /// End the block being written (if anything is in it).
+        fn flush(&mut self) {
+            let mut b = std::mem::take(&mut self.cur);
+            if b.job.text.trim().is_empty() { return; }
+            (b.gap, b.indent, b.bars, b.marker) = (std::mem::take(&mut self.gap), self.indent, self.bars.clone(), self.marker.take());
+            self.done.push(b);
         }
-        fn newline(&mut self) {
-            if !self.at_line_start { self.t.job.append("\n", 0.0, TextFormat::default()); self.at_line_start = true; }
+        fn text(&mut self, t: &str, f: &TextFormat) {
+            if self.pre { return append(&mut self.cur.job, t, f); }
+            // HTML whitespace: runs collapse to a space, and none starts a block.
+            let t = t.replace(['\n', '\t'], " ");
+            let t = if self.cur.job.text.is_empty() { t.trim_start() } else { &t };
+            if !t.is_empty() { self.cur.append(t, f); }
         }
     }
     fn walk(w: &mut W, n: NodeRef, f: &TextFormat, size: f32) {
         match n.data() {
-            NodeData::Text(t) => { let t = t.borrow(); w.text(&t.replace('\n', " "), f) }
+            NodeData::Text(t) => w.text(&t.borrow(), f),
             NodeData::Element(el) => {
                 let attr = |k: &str| el.attrs.borrow().iter().find(|a| &*a.name.local == k).map(|a| a.value.to_string());
                 // A mention or other Matrix link: a pill, named by the link's text until we know better.
@@ -324,14 +382,18 @@ pub(crate) fn rich(html: &str, lead: &str, size: f32, colour: Color32) -> Text {
                     fn inner(n: NodeRef, out: &mut String) { if let NodeData::Text(t) = n.data() { out.push_str(&t.borrow()); } for ch in n.children() { inner(ch, out); } }
                     let mut text = String::new();
                     inner(n, &mut text);
-                    if w.at_line_start && !w.prefix.is_empty() { w.t.job.append(&w.prefix, 0.0, f.clone()); }
-                    w.at_line_start = false;
-                    w.t.link(&text, &href, f);
+                    w.cur.link(&text, &href, f);
                     return;
                 }
                 let mut f = f.clone();
                 let tag = el.name.local.to_string();
-                let block = matches!(tag.as_str(), "p" | "div" | "blockquote" | "ul" | "ol" | "li" | "pre" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "hr" | "table" | "tr");
+                // Blocks, and the space they keep from their neighbours.
+                let margin = match tag.as_str() {
+                    "p" | "blockquote" | "ul" | "ol" | "pre" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "table" | "hr" => Some(size * 0.6),
+                    "li" => Some(size * 0.25),
+                    "div" | "tr" => Some(0.0),
+                    _ => None,
+                };
                 match tag.as_str() {
                     "b" | "strong" => f.font_id.family = bold_family(),
                     "i" | "em" => f.italics = true,
@@ -339,21 +401,31 @@ pub(crate) fn rich(html: &str, lead: &str, size: f32, colour: Color32) -> Text {
                     "s" | "del" => f.strikethrough = Stroke::new(1.0, f.color),
                     "code" | "pre" => { f.font_id = FontId::monospace(size); f.background = Color32::from_gray(30); }
                     "a" => f = link_format(&f),
-                    "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => f.font_id = FontId::proportional(size * 1.3),
-                    "br" => { w.t.job.append("\n", 0.0, TextFormat::default()); w.at_line_start = true; return; }
-                    "img" => { w.text(&format!("[{}]", attr("alt").or_else(|| attr("title")).unwrap_or_else(|| "image".into())), &f); return; }
+                    "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => { f.font_id = FontId::new(size * 1.3, bold_family()); f.line_height = None; }
+                    "blockquote" => f.color = c(TEXT_SECONDARY),
+                    "br" => return append(&mut w.cur.job, "\n", &f),
+                    "img" => return w.text(&format!("[{}]", attr("alt").or_else(|| attr("title")).unwrap_or_else(|| "image".into())), &f),
                     _ => {}
                 }
                 if let Some(col) = attr("data-mx-color").and_then(|s| u32::from_str_radix(s.trim_start_matches('#'), 16).ok()) { f.color = c(col); }
-                if block { w.newline(); }
-                let saved = w.prefix.clone();
-                match tag.as_str() { "li" => w.prefix.push_str("• "), "blockquote" => w.prefix.push_str("│ "), _ => {} }
-                if tag == "li" { w.text("", &f); w.t.job.append("• ", 0.0, f.clone()); w.at_line_start = false; w.prefix = saved.clone(); }
-                let start = w.t.job.text.len();
+                let (indent, bars, pre) = (w.indent, w.bars.len(), w.pre);
+                if let Some(m) = margin { w.flush(); w.gap = w.gap.max(m); }
+                match tag.as_str() {
+                    "blockquote" => { w.quotes += 1; w.bars.push((w.indent, w.quotes)); w.indent += 12.0; }
+                    "ul" => { w.lists.push(None); w.indent += 24.0; }
+                    "ol" => { w.lists.push(Some(attr("start").and_then(|s| s.parse().ok()).unwrap_or(1))); w.indent += 24.0; }
+                    "li" => w.marker = Some((match w.lists.last_mut() { Some(Some(n)) => { *n += 1; format!("{}.", *n - 1) } _ => "•".to_owned() }, f.clone())),
+                    "pre" => w.pre = true,
+                    _ => {}
+                }
+                let start = w.cur.job.text.len();
                 for ch in n.children() { walk(w, ch, &f, size); }
-                if tag == "a" && let Some(href) = attr("href") { w.t.links.push((start..w.t.job.text.len(), href)); }
-                w.prefix = saved;
-                if block { w.newline(); }
+                // (A link around blocks only covers its last one's text: links are inline in practice.)
+                if tag == "a" && let Some(href) = attr("href") { w.cur.links.push((start.min(w.cur.job.text.len())..w.cur.job.text.len(), href)); }
+                if let Some(m) = margin { w.flush(); w.gap = w.gap.max(m); }
+                if tag == "ul" || tag == "ol" { w.lists.pop(); }
+                w.bars.truncate(bars);
+                (w.indent, w.pre) = (indent, pre);
             }
             _ => {}
         }
@@ -361,11 +433,27 @@ pub(crate) fn rich(html: &str, lead: &str, size: f32, colour: Color32) -> Text {
     let doc = Html::parse(html);
     doc.sanitize();
     let base = TextFormat { font_id: FontId::proportional(size), color: colour, ..Default::default() };
-    // at_line_start stays true so a leading <p> doesn't break the line after `lead`.
-    let mut w = W { t: Text::default(), at_line_start: true, prefix: String::new() };
-    w.t.append(lead, &base);
+    let mut w = W::default();
+    w.cur.append(lead, &base);
     for ch in doc.children() { walk(&mut w, ch, &base, size); }
-    w.t
+    w.flush();
+    let mut blocks = w.done.into_iter();
+    let Some(mut first) = blocks.next() else { return Text::default() };
+    first.gap = 0.0;
+    first.then = blocks.collect();
+    first
+}
+
+#[test]
+fn rich_blocks() {
+    let t = rich("<p>Hello,</p>\n<blockquote>\n<p>quoted</p>\n<ol>\n<li>one</li>\n<li>two</li>\n</ol>\n</blockquote>\n<p>bye</p>", "", 14.0, Color32::WHITE);
+    let all: Vec<&Text> = std::iter::once(&t).chain(&t.then).collect();
+    assert_eq!(all.iter().map(|b| b.job.text.as_str()).collect::<Vec<_>>(), ["Hello,", "quoted", "one", "two", "bye"]);
+    assert_eq!(all.iter().map(|b| b.bars.len()).collect::<Vec<_>>(), [0, 1, 1, 1, 0]);
+    assert_eq!(all.iter().map(|b| b.marker.as_ref().map(|m| m.0.as_str())).collect::<Vec<_>>(), [None, None, Some("1."), Some("2."), None]);
+    assert!(all[2].indent > all[1].indent && all[1].indent > all[0].indent);
+    // Code keeps its line breaks.
+    assert_eq!(rich("<pre><code>a\n  b</code></pre>", "", 14.0, Color32::WHITE).job.text, "a\n  b");
 }
 
 pub(crate) fn bold_family() -> egui::FontFamily { egui::FontFamily::Name("bold".into()) }

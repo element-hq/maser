@@ -131,8 +131,7 @@ struct Member {
 
 #[derive(Clone)]
 /// Pick: a map whose centre is the location to share, started at (lat, lon).
-/// Upload: preview of a file about to be sent, with its caption being typed.
-enum Lightbox { Image(String), Map(String), Pick(f64, f64), Upload(std::path::PathBuf, String) }
+enum Lightbox { Image(String), Map(String), Pick(f64, f64) }
 
 /// The right panel.
 #[derive(Clone, PartialEq)]
@@ -496,6 +495,8 @@ struct Maser {
     inject_scroll: Option<f32>,
     /// Full-screen media viewer: cache key of the original (thumbnail shows until it lands).
     lightbox: Option<Lightbox>,
+    /// A file about to be sent, and the caption being typed for it.
+    uploading: Option<(std::path::PathBuf, String)>,
     tiles: Option<walkers::HttpTiles>,
     /// The lightbox map's view; reset to the point when it opens.
     map_mem: walkers::MapMemory,
