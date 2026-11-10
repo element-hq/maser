@@ -284,8 +284,15 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                 Cmd::Source(room, event) => if let Some(s) = accounts.get(cur) && let Some(r) = s.client.get_room(&room) && let Ok(ev) = matrix_sdk::ruma::OwnedEventId::try_from(event.as_str()) {
                     let ui = ui.clone();
                     tokio::spawn(async move {
+                        let pretty = |raw: &str| serde_json::from_str::<serde_json::Value>(raw).ok().and_then(|v| serde_json::to_string_pretty(&v).ok()).unwrap_or_else(|| raw.to_owned());
                         let json = match r.event(&ev, None).await {
-                            Ok(e) => serde_json::from_str::<serde_json::Value>(e.raw().json().get()).ok().and_then(|v| serde_json::to_string_pretty(&v).ok()).unwrap_or_else(|| e.raw().json().get().to_owned()),
+                            // An encrypted event: what we decrypted, then what the server holds (asked of it: the SDK keeps only the former).
+                            Ok(e) if e.encryption_info().is_some() => {
+                                use matrix_sdk::ruma::api::client::room::get_room_event::v3::Request;
+                                let sent = match r.client().send(Request::new(r.room_id().to_owned(), ev.clone())).await { Ok(resp) => pretty(resp.event.json().get()), Err(e) => format!("Could not load it: {e}") };
+                                format!("Decrypted:\n\n{}\n\nAs sent (encrypted):\n\n{sent}", pretty(e.raw().json().get()))
+                            }
+                            Ok(e) => pretty(e.raw().json().get()),
                             Err(e) => format!("Could not load the event: {e}"),
                         };
                         ui.send(move |m| if let Some((id, s)) = &mut m.source && *id == event { *s = Some(json); });
