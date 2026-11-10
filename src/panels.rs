@@ -142,45 +142,69 @@ impl Maser {
     }
 
     pub(crate) fn right_panel(&mut self, ui: &mut egui::Ui) {
+        // Each view the panel moves on from is remembered for Back (not a thread, which is closed
+        // on leaving; nor when the move was Back, or the same view with its details filled in).
+        let key = |p: &Panel| (std::mem::discriminant(p), match p { Panel::Member(m) => m.id.clone(), _ => String::new() });
+        if key(&self.panel) != key(&self.panel_was) {
+            let was = std::mem::replace(&mut self.panel_was, self.panel.clone());
+            if self.panel == Panel::None { self.panel_stack.clear(); }
+            else if !self.panel_back && !matches!(was, Panel::None | Panel::Thread) { self.panel_stack.push(was); }
+        }
+        self.panel_back = false;
         if self.panel == Panel::None { return; }
         let right_max = (ui.available_width() - Self::CENTRE_MIN).max(160.0);
-        let right = egui::Panel::right(("right", self.selected.as_ref().map(|r| r.to_string()))).default_size(self.layout.right.unwrap_or(260.0)).min_size(160.0).max_size(right_max).show(ui, |ui| {
+        let right = egui::Panel::right(("right", self.selected.as_ref().map(|r| r.to_string()))).default_size(self.layout.right.unwrap_or(260.0)).min_size(160.0).max_size(right_max)
+            // A thread fills the panel edge to edge, as the room does its own: composer, hairlines and all.
+            .frame(egui::Frame::side_top_panel(ui.style()).inner_margin(if self.panel == Panel::Thread { egui::Margin::ZERO } else { egui::Margin::symmetric(8, 2) })).show(ui, |ui| {
             match self.panel.clone() {
                 Panel::None => {}
                 Panel::Threads => {
                     Self::header(ui, |ui| {
+                        self.back_button(ui);
                         ui.label(bold("Threads"));
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| if self.icon_button(ui, "close").clicked() { self.panel = Panel::None; });
                     });
                     ui.add_space(8.0);
                     match self.threads.clone() {
-                        None => { ui.spinner(); }
+                        // Loading: the spinner where the newest thread will be.
+                        None => { let r = ui.available_rect_before_wrap(); egui::Spinner::new().paint_at(ui, Rect::from_center_size(pos2(r.center().x, r.bottom() - 20.0), Vec2::splat(20.0))); }
                         Some(rows) if rows.is_empty() => { ui.label(RichText::new("No threads in this room yet. Start one from a message's menu.").color(c(TEXT_SECONDARY))); }
-                        Some(rows) => { egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| for t in &rows {
-                            let row = ui.scope_builder(egui::UiBuilder::new().sense(Sense::click()), |ui| ui.horizontal(|ui| {
-                                ui.set_width(ui.available_width());
-                                ui.vertical(|ui| {
-                                    ui.set_max_width(ui.available_width() - 32.0);
-                                    let name = if t.unread > 0 { bold(&t.name) } else { RichText::new(&t.name) };
-                                    ui.add(Label::new(name.size(14.0)).truncate().selectable(false));
-                                    let what = format!("{} {} · {}", t.replies, if t.replies == 1 { "reply" } else { "replies" }, brief(t.ts));
-                                    ui.add(Label::new(RichText::new(what).size(11.0).color(c(TEXT_SECONDARY))).truncate().selectable(false));
-                                });
-                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| thread_badge(ui, t));
-                            })).response.on_hover_cursor(egui::CursorIcon::PointingHand);
-                            if row.clicked() { self.open_thread(t.root.clone()); }
-                            ui.add_space(8.0);
-                        }); }
+                        // As a timeline: oldest at the top, newest at the bottom (where it opens), and
+                        // a short list sits at the bottom (padded by its height as last measured).
+                        Some(rows) => {
+                            let key = egui::Id::unique("threads height");
+                            let (view, was): (f32, f32) = (ui.available_height(), ui.ctx().data(|d| d.get_temp(key)).unwrap_or(0.0));
+                            let h = egui::ScrollArea::vertical().id_salt("threads").auto_shrink(false).stick_to_bottom(true).show(ui, |ui| {
+                                ui.add_space((view - was).max(0.0));
+                                let top = ui.cursor().top();
+                                for (n, t) in rows.iter().rev().enumerate() {
+                                    // A hairline between one thread and the next, across the whole panel (through its 8 px margins).
+                                    if n > 0 { let (line, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 1.0), Sense::hover()); ui.painter().with_clip_rect(ui.clip_rect().expand2(Vec2::new(8.0, 0.0))).rect_filled(line.expand2(Vec2::new(8.0, 0.0)), 0.0, c(BORDER)); ui.add_space(8.0); }
+                                    // The root as the timeline has it, then (past an ellipsis for what is between) the newest reply.
+                                    let row = ui.scope_builder(egui::UiBuilder::new().sense(Sense::click()), |ui| {
+                                        self.said(ui, &t.first, None);
+                                        if let Some(l) = &t.latest {
+                                            if t.replies > 1 { ui.horizontal(|ui| { ui.add_space(AVATAR + 8.0); ui.label(RichText::new("…").color(c(TEXT_SECONDARY))); }); }
+                                            ui.add_space(4.0);
+                                            self.said(ui, l, Some(t));
+                                        }
+                                    }).response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(format!("{} {}", t.replies, if t.replies == 1 { "reply" } else { "replies" }));
+                                    if row.clicked() { self.open_thread(t.root.clone()); }
+                                    ui.add_space(8.0);
+                                }
+                                ui.cursor().top() - top
+                            }).inner;
+                            if (h - was).abs() > 0.5 { ui.ctx().data_mut(|d| d.insert_temp(key, h)); ui.ctx().request_discard("threads height"); }
+                        }
                     }
                 }
                 Panel::Thread => {
-                    let back = self.thread.as_ref().map_or(Panel::None, |t| t.back.clone());
-                    let bottom = Self::header(ui, |ui| {
-                        // Back to what the panel showed before the thread, when it showed anything.
-                        if back != Panel::None && self.icon_button(ui, "back").clicked() { self.close_thread(back.clone()); }
+                    let bottom = egui::Frame::NONE.inner_margin(egui::Margin { left: 8, right: 8, top: 2, bottom: 0 }).show(ui, |ui| Self::header(ui, |ui| {
+                        // Back is to where we came from, else the room's threads.
+                        if self.icon_button(ui, "back").on_hover_text("Back").clicked() { let to = self.panel_stack.pop().unwrap_or(Panel::Threads); self.panel_back = true; self.close_thread(to); }
                         ui.label(bold("Thread"));
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| if self.icon_button(ui, "close").clicked() { self.close_thread(Panel::None); });
-                    });
+                    })).inner;
                     self.within(true, |m| {
                         m.hairline = bottom;
                         m.composer(ui);
@@ -189,7 +213,7 @@ impl Maser {
                 }
                 Panel::Member(m) => {
                     Self::header(ui, |ui| {
-                        if self.icon_button(ui, "back").clicked() { self.panel = Panel::Members; }
+                        self.back_button(ui);
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| if self.icon_button(ui, "close").clicked() { self.panel = Panel::None; });
                     });
                     let (room, user) = (self.selected.clone(), m.id.parse::<OwnedUserId>().ok());
@@ -242,8 +266,81 @@ impl Maser {
                         if self.dialog.is_none() && let Some(e) = &self.dialog_err { ui.add_space(4.0); ui.label(RichText::new(e).color(c(CRITICAL))); }
                     }));
                 }
+                Panel::Info => {
+                    Self::header(ui, |ui| {
+                        if !self.panel_stack.is_empty() { self.back_button(ui); }
+                        ui.label(bold("Room info"));
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| if self.icon_button(ui, "close").clicked() { self.panel = Panel::None; });
+                    });
+                    let room = self.selected.as_ref().and_then(|id| self.rooms.iter().find(|r| &r.id == id)).cloned();
+                    if let Some(r) = room { egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+                        ui.add_space(16.0);
+                        ui.vertical_centered(|ui| {
+                            self.avatar(ui, r.avatar.as_ref(), r.id.as_str(), &r.name, 88.0);
+                            ui.add_space(8.0);
+                            ui.label(bold(&r.name).size(18.0));
+                            if let Some(a) = &r.alias { ui.label(RichText::new(a).size(12.0).color(c(TEXT_SECONDARY))); }
+                        });
+                        if let Some((plain, html)) = self.topic.clone().filter(|(t, _)| !t.trim().is_empty()) {
+                            ui.add_space(12.0);
+                            match html { Some(h) => rich(&h, "", 13.0, c(TEXT_SECONDARY)), None => Text::plain(&plain, 13.0, c(TEXT_SECONDARY)) }.show(ui, false, Sense::hover());
+                        }
+                        ui.add_space(16.0);
+                        // On to the other panels, and the room's settings.
+                        for (icon, label) in [("members", "People"), ("threads", "Threads"), ("files", "Files"), ("settings", "Settings")] {
+                            let (rect, row) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 40.0), Sense::click());
+                            if row.hovered() { ui.painter().rect_filled(rect, 8.0, Color32::from_white_alpha(8)); }
+                            let tex = self.icon(ui.ctx(), icon);
+                            egui::Image::from_texture((tex, Vec2::splat(48.0))).tint(c(TEXT_SECONDARY)).paint_at(ui, Rect::from_center_size(pos2(rect.left() + 20.0, rect.center().y), Vec2::splat(20.0)));
+                            ui.painter().text(pos2(rect.left() + 44.0, rect.center().y), egui::Align2::LEFT_CENTER, label, FontId::proportional(14.0), ui.visuals().text_color());
+                            if row.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                                match icon {
+                                    "members" => { self.panel = Panel::Members; self.send(Cmd::Members(r.id.clone())); }
+                                    "threads" => self.toggle_threads(),
+                                    "files" => self.panel = Panel::Files,
+                                    _ => self.room_settings(),
+                                }
+                            }
+                        }
+                    }); }
+                }
+                Panel::Files => {
+                    Self::header(ui, |ui| {
+                        self.back_button(ui);
+                        ui.label(bold("Files"));
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| if self.icon_button(ui, "close").clicked() { self.panel = Panel::None; });
+                    });
+                    ui.add_space(8.0);
+                    // Asked for when the panel opens on a room (and again for each room it is open on).
+                    if self.files.is_none() && let Some(room) = self.selected.clone() && self.files_asked.as_ref() != Some(&room) { self.files_asked = Some(room.clone()); self.send(Cmd::Files(room)); }
+                    match self.files.clone() {
+                        None => { let r = ui.available_rect_before_wrap(); egui::Spinner::new().paint_at(ui, Rect::from_center_size(pos2(r.center().x, r.bottom() - 20.0), Vec2::splat(20.0))); }
+                        Some(files) if files.is_empty() => { ui.label(RichText::new("No files in this room's recent history.").color(c(TEXT_SECONDARY))); }
+                        // As a timeline: oldest at the top, newest at the bottom (where it opens), a short list at the bottom.
+                        Some(files) => {
+                            let key = egui::Id::unique("files height");
+                            let (view, was): (f32, f32) = (ui.available_height(), ui.ctx().data(|d| d.get_temp(key)).unwrap_or(0.0));
+                            let h = egui::ScrollArea::vertical().id_salt("files").auto_shrink(false).stick_to_bottom(true).show(ui, |ui| {
+                                ui.add_space((view - was).max(0.0));
+                                let top = ui.cursor().top();
+                                for (m, who, ts) in &files {
+                                    // An image or video as its thumbnail, anything else as its card; then its caption, name and size, and who sent it when.
+                                    if m.file { self.file_card(ui, m); } else { self.media(ui, m); }
+                                    if let Some(cap) = &m.caption { ui.add(Label::new(plain_job(cap, 13.0, ui.visuals().text_color())).wrap()); }
+                                    let size = if m.size > 0 { format!(" ({})", crate::media::human_size(m.size)) } else { String::new() };
+                                    ui.add(Label::new(plain_job(&format!("{}{size}", m.name), 12.0, ui.visuals().text_color())).truncate());
+                                    ui.label(RichText::new(format!("{who}, {}", brief(*ts))).size(11.0).color(c(TEXT_SECONDARY)));
+                                    ui.add_space(12.0);
+                                }
+                                ui.cursor().top() - top
+                            }).inner;
+                            if (h - was).abs() > 0.5 { ui.ctx().data_mut(|d| d.insert_temp(key, h)); ui.ctx().request_discard("files height"); }
+                        }
+                    }
+                }
                 Panel::Members => {
                     Self::header(ui, |ui| {
+                        self.back_button(ui);
                         ui.label(bold(format!("Members ({})", self.members.len())));
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             if self.icon_button(ui, "close").clicked() { self.panel = Panel::None; }
@@ -326,9 +423,20 @@ impl Maser {
                     if self.icon_button(ui, "members").clicked() && let Some(id) = self.selected.clone() {
                         self.panel = if self.panel == Panel::Members { Panel::None } else { self.send(Cmd::Members(id)); Panel::Members };
                     }
-                    if room.is_some() && self.icon_button(ui, "threads").on_hover_text("Threads").clicked() { self.toggle_threads(); }
+                    if let Some(r) = &room {
+                        let b = self.icon_button(ui, "threads").on_hover_text("Threads");
+                        // What is unread in its threads, on the button: notifications missed (green), else how many threads have something new (grey).
+                        let (notifs, unread) = (r.threads.iter().map(|t| t.notifs).sum::<u64>(), r.threads.iter().filter(|t| t.unread > 0).count() as u64);
+                        if notifs + unread > 0 {
+                            let n = ui.painter().layout_no_wrap((if notifs > 0 { notifs } else { unread }).to_string(), FontId::proportional(10.0), Color32::WHITE);
+                            let badge = Rect::from_center_size(b.rect.right_top() + Vec2::new(-5.0, 5.0), Vec2::new((n.size().x + 8.0).max(16.0), 16.0));
+                            ui.painter().rect_filled(badge, 8.0, c(if notifs > 0 { ACCENT } else { BORDER }));
+                            ui.painter().galley(badge.center() - n.size() / 2.0, n, Color32::PLACEHOLDER);
+                        }
+                        if b.clicked() { self.toggle_threads(); }
+                    }
                     if room.is_some() && self.call.as_ref().is_none_or(|c| c.ended) && self.icon_button(ui, "video-call").clicked() && let Some(id) = self.selected.clone() { self.call(id); }
-                    if room.is_some() && self.icon_button(ui, "settings").on_hover_text("Room settings").clicked() { self.room_settings(); }
+                    if room.is_some() && self.icon_button(ui, "info").on_hover_text("Room info").clicked() { self.panel = if self.panel == Panel::Info { Panel::None } else { Panel::Info }; }
                 });
         }));
         self.call_bar(ui);
@@ -338,6 +446,33 @@ impl Maser {
 
 /// A thread's missed notifications (a green count) or, merely unread, a grey dot. In a
 /// right-to-left layout: it takes its place at the right.
+impl Maser {
+    /// Back, in a right panel's header: to the view it was showing before, else the room's info.
+    fn back_button(&mut self, ui: &mut egui::Ui) {
+        if self.icon_button(ui, "back").on_hover_text("Back").clicked() { self.panel = self.panel_stack.pop().unwrap_or(Panel::Info); self.panel_back = true; }
+    }
+
+    /// A message in brief, as the timeline has one: the sender's avatar, their name (when it was
+    /// sent at the right, over `badge`'s unread count) and two lines at most of what they said.
+    fn said(&mut self, ui: &mut egui::Ui, s: &Said, badge: Option<&ThreadRow>) {
+        ui.horizontal_top(|ui| {
+            self.avatar(ui, s.avatar.as_ref(), &s.id, &s.who, AVATAR);
+            ui.vertical(|ui| {
+                ui.horizontal(|ui| {
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if let Some(t) = badge { thread_badge(ui, t); }
+                        ui.label(RichText::new(brief(s.ts)).size(11.0).color(c(TEXT_SECONDARY)));
+                        ui.with_layout(Layout::left_to_right(Align::Center), |ui| ui.add(Label::new(bold(&s.who).size(BODY).color(c(decorative(&s.id).1))).truncate().selectable(false)));
+                    });
+                });
+                let mut body = plain_job(&s.body, 13.0, ui.visuals().text_color());
+                body.wrap.max_rows = 2;
+                ui.add(Label::new(body).selectable(false));
+            });
+        });
+    }
+}
+
 pub(crate) fn thread_badge(ui: &mut egui::Ui, t: &ThreadRow) {
     if t.notifs > 0 {
         let count = ui.painter().layout_no_wrap(t.notifs.to_string(), FontId::proportional(10.0), Color32::WHITE);

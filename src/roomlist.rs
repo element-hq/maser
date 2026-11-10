@@ -362,7 +362,7 @@ impl Maser {
         if resp.secondary_clicked() || (invite && resp.clicked()) { self.room_menu = resp.interact_pointer_pos().map(|p| (r.id.clone(), p)); ui.ctx().request_discard("menu"); }
         else if resp.clicked() { self.open(r.id.clone()); }
         ui.add_space(8.0);
-        // Its threads, as a one-deep tree hanging off the avatar: a line of preview each.
+        // Its threads, as a one-deep tree hanging off the avatar: a name and a line of preview each.
         let gap = std::mem::replace(&mut ui.spacing_mut().item_spacing.y, 0.0);
         let line = Stroke::new(1.0, c(BORDER));
         for (k, t) in r.threads.iter().enumerate() {
@@ -375,11 +375,23 @@ impl Maser {
             ui.painter().vline(x, (rect.top() - if k == 0 { 8.0 } else { 0.0 })..=(if k + 1 == r.threads.len() { y } else { rect.bottom() }), line);
             ui.painter().hline(x..=(x + 14.0), y, line);
             let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(text).layout(Layout::right_to_left(Align::Center)));
-            crate::panels::thread_badge(&mut inner, t);
-            let colour = if t.unread > 0 { inner.visuals().text_color() } else { c(TEXT_SECONDARY) };
-            let mut job = plain_job(&t.name, 12.0, colour);
-            if t.unread > 0 { for s in &mut job.sections { s.format.font_id.family = bold_family(); } }
-            inner.with_layout(Layout::left_to_right(Align::Center), |ui| ui.add(Label::new(job).truncate().selectable(false)));
+            // Right column, as a room's: when it was last replied to, over what we have missed in it.
+            let when = inner.painter().layout_no_wrap(brief(t.ts), FontId::proportional(11.0), c(TEXT_SECONDARY));
+            inner.allocate_ui_with_layout(Vec2::new(when.size().x.max(16.0), THREAD_ROW), Layout::top_down(Align::RIGHT), |ui| {
+                ui.add_space(3.0);
+                let (r, _) = ui.allocate_exact_size(when.size(), Sense::hover());
+                ui.painter().galley(r.min, when, Color32::PLACEHOLDER);
+                crate::panels::thread_badge(ui, t);
+            });
+            // As a room's row in small: its name (the root message) over its newest reply.
+            let mut name = plain_job(&t.name, 13.0, inner.visuals().text_color());
+            for s in &mut name.sections { s.format.font_id.family = bold_family(); }
+            let size = inner.available_size();
+            inner.allocate_ui_with_layout(size, Layout::top_down(Align::LEFT), |ui| {
+                ui.add_space(2.0);
+                ui.add(Label::new(name).truncate().selectable(false));
+                ui.add(Label::new(plain_job(t.preview.as_deref().unwrap_or(""), 12.0, c(TEXT_SECONDARY))).truncate().selectable(false));
+            });
             if row.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() { self.open(r.id.clone()); self.open_thread(t.root.clone()); }
         }
         if !r.threads.is_empty() { ui.add_space(8.0); }
@@ -393,6 +405,7 @@ impl Maser {
         let Some(r) = self.rooms.iter().find(|r| r.id == id).cloned() else { self.room_menu = None; return };
         let mut open = true;
         let menu = egui::Id::unique("room menu");
+        let anim = instant(ctx, menu);
         egui::Popup::new(menu, ctx.clone(), egui::PopupAnchor::Position(pos), egui::LayerId::new(egui::Order::Foreground, menu))
             .kind(egui::PopupKind::Menu).layout(Layout::top_down_justified(Align::Min)).style(egui::containers::menu::menu_style).open_bool(&mut open)
             .show(|ui| {
@@ -405,7 +418,6 @@ impl Maser {
                     return;
                 }
                 let (fav, low) = (r.section == Section::Fav, r.section == Section::Low);
-        let anim = instant(ctx, menu);
                 if ui.button(if fav { "Remove from favourites" } else { "Favourite" }).clicked() { ask(self, RoomCmd::Tag(id.clone(), true, !fav)); }
                 if ui.button(if low { "Not low priority" } else { "Low priority" }).clicked() { ask(self, RoomCmd::Tag(id.clone(), false, !low)); }
                 if ui.button(if r.marked { "Mark as read" } else { "Mark as unread" }).clicked() { ask(self, RoomCmd::Unread(id.clone(), !r.marked)); }
@@ -413,6 +425,7 @@ impl Maser {
             });
         if !open { self.room_menu = None; }
     }
+        ctx.global_style_mut(|s| s.animation_time = anim);
 }
 
 /// A thread under its room in the list: its name and a line of preview.
@@ -429,4 +442,3 @@ pub(crate) fn instant(ctx: &egui::Context, menu: egui::Id) -> f32 {
     ctx.global_style_mut(|s| s.animation_time = 1e-6);
     t
 }
-        ctx.global_style_mut(|s| s.animation_time = anim);
