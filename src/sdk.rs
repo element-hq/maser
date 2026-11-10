@@ -16,6 +16,8 @@ pub(crate) async fn build_client(hs: &str, dir: &std::path::Path) -> anyhow_lite
         .store_config(StoreConfig::new(CrossProcessLockConfig::SingleProcess).state_store(state).crypto_store(crypto).event_cache_store(events).media_store(media))
         // OAuth (MAS) access tokens are short-lived: refresh them, and persist the new ones.
         .handle_refresh_tokens()
+        // Threads are timelines of their own: replies stay out of the room's, and are read apart.
+        .with_threading_support(matrix_sdk::ThreadingSupport::Enabled { with_subscriptions: false })
         // Default is Manual: UTDs would never ask the key backup. Fetch a key per failed decryption.
         .with_encryption_settings(matrix_sdk::encryption::EncryptionSettings {
             backup_download_strategy: matrix_sdk::encryption::BackupDownloadStrategy::AfterDecryptionFailure,
@@ -59,6 +61,14 @@ pub(crate) struct Sdk {
     pub(crate) call: Option<rtc::Call>,
     /// Follows who is typing in the open room.
     pub(crate) typing: Option<tokio::task::JoinHandle<()>>,
+    /// The open thread's timeline (as `live`), whose it is (room, root event), and whether
+    /// the command being handled is about it (`Cmd::InThread`).
+    pub(crate) thread: Option<(Vector<Arc<TimelineItem>>, Pin<Box<dyn Stream<Item = Vec<VectorDiff<Arc<TimelineItem>>>> + Send>>, Arc<Timeline>)>,
+    pub(crate) thread_of: Option<(OwnedRoomId, String)>,
+    pub(crate) in_thread: bool,
+    /// Threads per room for the room list, and the (activity, unread count) each was listed at.
+    pub(crate) thread_rows: Arc<std::sync::Mutex<HashMap<OwnedRoomId, Vec<ThreadRow>>>>,
+    pub(crate) listed: HashMap<OwnedRoomId, (u64, u64)>,
 }
 
 impl Sdk {
@@ -98,7 +108,7 @@ impl Sdk {
         } });
         let sync = SyncService::builder(client.clone()).build().await.map_err(|e| e.to_string())?;
         sync.start().await;
-        Ok(Sdk { client, sync, timelines: HashMap::new(), live: None, dir, fetched: HashSet::new(), profiled: HashSet::new(), replies_fetched: HashSet::new(), avatar_tx, sas, call: None, typing: None })
+        Ok(Sdk { client, sync, timelines: HashMap::new(), live: None, dir, fetched: HashSet::new(), profiled: HashSet::new(), replies_fetched: HashSet::new(), avatar_tx, sas, call: None, typing: None, thread: None, thread_of: None, in_thread: false, thread_rows: Default::default(), listed: HashMap::new() })
     }
 
     /// Fetch + decode an avatar thumbnail once; the UI gets it through `avatar_tx`.
@@ -144,11 +154,12 @@ impl Sdk {
     }
 
     pub(crate) async fn timeline(&mut self, id: &OwnedRoomId) -> Option<Arc<Timeline>> {
+        if self.in_thread && let Some((_, _, t)) = &self.thread { return Some(t.clone()); }
         if let Some(t) = self.timelines.get(id) {
             return Some(t.clone());
         }
         let room: Room = self.client.get_room(id)?;
-        let t = Arc::new(room.timeline().await.ok()?);
+        let t = Arc::new(room.timeline_builder().with_focus(TimelineFocus::Live { hide_threaded_events: true }).build().await.ok()?);
         // Fetch some history when a room is first opened.
         let _ = t.paginate_backwards(20).await;
         self.timelines.insert(id.clone(), t.clone());
@@ -184,6 +195,7 @@ impl Sdk {
                 notifs: r.num_unread_notifications(),
                 marked: r.is_marked_unread(),
                 who: me.clone().into_iter().collect(),
+                threads: vec![],
                 members: r.joined_members_count(),
                 ts: ts.max(r.recency_stamp().map(u64::from).unwrap_or(0)),
             }
@@ -215,11 +227,31 @@ impl Sdk {
         out
     }
 
-    pub(crate) fn items(&mut self) -> Vec<Item> {
+    /// The room list's threads: each room's are listed (a request) when its activity or unread
+    /// count changes, and their unread state read from the event cache every time.
+    pub(crate) async fn threads(&mut self, rooms: &mut [RoomSummary]) {
+        let day = (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)).saturating_sub(86_400_000);
+        for r in rooms.iter_mut().filter(|r| r.section != Section::Invite) {
+            let Some(room) = self.client.get_room(&r.id) else { continue };
+            // ponytail: only rooms active in the last day or unread are asked, and only for their
+            // first page of threads; an older unread thread in a quiet, read room is missed.
+            if (r.ts >= day || r.unread > 0) && self.listed.get(&r.id) != Some(&(r.ts, r.unread)) {
+                self.listed.insert(r.id.clone(), (r.ts, r.unread));
+                let (cache, id, room) = (self.thread_rows.clone(), r.id.clone(), room.clone());
+                tokio::spawn(async move { let rows = list_threads(&room).await; cache.lock().unwrap().insert(id, rows); });
+            }
+            let mut rows = self.thread_rows.lock().unwrap().get(&r.id).cloned().unwrap_or_default();
+            thread_unread(&room, &mut rows).await;
+            rows.retain(|t| t.ts >= day || t.unread > 0);
+            r.threads = rows;
+        }
+    }
+
+    pub(crate) fn items(&mut self, thread: bool) -> Vec<Item> {
         use matrix_sdk::ruma::events::room::message::{MessageFormat, MessageType};
         use matrix_sdk_ui::timeline::{AnyOtherStateEventContentChange as S, MembershipChange as M, TimelineItemContent as C};
         let me = self.client.user_id().map(|u| u.to_owned());
-        let Some((items, _, tl)) = &self.live else { return vec![] };
+        let Some((items, _, tl)) = (if thread { &self.thread } else { &self.live }) else { return vec![] };
         let tl = tl.clone();
         let mut to_fetch: Vec<matrix_sdk::ruma::OwnedEventId> = Vec::new();
         let mut thumbs: Vec<(String, MediaSource, MediaFormat)> = Vec::new();
@@ -345,6 +377,7 @@ impl Sdk {
                 ts: e.timestamp().0.into(), own: e.is_own(), local: e.is_local_echo(),
                 edited: e.content().as_message().is_some_and(|m| m.is_edited()),
                 fresh: std::mem::take(&mut fresh),
+                thread: e.content().thread_summary().map(|s| s.num_replies),
                 // ponytail: receipts on events we do not show (unknown kinds) are not shown either.
                 receipts: {
                     let mut r: Vec<(u64, String)> = e.read_receipts().iter().filter(|(u, _)| Some(*u) != me.as_ref()).map(|(u, r)| (r.ts.map(|t| t.0.into()).unwrap_or(0), u.to_string())).collect();
@@ -368,8 +401,39 @@ impl Sdk {
     }
 
     pub(crate) fn push_items(&mut self, ui: &UiSender) {
-        let items = self.items();
+        let items = self.items(false);
         ui.send(move |m| { m.set_items(items); });
+    }
+
+    pub(crate) fn push_thread_items(&mut self, ui: &UiSender) {
+        let Some((_, root)) = self.thread_of.clone() else { return };
+        let items = self.items(true);
+        ui.send(move |m| if m.thread.as_ref().is_some_and(|t| t.root == root) { m.within(true, |m| m.set_items(items)); });
+    }
+}
+
+/// A room's threads, the most recently active first, named by their first message.
+pub(crate) async fn list_threads(room: &Room) -> Vec<ThreadRow> {
+    let service = matrix_sdk_ui::timeline::thread_list_service::ThreadListService::new(room.clone());
+    // ponytail: the first page only; page on (and keep the service, which follows new replies) for rooms with more.
+    if let Err(e) = service.paginate().await { eprintln!("maser: threads: {e:?}"); }
+    service.items().into_iter().map(|t| ThreadRow {
+        root: t.root_event.event_id.to_string(),
+        name: t.root_event.content.as_ref().and_then(|c| c.as_message()).map(|m| m.body().lines().next().unwrap_or("").chars().take(80).collect::<String>()).filter(|s| !s.is_empty()).unwrap_or_else(|| "Thread".to_owned()),
+        replies: t.num_replies,
+        ts: t.latest_event.as_ref().unwrap_or(&t.root_event).timestamp.0.into(),
+        unread: 0,
+        notifs: 0,
+    }).collect()
+}
+
+/// How much of each thread we have not read, as the event cache counts it.
+pub(crate) async fn thread_unread(room: &Room, rows: &mut [ThreadRow]) {
+    for t in rows {
+        if let Ok(root) = matrix_sdk::ruma::EventId::parse(&t.root) && let Ok((cache, _)) = room.client().event_cache().thread(room.room_id(), &root).await {
+            t.unread = cache.num_unread_messages().await.unwrap_or(0);
+            t.notifs = cache.num_unread_notifications().await.unwrap_or(0);
+        }
     }
 }
 

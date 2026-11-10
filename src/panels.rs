@@ -32,6 +32,7 @@ impl Maser {
                 "volume-off" => include_bytes!("../assets/icons/volume-off-solid.png"),
                 "explore" => include_bytes!("../assets/icons/explore.png"),
                 "settings" => include_bytes!("../assets/icons/settings.png"),
+                "threads" => include_bytes!("../assets/icons/threads.png"),
                 "user-add" => include_bytes!("../assets/icons/user-add.png"),
                 "document" => include_bytes!("../assets/icons/document.png"),
                 "download" => include_bytes!("../assets/icons/download.png"),
@@ -143,6 +144,46 @@ impl Maser {
         let right = egui::Panel::right("right").default_size(self.layout.right.unwrap_or(260.0)).min_size(160.0).max_size(right_max).show(ui, |ui| {
             match self.panel.clone() {
                 Panel::None => {}
+                Panel::Threads => {
+                    Self::header(ui, |ui| {
+                        ui.label(bold("Threads"));
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| if self.icon_button(ui, "close").clicked() { self.panel = Panel::None; });
+                    });
+                    ui.add_space(8.0);
+                    match self.threads.clone() {
+                        None => { ui.spinner(); }
+                        Some(rows) if rows.is_empty() => { ui.label(RichText::new("No threads in this room yet. Start one from a message's menu.").color(c(TEXT_SECONDARY))); }
+                        Some(rows) => { egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| for t in &rows {
+                            let row = ui.scope_builder(egui::UiBuilder::new().sense(Sense::click()), |ui| ui.horizontal(|ui| {
+                                ui.set_width(ui.available_width());
+                                ui.vertical(|ui| {
+                                    ui.set_max_width(ui.available_width() - 32.0);
+                                    let name = if t.unread > 0 { bold(&t.name) } else { RichText::new(&t.name) };
+                                    ui.add(Label::new(name.size(14.0)).truncate().selectable(false));
+                                    let what = format!("{} {} · {}", t.replies, if t.replies == 1 { "reply" } else { "replies" }, brief(t.ts));
+                                    ui.add(Label::new(RichText::new(what).size(11.0).color(c(TEXT_SECONDARY))).truncate().selectable(false));
+                                });
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| thread_badge(ui, t));
+                            })).response.on_hover_cursor(egui::CursorIcon::PointingHand);
+                            if row.clicked() { self.open_thread(t.root.clone()); }
+                            ui.add_space(8.0);
+                        }); }
+                    }
+                }
+                Panel::Thread => {
+                    let back = self.thread.as_ref().map_or(Panel::None, |t| t.back.clone());
+                    let bottom = Self::header(ui, |ui| {
+                        // Back to what the panel showed before the thread, when it showed anything.
+                        if back != Panel::None && self.icon_button(ui, "back").clicked() { self.close_thread(back.clone()); }
+                        ui.label(bold("Thread"));
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| if self.icon_button(ui, "close").clicked() { self.close_thread(Panel::None); });
+                    });
+                    self.within(true, |m| {
+                        m.hairline = bottom;
+                        m.composer(ui);
+                        egui::CentralPanel::default().show(ui, |ui| m.timeline(ui));
+                    });
+                }
                 Panel::Member(m) => {
                     Self::header(ui, |ui| {
                         if self.icon_button(ui, "back").clicked() { self.panel = Panel::Members; }
@@ -276,13 +317,28 @@ impl Maser {
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if self.icon_button(ui, "members").clicked() && let Some(id) = self.selected.clone() {
-                        self.panel = if self.panel == Panel::None { self.send(Cmd::Members(id)); Panel::Members } else { Panel::None };
+                        self.panel = if self.panel == Panel::Members { Panel::None } else { self.send(Cmd::Members(id)); Panel::Members };
                     }
+                    if room.is_some() && self.icon_button(ui, "threads").on_hover_text("Threads").clicked() { self.toggle_threads(); }
                     if room.is_some() && self.call.as_ref().is_none_or(|c| c.ended) && self.icon_button(ui, "video-call").clicked() && let Some(id) = self.selected.clone() { self.call(id); }
                     if room.is_some() && self.icon_button(ui, "settings").on_hover_text("Room settings").clicked() { self.room_settings(); }
                 });
         }));
         self.call_bar(ui);
         egui::CentralPanel::default().show(ui, |ui| self.timeline(ui));
+    }
+}
+
+/// A thread's missed notifications (a green count) or, merely unread, a grey dot. In a
+/// right-to-left layout: it takes its place at the right.
+pub(crate) fn thread_badge(ui: &mut egui::Ui, t: &ThreadRow) {
+    if t.notifs > 0 {
+        let count = ui.painter().layout_no_wrap(t.notifs.to_string(), FontId::proportional(10.0), Color32::WHITE);
+        let (b, _) = ui.allocate_exact_size(Vec2::new((count.size().x + 8.0).max(16.0), 16.0), Sense::hover());
+        ui.painter().rect_filled(b, 8.0, c(ACCENT));
+        ui.painter().galley(b.center() - count.size() / 2.0, count, Color32::PLACEHOLDER);
+    } else if t.unread > 0 {
+        let (b, _) = ui.allocate_exact_size(Vec2::new(16.0, 16.0), Sense::hover());
+        ui.painter().circle_filled(b.center(), 3.5, c(TEXT_SECONDARY));
     }
 }

@@ -272,6 +272,28 @@ impl Maser {
         if resp.secondary_clicked() || (invite && resp.clicked()) { self.room_menu = resp.interact_pointer_pos().map(|p| (r.id.clone(), p)); }
         else if resp.clicked() { self.open(r.id.clone()); }
         ui.add_space(8.0);
+        // Its threads, as a one-deep tree hanging off the avatar: a line of preview each.
+        let gap = std::mem::replace(&mut ui.spacing_mut().item_spacing.y, 0.0);
+        let line = Stroke::new(1.0, c(BORDER));
+        for (k, t) in r.threads.iter().enumerate() {
+            let (rect, row) = ui.allocate_exact_size(Vec2::new(ui.available_width() - 8.0, THREAD_ROW), Sense::click());
+            let open = sel && self.panel == Panel::Thread && self.thread.as_ref().is_some_and(|x| x.root == t.root);
+            let text = rect.with_min_x(rect.left() + 40.0);
+            if open || row.hovered() { ui.painter().rect_filled(text.expand2(Vec2::new(4.0, 0.0)), 4.0, if open { c(SELECTED) } else { Color32::from_white_alpha(8) }); }
+            // The trunk comes down from the avatar (through the gap under the room, for the first) and stops at the last branch.
+            let (x, y) = (rect.left() + 20.0, rect.center().y);
+            ui.painter().vline(x, (rect.top() - if k == 0 { 8.0 } else { 0.0 })..=(if k + 1 == r.threads.len() { y } else { rect.bottom() }), line);
+            ui.painter().hline(x..=(x + 14.0), y, line);
+            let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(text).layout(Layout::right_to_left(Align::Center)));
+            crate::panels::thread_badge(&mut inner, t);
+            let colour = if t.unread > 0 { inner.visuals().text_color() } else { c(TEXT_SECONDARY) };
+            let mut job = plain_job(&t.name, 12.0, colour);
+            if t.unread > 0 { for s in &mut job.sections { s.format.font_id.family = bold_family(); } }
+            inner.with_layout(Layout::left_to_right(Align::Center), |ui| ui.add(Label::new(job).truncate().selectable(false)));
+            if row.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() { self.open(r.id.clone()); self.open_thread(t.root.clone()); }
+        }
+        if !r.threads.is_empty() { ui.add_space(8.0); }
+        ui.spacing_mut().item_spacing.y = gap;
     }
 
     /// The menu opened by right-clicking a room (or clicking an invitation). Called before the
@@ -301,3 +323,6 @@ impl Maser {
         if !open { self.room_menu = None; }
     }
 }
+
+/// A thread under its room in the list: as high as a line of the room's preview.
+const THREAD_ROW: f32 = 20.0;

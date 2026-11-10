@@ -23,6 +23,7 @@ impl Maser {
                 });
                 ui.separator();
                 if ui.button("Reply").clicked() { self.start_reply(&i); }
+                if !self.in_thread && ui.button("Reply in thread").clicked() { self.open_thread(id.clone()); }
                 if i.editable && ui.button("Edit").clicked() { self.start_edit(&i); }
                 if ui.button("Copy link").clicked() { self.send(Cmd::Link(room.clone(), id.clone())); }
                 if ui.button("View source").clicked() { self.view_source(room.clone(), id.clone()); }

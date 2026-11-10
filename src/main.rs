@@ -59,7 +59,7 @@ use url::Url;
 use matrix_sdk_ui::{
     eyeball_im::{Vector, VectorDiff},
     sync_service::SyncService,
-    timeline::{RoomExt, Timeline, TimelineDetails, TimelineEventItemId, TimelineItem},
+    timeline::{RoomExt, Timeline, TimelineDetails, TimelineEventItemId, TimelineFocus, TimelineItem},
 };
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
@@ -86,6 +86,21 @@ struct RoomSummary {
     marked: bool,
     /// Which of our accounts are in it.
     who: Vec<OwnedUserId>,
+    /// Its threads worth a row under it: active in the last day, or with something unread.
+    threads: Vec<ThreadRow>,
+}
+
+/// A thread, as the room list and the thread index show it: named by its first message.
+#[derive(Clone, PartialEq)]
+struct ThreadRow {
+    /// The event the thread hangs off.
+    root: String,
+    name: String,
+    replies: u32,
+    /// When it was last replied to.
+    ts: u64,
+    unread: u64,
+    notifs: u64,
 }
 
 /// One of the accounts we are logged in as.
@@ -139,7 +154,44 @@ enum Panel {
     None,
     Members,
     Member(Member),
+    /// Every thread in the room.
+    Threads,
+    /// One thread (`Maser::thread`): its timeline and composer.
+    Thread,
 }
+
+/// What a timeline and its composer keep between frames. The room's lives in `Maser`'s own
+/// fields; an open thread's is swapped into them while the thread is drawn or updated
+/// (`Maser::within`), so both are drawn by the same code.
+#[derive(Default)]
+struct View {
+    items: Vec<Item>,
+    shown: usize,
+    pad: f32,
+    last: Option<(f32, Option<String>)>,
+    last_off: f32,
+    anchor: Option<f32>,
+    set_offset: Option<f32>,
+    paginating: bool,
+    at_start: bool,
+    rescroll: u8,
+    goto: Option<Goto>,
+    flash: Option<(String, f64)>,
+    marker: Option<(String, f64)>,
+    marker_done: bool,
+    typing: Vec<String>,
+    typing_hole: bool,
+    draft: String,
+    compose: Compose,
+    focus_composer: bool,
+    menu: Option<(String, egui::Pos2)>,
+    removing: Option<String>,
+    hairline: f32,
+}
+
+/// The thread open in the right panel: its root event, what the panel showed before (the
+/// back button returns there) and its timeline's state.
+struct Thread { root: String, back: Panel, view: View }
 
 /// `~/.maser/layout`: window rect, panel widths and the right panel's contents, so a relaunch
 /// draws the same skeleton before the SDK has anything to put in it.
@@ -215,6 +267,8 @@ struct Item {
     fresh: bool,
     /// Who else has read up to here, most recent first.
     receipts: Vec<String>,
+    /// The root of a thread: how many replies it has.
+    thread: Option<u32>,
 }
 
 impl Item {
@@ -314,6 +368,12 @@ enum Cmd {
     /// Does this homeserver advertise OAuth 2.0 (native OIDC) login? Hides the password form.
     Probe { hs: String },
     Open(OwnedRoomId),
+    /// The wrapped command is about the open thread's timeline, not the room's.
+    InThread(Box<Cmd>),
+    /// Follow a thread of the room (its root event), or none any more.
+    OpenThread(OwnedRoomId, Option<String>),
+    /// List the room's threads.
+    Threads(OwnedRoomId),
     /// Send a text message, as a reply when an event id is given.
     Send(OwnedRoomId, String, Option<String>),
     /// Replace a message of ours (timeline item id) with new text.
@@ -528,6 +588,12 @@ struct Maser {
     topic: Option<(String, Option<String>)>,
     topic_open: bool,
     panel: Panel,
+    /// The open thread, whether its view is the one swapped in right now, the open room's
+    /// threads (None: loading) and a room to open once the swap is undone.
+    thread: Option<Thread>,
+    in_thread: bool,
+    threads: Option<Vec<ThreadRow>>,
+    pending_open: Option<OwnedRoomId>,
     /// Joined members of the open room, sorted by id; rows resolve profiles as they show.
     members: Vec<Member>,
     /// How many of the newest timeline items are rendered; grows as the user scrolls up.

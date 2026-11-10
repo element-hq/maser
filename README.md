@@ -244,6 +244,39 @@ dropdown for which account acts. The verify modal names the account it is for. C
 toggles persist in `~/.maser/layout`. Hooks: `account:<n>` (open its menu), `acctoggle:<n>`,
 `swatch:<n>:<m>`, `as:<n>`, `login:<user>:<pass>`, `addaccount`, `dialogas:<n>`, `later`.
 
+Threads: the client runs with the SDK's threading support on, so thread replies stay out
+of the room's timeline (the root shows "N replies in thread"). The header's thread button
+lists the room's threads in the right panel (first page of `/threads`); a message's menu
+has "Reply in thread". An open thread is a second live timeline (`TimelineFocus::Thread`)
+drawn in the right panel by the same timeline and composer code: its state (`View`) is
+swapped into the app's own fields while it is drawn or updated (`Maser::within`), and its
+commands travel wrapped in `Cmd::InThread`. The panel has a back button (to what it showed
+before, if anything) and a close button. Threads active in the last day or with unread
+messages hang under their room in the room list as one-line rows on a drawn tree, named by
+their first message, bold with a dot or count when unread (the event cache's per-thread
+counts). Not yet: attachments and locations into a thread, typing in a thread, threads past
+the first page. Hooks: `threads`, `thread:<n>`, `startthread`, `threadsay:<text>`,
+`threadback`, `threadclose`.
+
+Timeline extras: who is typing shows under the newest message (its space is kept once they
+stop, until the timeline next changes) and our typing is sent; where we had read up to is
+a green line that fades after 5 s; other people's read receipts are small overlapping faces
+at the right (over four: the three most recent and "+N"). HTML messages render as blocks
+(paragraphs, quotes behind a bar, lists, code), Matrix links in them as pills. View source
+shows the decrypted and the encrypted form.
+
+Composer: multiline (Shift-Enter for a line break), sent as Markdown rendered to HTML. A
+file to send is previewed in a modal (up to 800x600, a video by its poster) with a caption.
+
+Members: a row opens the member's info: avatar (up to 256 px), power level (a dropdown
+of Owner/Admin/Mod/User/Custom, options beyond our own power disabled), Message (DM),
+and Remove/Ban (a modal asks the reason) when we may. Invite sits right of the filter.
+Hooks: `member:<id prefix>`, `level:<n>`, `kick`, `ban`.
+
+Cmd/Ctrl-[ and ] step back and forth through the rooms viewed (hooks `back`, `forward`).
+The video scrubber seeks exactly; with it focused the arrow keys step a frame (hooks
+`vseek:<secs>`, `vstep:<frames>`).
+
 Video (`video.rs`): sending one attaches a poster frame, size and length (Quick Look and
 Spotlight, so macOS only); clicking one in the timeline downloads it and plays it in place
 (AVPlayer, frames pulled into a texture) with play/pause, time, seek and mute. Other platforms
