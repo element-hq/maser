@@ -321,8 +321,14 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                         }
                         s.live = Some((items, Box::pin(stream), tl.clone()));
                         // Paginated events only get sender names/avatars once the member list is known.
+                        // And opening it reads what is already there (later arrivals are read as they come).
                         let tl = tl.clone();
-                        tokio::spawn(async move { tl.fetch_members().await });
+                        tokio::spawn(async move {
+                            use matrix_sdk::ruma::api::client::receipt::create_receipt::v3::ReceiptType;
+                            let _ = tl.mark_as_read(ReceiptType::Read).await;
+                            let _ = tl.mark_as_read(ReceiptType::FullyRead).await;
+                            tl.fetch_members().await
+                        });
                     }
                     if let Some(room) = s.client.get_room(&id) {
                         let topic = room_topic(&room).await;
