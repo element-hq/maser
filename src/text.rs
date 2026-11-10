@@ -460,20 +460,43 @@ fn emoji_only_lines() {
 
 pub(crate) fn emoji_family() -> egui::FontFamily { egui::FontFamily::Name("emoji".into()) }
 
-/// `job.append`, but emoji-presentation sequences (`X\u{FE0F}`) go to the "emoji" family so the
-/// colour font wins over Inter's text glyph for ❤️ ☺️ ✈️. egui picks the first font with a glyph
-/// and ignores the variation selector; the emoji font can't simply go first because Apple Color
-/// Emoji also claims space, digits, # and *.
+/// `job.append`, but emoji sequences (`X\u{FE0F}`, and those joined by ZWJ like 🤸‍♂️) go whole to
+/// the "emoji" family: the colour font then wins over Inter's text glyph for ❤️ ☺️ ✈️, and a joined
+/// sequence stays in one section, which is as far as shaping (its single glyph) reaches. egui
+/// picks the first font with a glyph and ignores the variation selector; the emoji font can't
+/// simply go first because Apple Color Emoji also claims space, digits, # and *.
 pub(crate) fn append(job: &mut LayoutJob, text: &str, f: &TextFormat) {
-    let mut rest = text;
-    while let Some(i) = rest.find('\u{FE0F}') {
-        let start = rest[..i].char_indices().next_back().map_or(i, |(j, _)| j);
-        let end = i + '\u{FE0F}'.len_utf8();
-        if start > 0 { job.append(&rest[..start], 0.0, f.clone()); }
-        job.append(&rest[start..end], 0.0, TextFormat { font_id: FontId::new(f.font_id.size, emoji_family()), ..f.clone() });
-        rest = &rest[end..];
+    const ZWJ: char = '\u{200D}';
+    const VS16: char = '\u{FE0F}';
+    // A char that belongs with the one before it: a joiner, the selector, a skin tone.
+    let trails = |c: char| c == ZWJ || c == VS16 || ('\u{1F3FB}'..='\u{1F3FF}').contains(&c);
+    let emoji = TextFormat { font_id: FontId::new(f.font_id.size, emoji_family()), ..f.clone() };
+    let chars: Vec<(usize, char)> = text.char_indices().collect();
+    let (mut plain_from, mut n) = (0, 0);
+    while n < chars.len() {
+        // The cluster starting here: this char, what trails it, and whatever a ZWJ joins on.
+        let mut m = n + 1;
+        while m < chars.len() && (trails(chars[m].1) || chars[m - 1].1 == ZWJ) { m += 1; }
+        if chars[n..m].iter().any(|(_, c)| *c == ZWJ || *c == VS16) && !trails(chars[n].1) {
+            let (a, b) = (chars[n].0, chars.get(m).map_or(text.len(), |c| c.0));
+            if a > plain_from { job.append(&text[plain_from..a], 0.0, f.clone()); }
+            job.append(&text[a..b], 0.0, emoji.clone());
+            plain_from = b;
+        }
+        n = m;
     }
-    if !rest.is_empty() { job.append(rest, 0.0, f.clone()); }
+    if plain_from < text.len() { job.append(&text[plain_from..], 0.0, f.clone()); }
+}
+
+#[test]
+fn append_keeps_joined_emoji_whole() {
+    let f = TextFormat::default();
+    let mut job = LayoutJob::default();
+    append(&mut job, "a 🤸\u{200D}♂\u{FE0F} b ❤\u{FE0F}", &f);
+    assert_eq!(job.sections.len(), 4);
+    assert_eq!(job.text, "a 🤸\u{200D}♂\u{FE0F} b ❤\u{FE0F}");
+    assert!(job.sections[1].format.font_id.family == emoji_family() && job.sections[3].format.font_id.family == emoji_family());
+    assert!(job.sections[0].format.font_id.family != emoji_family());
 }
 
 /// A Matrix HTML body as one egui text layout: ruma-html parses and sanitises it (spec
