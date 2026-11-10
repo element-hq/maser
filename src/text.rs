@@ -216,6 +216,32 @@ pub(crate) fn plain_job(text: &str, size: f32, colour: Color32) -> LayoutJob {
     job
 }
 
+/// `plain_job` with each of `marked`'s words highlighted wherever the text has it.
+/// ponytail: ASCII case folding, whole query words; a hit the index found by stemming ("run" for "running") is not lit.
+pub(crate) fn marked_job(text: &str, marked: &str, size: f32, colour: Color32) -> LayoutJob {
+    let plain = TextFormat { font_id: FontId::proportional(size), color: colour, ..Default::default() };
+    let lit = TextFormat { background: Color32::from_rgba_unmultiplied(255, 196, 0, 96), ..plain.clone() };
+    let (lower, words) = (text.to_ascii_lowercase(), marked.to_ascii_lowercase());
+    let words: Vec<&str> = words.split_whitespace().collect();
+    let (mut job, mut at) = (LayoutJob::default(), 0);
+    // The earliest word from here on, the longest of those that start there.
+    while let Some((i, w)) = words.iter().filter_map(|w| lower[at..].find(w).map(|i| (at + i, *w))).min_by_key(|(i, w)| (*i, usize::MAX - w.len())) {
+        append(&mut job, &text[at..i], &plain);
+        append(&mut job, &text[i..i + w.len()], &lit);
+        at = i + w.len();
+    }
+    append(&mut job, &text[at..], &plain);
+    job
+}
+
+#[test]
+fn marked_job_lights_each_word() {
+    let job = marked_job("Hello there, HELLO", "hello the", 13.0, Color32::WHITE);
+    // "Hello", "the" and "HELLO" (the longer word wins where two start together).
+    assert_eq!(job.sections.iter().filter(|s| s.format.background != Color32::TRANSPARENT).count(), 3);
+    assert_eq!(job.text, "Hello there, HELLO");
+}
+
 /// Room ahead of a pill's label: 2 px, the 16 px avatar, 4 px.
 pub(crate) const PILL_LEAD: f32 = 22.0;
 

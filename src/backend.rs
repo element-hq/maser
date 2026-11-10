@@ -397,14 +397,32 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                             Some(None) => vec![],
                             None => Box::pin(client.search_messages(q).build_events()).next().await.and_then(|p| p.ok()).unwrap_or_default(),
                         };
+                        // Each with the message before and the one after it, where the room's cache holds them.
+                        // ponytail: neighbours come from what is cached, so a hit deep in unloaded history shows alone; fetch /context if that matters.
                         let mut hits = vec![];
+                        let mut cached: HashMap<OwnedRoomId, Vec<matrix_sdk::deserialized_responses::TimelineEvent>> = HashMap::new();
                         for (room, e) in found {
                             let Some(r) = client.get_room(&room) else { continue };
-                            let raw = e.raw();
-                            let (Some(id), Some(sender)) = (e.event_id(), raw.get_field::<OwnedUserId>("sender").ok().flatten()) else { continue };
-                            let body = raw.get_field::<serde_json::Value>("content").ok().flatten().and_then(|c| Some(strip_reply_fallback(c.get("body")?.as_str()?))).unwrap_or_default();
-                            let who = match r.get_member_no_sync(&sender).await { Ok(Some(m)) => m.name().to_owned(), _ => sender.localpart().to_owned() };
-                            hits.push(SearchHit { room_name: r.cached_display_name().map(|n| n.to_string()).unwrap_or_else(|| room.to_string()), room, id: id.to_string(), who, body, ts: raw.get_field::<u64>("origin_server_ts").ok().flatten().unwrap_or(0) });
+                            if !cached.contains_key(&room) {
+                                let events = match r.event_cache().await { Ok((cache, _drop)) => cache.events().await.unwrap_or_default(), Err(_) => vec![] };
+                                cached.insert(room.clone(), events);
+                            }
+                            let said = async |e: &matrix_sdk::deserialized_responses::TimelineEvent| {
+                                let raw = e.raw();
+                                if raw.get_field::<String>("type").ok().flatten().as_deref() != Some("m.room.message") { return None }
+                                let sender = raw.get_field::<OwnedUserId>("sender").ok().flatten()?;
+                                let body: String = raw.get_field::<serde_json::Value>("content").ok().flatten().and_then(|c| Some(strip_reply_fallback(c.get("body")?.as_str()?).chars().take(600).collect()))?;
+                                let m = r.get_member_no_sync(&sender).await.ok().flatten();
+                                Some(Said { who: m.as_ref().map_or_else(|| sender.localpart().to_owned(), |m| m.name().to_owned()), avatar: m.as_ref().and_then(|m| m.avatar_url().map(|u| u.to_owned())), id: sender.to_string(), body, ts: raw.get_field::<u64>("origin_server_ts").ok().flatten().unwrap_or(0) })
+                            };
+                            let (Some(id), Some(hit)) = (e.event_id(), said(&e).await) else { continue };
+                            let (mut before, mut after) = (None, None);
+                            let events = &cached[&room];
+                            if let Some(at) = events.iter().position(|x| x.event_id().as_deref() == Some(&*id)) {
+                                for x in events[..at].iter().rev() { before = said(x).await; if before.is_some() { break } }
+                                for x in &events[at + 1..] { after = said(x).await; if after.is_some() { break } }
+                            }
+                            hits.push(SearchHit { room_name: r.cached_display_name().map(|n| n.to_string()).unwrap_or_else(|| room.to_string()), room, id: id.to_string(), hit, before, after });
                         }
                         ui.send(move |m| if let Some(s) = &mut m.search && s.seq == seq { (s.hits, s.busy) = (hits, false); });
                     });
