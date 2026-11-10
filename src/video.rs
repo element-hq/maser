@@ -8,7 +8,7 @@ use super::*;
 /// (None until then), and the texture its frames go to.
 pub(crate) struct Playing {
     pub(crate) key: String,
-    player: Option<Player>,
+    pub(crate) player: Option<Player>,
     tex: Option<egui::TextureHandle>,
     muted: bool,
 }
@@ -100,7 +100,10 @@ mod imp {
         pub(crate) fn pause(&self) { unsafe { let _: () = msg_send![&*self.player, pause]; } }
         pub(crate) fn playing(&self) -> bool { let rate: f32 = unsafe { msg_send![&*self.player, rate] }; rate != 0.0 }
         pub(crate) fn set_muted(&self, muted: bool) { unsafe { let _: () = msg_send![&*self.player, setMuted: muted]; } }
-        pub(crate) fn seek(&self, secs: f64) { unsafe { let _: () = msg_send![&*self.player, seekToTime: CMTimeMakeWithSeconds(secs, 600)]; } }
+        /// To the exact time (no tolerance: the default lands on a nearby keyframe, so scrubbing jumps).
+        pub(crate) fn seek(&self, secs: f64) { unsafe { let zero = CMTimeMakeWithSeconds(0.0, 600); let _: () = msg_send![&*self.player, seekToTime: CMTimeMakeWithSeconds(secs, 600), toleranceBefore: zero, toleranceAfter: zero]; } }
+        /// Forward (or back) by whole frames.
+        pub(crate) fn step(&self, frames: isize) { unsafe { let _: () = msg_send![&*self.item, stepByCount: frames]; } }
         /// Seconds in.
         pub(crate) fn position(&self) -> f64 { unsafe { let t: CMTime = msg_send![&*self.player, currentTime]; CMTimeGetSeconds(t) }.max(0.0) }
         /// Length in seconds; 0 until the file's is known.
@@ -121,6 +124,7 @@ mod imp {
         pub(crate) fn playing(&self) -> bool { false }
         pub(crate) fn set_muted(&self, _: bool) {}
         pub(crate) fn seek(&self, _: f64) {}
+        pub(crate) fn step(&self, _: isize) {}
         pub(crate) fn position(&self) -> f64 { 0.0 }
         pub(crate) fn duration(&self) -> f64 { 0.0 }
     }
@@ -164,7 +168,10 @@ impl Maser {
             paint.image(t.id(), Rect::from_center_size(rect.center(), t.size_vec2() * k), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
         }
         let (pos, dur, playing) = (p.position(), p.duration(), p.playing());
-        if playing { ui.ctx().request_repaint(); } else if v.tex.is_none() { ui.ctx().request_repaint_after(Duration::from_millis(50)); }
+        // Paused: the frame a scrub or step lands on arrives a little after it was asked for.
+        let poke = egui::Id::unique("video poke");
+        let poked = ui.ctx().data(|d| d.get_temp::<f64>(poke)).is_some_and(|at| t() - at < 0.5);
+        if playing || poked { ui.ctx().request_repaint(); } else if v.tex.is_none() { ui.ctx().request_repaint_after(Duration::from_millis(50)); }
         let mut toggle = resp.clicked();
         if !playing || ui.rect_contains_pointer(rect) {
             let bar = Rect::from_min_max(pos2(rect.left(), rect.bottom() - 36.0), rect.max);
@@ -184,9 +191,19 @@ impl Maser {
                 let at = track.left() + track.width() * if dur > 0.0 { (pos / dur).clamp(0.0, 1.0) as f32 } else { 0.0 };
                 paint.rect_filled(track, 2.0, Color32::from_white_alpha(70));
                 paint.rect_filled(track.with_max_x(at), 2.0, c(ACCENT));
-                paint.circle_filled(pos2(at, track.center().y), 6.0, Color32::WHITE);
                 let seek = ui.interact(track.expand2(Vec2::new(6.0, 12.0)), egui::Id::unique(("video", "seek")), Sense::click_and_drag()).on_hover_cursor(egui::CursorIcon::PointingHand);
-                if (seek.clicked() || seek.dragged()) && dur > 0.0 && let Some(pt) = seek.interact_pointer_pos() { p.seek(((pt.x - track.left()) / track.width()).clamp(0.0, 1.0) as f64 * dur); ui.ctx().request_repaint(); }
+                paint.circle_filled(pos2(at, track.center().y), if seek.has_focus() { 8.0 } else { 6.0 }, Color32::WHITE);
+                if (seek.is_pointer_button_down_on() || seek.dragged()) && dur > 0.0 && let Some(pt) = seek.interact_pointer_pos() {
+                    seek.request_focus();
+                    p.seek(((pt.x - track.left()) / track.width()).clamp(0.0, 1.0) as f64 * dur);
+                    ui.ctx().data_mut(|d| d.insert_temp(poke, t())); ui.ctx().request_repaint();
+                }
+                // Once picked, the scrubber steps a frame at a time with the arrow keys (which then do not move focus).
+                if seek.has_focus() {
+                    ui.memory_mut(|m| m.set_focus_lock_filter(seek.id, egui::EventFilter { horizontal_arrows: true, ..Default::default() }));
+                    let by = ui.input_mut(|i| i.count_and_consume_key(egui::Modifiers::NONE, egui::Key::ArrowRight) as isize - i.count_and_consume_key(egui::Modifiers::NONE, egui::Key::ArrowLeft) as isize);
+                    if by != 0 { p.pause(); p.step(by); ui.ctx().data_mut(|d| d.insert_temp(poke, t())); ui.ctx().request_repaint(); }
+                }
             }
         }
         if toggle {

@@ -222,6 +222,8 @@ impl eframe::App for Maser {
                     Some(("loc", ll)) => if let Some(id) = self.selected.clone() && let Some((lat, lon)) = ll.split_once(',') { self.send(Cmd::Location(id, lat.parse().unwrap_or(0.0), lon.parse().unwrap_or(0.0))); },
                     None if k == "pick" => self.pick(51.5074, -0.1278),
                     // play: starts the newest video in the timeline (as clicking it, but muted).
+                    // vseek:<secs> scrubs the playing video (pausing it); vstep:<frames> steps it.
+                    Some((op @ ("vseek" | "vstep"), n)) => if let Some(p) = self.video.as_ref().and_then(|v| v.player.as_ref()) { p.pause(); if op == "vseek" { p.seek(n.parse().unwrap_or(0.0)); } else { p.step(n.parse().unwrap_or(1)); } ctx.data_mut(|d| d.insert_temp(egui::Id::unique("video poke"), t())); },
                     None if k == "play" => if let Some(m) = self.items.iter().rev().find_map(|i| match &i.kind { Kind::Msg { media: Some(m), .. } if m.video => Some(m.clone()), _ => None }) { self.play_video(&m, true); },
                     None if k == "call" => if let Some(id) = self.selected.clone() { self.call(id); },
                     None if k == "hangup" => self.send(Cmd::Hangup),

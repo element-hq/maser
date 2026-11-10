@@ -203,12 +203,15 @@ impl Maser {
                         ui.label(bold(format!("Members ({})", self.members.len())));
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             if self.icon_button(ui, "close").clicked() { self.panel = Panel::None; }
-                            if self.icon_button(ui, "user-add").on_hover_text("Invite people").clicked() && let Some(room) = self.selected.clone() { self.show_dialog(Dialog::Invite(room, Picker::default())); }
                         });
                     });
                     let room = self.selected.clone();
                     ui.add_space(8.0);
-                    ui.add(TextEdit::singleline(&mut self.member_filter).margin(egui::Margin::symmetric(8, 6)).hint_text("Filter members").desired_width(f32::INFINITY));
+                    // The filter, with inviting people to its right.
+                    ui.horizontal(|ui| ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if self.icon_button(ui, "user-add").on_hover_text("Invite people").clicked() && let Some(room) = self.selected.clone() { self.show_dialog(Dialog::Invite(room, Picker::default())); }
+                        ui.add(TextEdit::singleline(&mut self.member_filter).margin(egui::Margin::symmetric(8, 6)).hint_text("Filter members").desired_width(ui.available_width()));
+                    }));
                     ui.add_space(4.0);
                     // ponytail: linear scan of ids + names per frame; index it if 7k members ever show up slow.
                     let q = self.member_filter.to_lowercase();
