@@ -80,7 +80,11 @@ impl Maser {
                 let hint = if matches!(self.compose, Compose::Reply(..)) { "Reply…" } else { "Message…" };
                 // With several accounts: who we are talking as here, at the far left.
                 let me = self.acting.clone().filter(|_| enabled && self.accounts.len() > 1).and_then(|u| self.accounts.iter().find(|a| a.user == u).cloned());
-                let edit = ui.add_enabled(enabled, TextEdit::singleline(&mut self.draft).margin(egui::Margin::symmetric(8, 6)).hint_text(hint).desired_width(ui.available_width() - if me.is_some() { 44.0 } else { 0.0 }));
+                // Enter sends; Shift-Enter is a line break (what Enter is to a multiline edit).
+                // ponytail: the input grows with its lines without limit; scroll it past a dozen if essays get pasted.
+                let input = egui::Id::unique("composer input");
+                let send = enabled && ui.memory(|m| m.has_focus(input)) && ui.input_mut(|i| !i.modifiers.shift && i.consume_key(i.modifiers, egui::Key::Enter));
+                let edit = ui.add_enabled(enabled, TextEdit::multiline(&mut self.draft).id(input).desired_rows(1).margin(egui::Margin::symmetric(8, 6)).hint_text(hint).desired_width(ui.available_width() - if me.is_some() { 44.0 } else { 0.0 }));
                 if let Some(a) = me {
                     let who = self.selected.as_ref().and_then(|id| self.rooms.iter().find(|r| &r.id == id)).map(|r| r.who.clone()).filter(|w| !w.is_empty()).unwrap_or_else(|| vec![a.user.clone()]);
                     // The account talking left the list (toggled off, logged out): another of the room's takes over.
@@ -95,10 +99,7 @@ impl Maser {
                     }
                 }
                 if std::mem::take(&mut self.focus_composer) { edit.request_focus(); }
-                if edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                    self.send_draft();
-                    edit.request_focus();
-                }
+                if send { self.send_draft(); }
             }));
             ui.add_space(6.0);
         });
