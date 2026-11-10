@@ -7,7 +7,7 @@ impl Maser {
         Maser {
             tx, rx, logged_in: false, restoring: data_dir().join("session.json").exists(),
             restore_room: std::fs::read_to_string(data_dir().join("last_room")).ok().and_then(|s| s.trim().parse().ok()), layout: Persisted::default(), seen: Persisted::default(), layout_dirty: None, probed: None, verified: None, verify: Verify::Idle, recovery_key: String::new(), verify_later: false, typing: vec![], typing_hole: false, marker: None, marker_done: false, uploading: None, power: None, power_asked: String::new(), custom_level: None, moderate: None, verify_as: None, unverified: HashSet::new(), accounts: vec![], acting: None, adding: false, logging_out: None, rail_cache: None, files_asked: None, powers: Default::default(), panel_stack: vec![], panel_was: Panel::None, panel_back: false, hairline: 0.0, hs: std::env::var("MASER_HS").unwrap_or_default(), status: String::new(), user: String::new(), pass: String::new(),
-            rooms: vec![], selected: None, trail: (vec![], 0), items: vec![], draft: String::new(), draft_pills: vec![], compose: Compose::New, edit: None, focus_composer: false, menu: None, removing: None, history: None, search: None, source: None, spaces: vec![], space: None, space_filter: String::new(), space_open: false, room_menu: None, video: None, dialog: None, dialog_as: None, dialog_busy: false, dialog_err: None, goto: None, flash: None, can_redact: false, images: HashMap::new(), textures: HashMap::new(), lightbox: None, tiles: None, map_mem: walkers::MapMemory::default(), inject_scroll: None, pad: 0.0, icons: HashMap::new(), member_filter: String::new(), switcher: None, call: None, centre: Rect::NOTHING, rings: vec![], call_devices: Default::default(), call_frames: HashMap::new(), call_tex: HashMap::new(), call_tile_h: HashMap::new(), geo: None,
+            rooms: vec![], selected: None, trail: (vec![], 0), items: vec![], draft: String::new(), draft_pills: vec![], compose: Compose::New, edit: None, focus_composer: false, menu: None, removing: None, history: None, search: None, source: None, spaces: vec![], space: None, space_filter: String::new(), space_open: false, room_menu: None, video: None, dialog: None, dialog_as: None, dialog_busy: false, dialog_err: None, goto: None, flash: None, can_redact: false, images: HashMap::new(), textures: HashMap::new(), lightbox: None, tiles: None, map_mem: walkers::MapMemory::default(), inject_scroll: None, pad: 0.0, icons: HashMap::new(), member_filter: String::new(), switcher: None, call: None, row_rects: vec![], centre: Rect::NOTHING, rings: vec![], call_devices: Default::default(), call_frames: HashMap::new(), call_tex: HashMap::new(), call_tile_h: HashMap::new(), geo: None,
             topic: None, topic_open: false, panel: Panel::None, thread: None, in_thread: false, to_thread: false, dropped: None, ac_sel: 0, ac_off: None, ac_asked: None, threads: None, files: None, pending_open: None, thread_root: None, pending_goto: None, opened: false, members: vec![], shown: WINDOW, rescroll: 0, last: None, anchor: None,
             set_offset: None, last_off: 0.0, paginating: false, at_start: false, shot: None, shot_n: 0,
         }
@@ -56,8 +56,13 @@ impl Maser {
         self.panel = to;
     }
 
-    /// A file dropped at `pos`: over the thread panel it is for the thread, else for the room.
+    /// A file dropped at `pos`: on a room in the list it is for that room (which opens), over the
+    /// thread panel for the thread, else for the open room.
     pub(crate) fn drop_at(&mut self, ctx: &egui::Context, path: std::path::PathBuf, pos: Option<egui::Pos2>) {
+        if let Some(id) = pos.and_then(|p| self.row_rects.iter().find(|(r, _)| r.contains(p)).map(|(_, id)| id.clone())) {
+            self.open(id.clone());
+            return self.upload(id, path);
+        }
         let Some(id) = self.selected.clone() else { return };
         let edge = ctx.content_rect().right() - self.layout.right.unwrap_or(260.0);
         let thread = self.panel == Panel::Thread && pos.is_some_and(|p| p.x >= edge);
@@ -413,9 +418,10 @@ impl eframe::App for Maser {
                     Some(("key", name)) => if let Some(key) = match name { "up" => Some(egui::Key::ArrowUp), "down" => Some(egui::Key::ArrowDown), "enter" => Some(egui::Key::Enter), "esc" => Some(egui::Key::Escape), "tab" => Some(egui::Key::Tab), "left" => Some(egui::Key::ArrowLeft), "right" => Some(egui::Key::ArrowRight), "backspace" => Some(egui::Key::Backspace), _ => None } {
                         ctx.input_mut(|i| i.events.push(egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE }));
                     },
-                    // drop:<x>:<path> drops a file with the pointer at that x.
-                    Some(("drop", xp)) => if let Some((x, path)) = xp.split_once(':') {
-                        self.drop_at(ctx, path.into(), Some(pos2(x.parse().unwrap_or(0.0), 300.0)));
+                    // drop:<x>[,<y>]:<path> drops a file with the pointer there.
+                    Some(("drop", xp)) => if let Some((at, path)) = xp.split_once(':') {
+                        let (x, y) = at.split_once(',').unwrap_or((at, "300"));
+                        self.drop_at(ctx, path.into(), Some(pos2(x.parse().unwrap_or(0.0), y.parse().unwrap_or(300.0))));
                     },
                     None if k == "send" => self.send_draft(),
                     Some(("paste", text)) => ctx.input_mut(|i| i.events.push(egui::Event::Paste(text.replace('_', " ")))),
