@@ -441,11 +441,12 @@ impl Maser {
                                 // Under the name: their role when they have power here, and their id when the name alone does not say who.
                                 let role = match self.powers.0.get(&m.id).copied().unwrap_or(self.powers.1) { 0 => None, i64::MAX | 150 => Some("Owner".to_owned()), 100 => Some("Admin".to_owned()), 50 => Some("Mod".to_owned()), n => Some(format!("PL {n}")) };
                                 let under = role.into_iter().chain(shared.contains(&m.name).then(|| m.id.clone())).collect::<Vec<_>>().join(" · ");
-                                ui.vertical(|ui| {
-                                    if under.is_empty() { ui.add_space(8.0); }
-                                    ui.add(Label::new(RichText::new(&m.name).size(14.0)).truncate().selectable(false));
-                                    if !under.is_empty() { ui.add(Label::new(RichText::new(under).size(11.0).color(c(TEXT_SECONDARY))).truncate().selectable(false)); }
-                                });
+                                let name = Label::new(RichText::new(&m.name).size(14.0)).truncate().selectable(false);
+                                // (A name alone goes straight in the row, which centres it against the avatar.)
+                                if under.is_empty() { ui.add(name); } else { ui.vertical(|ui| {
+                                    ui.add(name);
+                                    ui.add(Label::new(RichText::new(under).size(11.0).color(c(TEXT_SECONDARY))).truncate().selectable(false));
+                                }); }
                             }).response.interact(Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
                             if row.clicked() { self.panel = Panel::Member(m.clone()); }
                         }
