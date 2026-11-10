@@ -7,7 +7,7 @@ publish = false
 [dependencies]
 # Sibling checkouts (branch `maser`, forked from laser's `laser` branch): ../matrix-rust-sdk, ../ruma.
 # verification: SAS flows; backups: secret storage + recovery (recovery key) + key backup.
-matrix-sdk = { path = "../matrix-rust-sdk/crates/matrix-sdk", default-features = false, features = ["e2e-encryption", "verification", "backups"] }
+matrix-sdk = { path = "../matrix-rust-sdk/crates/matrix-sdk", default-features = false, features = ["e2e-encryption", "verification", "backups", "markdown"] }
 matrix-sdk-base = { path = "../matrix-rust-sdk/crates/matrix-sdk-base", default-features = false }
 # `html`: ruma-html (html5ever) parses + sanitises formatted bodies for rich text.
 matrix-sdk-ui = { path = "../matrix-rust-sdk/crates/matrix-sdk-ui", default-features = false, features = ["html"] }

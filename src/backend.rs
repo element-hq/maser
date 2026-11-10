@@ -10,9 +10,10 @@ fn item_id(item: &str) -> TimelineEventItemId {
     }
 }
 
-/// Text typed in the composer as message content (`/me ` makes an emote).
+/// Text typed in the composer as message content (`/me ` makes an emote): Markdown, sent
+/// with its HTML when it has any formatting.
 fn text_content(body: &str) -> RoomMessageEventContent {
-    match body.strip_prefix("/me ") { Some(e) => RoomMessageEventContent::emote_plain(e), None => RoomMessageEventContent::text_plain(body) }
+    match body.strip_prefix("/me ") { Some(e) => RoomMessageEventContent::emote_markdown(e), None => RoomMessageEventContent::text_markdown(body) }
 }
 
 /// Where accounts keep their session and stores: the first in `~/.maser` itself (as when there
