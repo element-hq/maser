@@ -114,15 +114,7 @@ impl Sdk {
     /// Fetch + decode an avatar thumbnail once; the UI gets it through `avatar_tx`.
     /// Fetch + decode media once, downscaled to fit `max` (0 = as is); the UI gets it through `avatar_tx`.
     pub(crate) fn fetch_media(&mut self, key: String, source: MediaSource, format: MediaFormat, max: (u32, u32)) {
-        if !self.fetched.insert(key.clone()) { return; }
-        let (media, tx) = (self.client.media(), self.avatar_tx.clone());
-        tokio::spawn(async move {
-            let Ok(bytes) = media.get_media_content(&MediaRequestParameters { source, format }, true).await else { return };
-            let Ok(mut decoded) = image::load_from_memory(&bytes) else { return };
-            if max.0 > 0 && (decoded.width() > max.0 || decoded.height() > max.1) { decoded = decoded.thumbnail(max.0, max.1); }
-            let rgba = decoded.to_rgba8();
-            let _ = tx.send((key, Arc::new(Image::from_rgba_unmultiplied([rgba.width() as usize, rgba.height() as usize], &rgba))));
-        });
+        if self.fetched.insert(key.clone()) { fetch_image(self.client.media(), self.avatar_tx.clone(), key, source, format, max); }
     }
 
     pub(crate) fn fetch_avatar(&mut self, uri: Option<&OwnedMxcUri>) {
@@ -130,7 +122,14 @@ impl Sdk {
         if !self.fetched.insert(uri.to_string()) {
             return;
         }
-        let (media, uri, tx) = (self.client.media(), uri.clone(), self.avatar_tx.clone());
+        fetch_avatar(self.client.media(), uri.clone(), self.avatar_tx.clone(), false);
+    }
+}
+
+/// An avatar thumbnail to the UI through `tx`: cropped round or, for a space (`square`, keyed
+/// `sq:<uri>`), to a square with rounded corners.
+pub(crate) fn fetch_avatar(media: matrix_sdk::Media, uri: OwnedMxcUri, tx: UnboundedSender<(String, Arc<Image>)>, square: bool) {
+    {
         tokio::spawn(async move {
             let req = MediaRequestParameters {
                 source: MediaSource::Plain(uri.clone()),
@@ -143,13 +142,15 @@ impl Sdk {
             let mut rgba = decoded.crop_imm((decoded.width() - s) / 2, (decoded.height() - s) / 2, s, s).to_rgba8();
             // Round it here: the layout engine doesn't clip images to border-radius.
             let (w, h) = (rgba.width() as f32, rgba.height() as f32);
-            let (cx, cy, r) = (w / 2.0, h / 2.0, w.min(h) / 2.0);
+            // (A circle is the square whose corners are rounded all the way.)
+            let (cx, cy) = (w / 2.0, h / 2.0);
+            let q = w.min(h) / if square { 4.0 } else { 2.0 };
             for (x, y, p) in rgba.enumerate_pixels_mut() {
-                let d = ((x as f32 + 0.5 - cx).powi(2) + (y as f32 + 0.5 - cy).powi(2)).sqrt();
-                p.0[3] = (p.0[3] as f32 * (r - d + 0.5).clamp(0.0, 1.0)) as u8;
+                let (dx, dy) = (((x as f32 + 0.5 - cx).abs() - (cx - q)).max(0.0), ((y as f32 + 0.5 - cy).abs() - (cy - q)).max(0.0));
+                p.0[3] = (p.0[3] as f32 * (q - (dx * dx + dy * dy).sqrt() + 0.5).clamp(0.0, 1.0)) as u8;
             }
             let img = Image::from_rgba_unmultiplied([rgba.width() as usize, rgba.height() as usize], &rgba);
-            let _ = tx.send((uri.to_string(), Arc::new(img)));
+            let _ = tx.send((if square { format!("sq:{uri}") } else { uri.to_string() }, Arc::new(img)));
         });
     }
 
@@ -158,10 +159,12 @@ impl Sdk {
         if let Some(t) = self.timelines.get(id) {
             return Some(t.clone());
         }
+}
+
+impl Sdk {
         let room: Room = self.client.get_room(id)?;
         let t = Arc::new(room.timeline_builder().with_focus(TimelineFocus::Live { hide_threaded_events: true }).build().await.ok()?);
-        // Fetch some history when a room is first opened.
-        let _ = t.paginate_backwards(20).await;
+        // What is already held (at least the event the room list previews) shows at once; the view asks for history.
         self.timelines.insert(id.clone(), t.clone());
         Some(t)
     }

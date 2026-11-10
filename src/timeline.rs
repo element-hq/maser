@@ -92,7 +92,12 @@ impl Maser {
 
     pub(crate) fn timeline(&mut self, ui: &mut egui::Ui) {
         // A freshly opened room paints at the top until scroll_to_cursor lands next frame: hide it until then.
-        if self.rescroll > 0 { ui.set_invisible(); }
+        if self.rescroll > 0 {
+            ui.set_invisible();
+            // And those passes are not shown at all (once there is something to scroll to): the
+            // frame is run again until the scroll has landed, so nothing blinks on a send or a room opening.
+            if !self.items.is_empty() { ui.ctx().request_discard("timeline rescroll"); }
+        }
         // A permalink's event: widen the rendered window to it, or page back towards it.
         if let Some(g) = self.goto.clone() && self.rescroll == 0 && !self.items.is_empty() {
             match self.items.iter().rposition(|i| i.id == g.id) {
@@ -128,6 +133,10 @@ impl Maser {
                 match run.len() { 0 => {}, 1..=3 => for (t, ts, last) in run.iter() { system(ui, t, *ts, *last) }, n => system(ui, &format!("{}, and {} more changes", run[0].0, n - 1), run[0].1, run[n - 1].2) }
                 run.clear();
             };
+        let (indent, gap) = columns(self.in_thread);
+        // Nothing yet of a room or thread that is open (each has something: its creation, its
+        // root): still loading, the spinner where its newest message will be.
+        if self.items.is_empty() && self.selected.is_some() { if !self.at_start { self.paginate(); let r = ui.available_rect_before_wrap(); egui::Spinner::new().paint_at(ui, Rect::from_center_size(pos2(r.center().x, r.bottom() - 20.0), Vec2::splat(20.0))); } return; }
             // Day pills (laser's rule): above the first item of each day, and above the very first
             // only once the room start is loaded, so a partial load doesn't begin with one.
             let mut last_day: Option<i32> = None;
@@ -304,8 +313,8 @@ impl Maser {
             self.set_offset = Some(off);
             ui.ctx().request_discard("timeline stale offset");
         }
-        if std::env::var_os("MASER_TRACE").is_some() && (self.last.as_ref().is_none_or(|l| l.0 != h) || off != self.last_off) {
-            eprintln!("tl: t {:.3} pass {} h {:?}->{h} off {off} painted {painted} pad {} view {} first {:?} rescroll {} n {} shown {} set {:?}", ui.input(|i| i.time), ui.ctx().current_pass_index(), self.last.as_ref().map(|l| l.0), self.pad, out.inner_rect.height(), first.as_deref().map(|f| &f[..f.len().min(12)]), self.rescroll, self.items.len(), self.shown, self.set_offset);
+        if std::env::var_os("MASER_TRACE").is_some() && (was != Some(h) || off != self.last_off) {
+            eprintln!("tl: t {:.3} pass {} h {:?}->{h} off {off} painted {painted} pad {} view {} first {:?} rescroll {} n {} shown {} set {:?}", ui.input(|i| i.time), ui.ctx().current_pass_index(), was, self.pad, out.inner_rect.height(), first.as_deref().map(|f| &f[..f.len().min(12)]), self.rescroll, self.items.len(), self.shown, self.set_offset);
         }
         self.last = Some((h, first)); self.last_off = off;
         if self.anchor.is_some_and(|h0| h != h0) { self.anchor = None; }
@@ -339,3 +348,5 @@ fn typing_texts() {
     assert_eq!(typing_text(&n(3)), "Alice, Bob and 1 other are typing");
     assert_eq!(typing_text(&n(5)), "Alice, Bob and 3 others are typing");
 }
+        // Just above the oldest message: at the top, or (a short timeline sits at the bottom) over it.
+        let was = self.last.as_ref().map(|l| l.0);

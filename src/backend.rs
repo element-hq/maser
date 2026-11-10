@@ -59,12 +59,13 @@ fn announce(accounts: &[Sdk], ui: &UiSender) {
         m.accounts = list;
     });
     for s in accounts {
-        let (client, ui) = (s.client.clone(), ui.clone());
+        let (client, ui, tx) = (s.client.clone(), ui.clone(), s.avatar_tx.clone());
         tokio::spawn(async move {
             let (Some(user), Ok(p)) = (client.user_id().map(|u| u.to_owned()), client.account().fetch_user_profile().await) else { return };
             let (name, avatar) = (p.get_static::<matrix_sdk::ruma::api::client::profile::DisplayName>().ok().flatten(), p.get_static::<matrix_sdk::ruma::api::client::profile::AvatarUrl>().ok().flatten());
+            // From its own server: the account being acted as may be on one that cannot fetch it.
+            if let Some(u) = &avatar { crate::sdk::fetch_avatar(client.media(), u.clone(), tx, false); }
             ui.send(move |m| {
-                if let Some(u) = &avatar { m.send(Cmd::Avatar(u.clone())); }
                 if let Some(a) = m.accounts.iter_mut().find(|a| a.user == user) { if let Some(n) = name { a.name = n; } a.avatar = avatar; }
             });
         });
@@ -307,7 +308,9 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                         ui.send(move |m| { if m.selected.as_ref() == Some(&id2) { m.topic = topic; m.can_redact = can_redact; } });
                     }
                     s.push_items(&ui);
-                } }
+                }
+                // All of it has been sent: the view, which was waiting, can show the room.
+                ui.send(|m| m.opened = true); }
                 Cmd::Send(id, body, reply) => if let Some(s) = accounts.get_mut(cur) && let Some(tl) = s.timeline(&id).await {
                     let content = text_content(&body);
                     match reply.and_then(|r| matrix_sdk::ruma::OwnedEventId::try_from(r).ok()) {
@@ -426,11 +429,39 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                 // Member list: ids only (one cheap store query); rows resolve their profile
                 // as they scroll into view. Sorted by id since names aren't known yet.
                 Cmd::Members(id) => if let Some(s) = accounts.get_mut(cur) {
+                } else {
+                    // No such timeline (not this account's room): nothing is coming, so stop the spinner.
+                    ui.send(move |m| m.within(threaded, |m| if m.selected.as_ref() == Some(&id) { m.paginating = false; m.at_start = true; }));
                     s.profiled.clear();
-                    let mut ids = s.client.state_store().get_user_ids(&id, RoomMemberships::JOIN).await.unwrap_or_default();
-                    ids.sort();
-                    let list: Vec<Member> = ids.into_iter().map(|u| Member { name: u.localpart().to_owned(), id: u.to_string(), avatar: None, resolved: false }).collect();
-                    ui.send(move |m| { if m.selected.as_ref() == Some(&id) { m.members = list; } });
+                    // Those the store knows of now (with lazy loading: whoever has spoken lately), the
+                    // first screenful with their profiles so the list shows whole; then everyone, once
+                    // the server has said (on a task of its own: a server that is down holds nothing up).
+                    let room = s.client.get_room(&id);
+                    let members = |ids: Vec<OwnedUserId>| { let mut ids = ids; ids.sort(); ids.into_iter().map(|u| Member { name: u.localpart().to_owned(), id: u.to_string(), avatar: None, resolved: false }).collect::<Vec<_>>() };
+                    let mut list = members(s.client.state_store().get_user_ids(&id, RoomMemberships::JOIN).await.unwrap_or_default());
+                    if let Some(r) = &room {
+                        for m in list.iter_mut().take(40) {
+                            let Ok(u) = m.id.parse::<OwnedUserId>() else { continue };
+                            if let Ok(Some(p)) = r.get_member_no_sync(&u).await { (m.name, m.avatar) = (p.name().to_owned(), p.avatar_url().map(|a| a.to_owned())); }
+                            s.fetch_avatar(m.avatar.as_ref());
+                            s.profiled.insert(u);
+                            m.resolved = true;
+                        }
+                    }
+                    let show = move |ui: &UiSender, id: OwnedRoomId, mut list: Vec<Member>| ui.send(move |m| if m.selected.as_ref() == Some(&id) {
+                        name_ids(list.iter().filter(|x| x.resolved).map(|x| (x.id.clone(), x.name.clone(), x.avatar.as_ref().map(|u| u.to_string()))));
+                        // Profiles resolved meanwhile stay (they are not asked for twice).
+                        for x in &mut list { if !x.resolved && let Ok(i) = m.members.binary_search_by(|o| o.id.cmp(&x.id)) && m.members[i].resolved { *x = m.members[i].clone(); } }
+                        m.members = list;
+                    });
+                    show(&ui, id.clone(), list);
+                    if let Some(r) = room.filter(|r| !r.are_members_synced()) {
+                        let ui = ui.clone();
+                        tokio::spawn(async move {
+                            if let Err(e) = r.sync_members().await { eprintln!("maser: members: {e}"); return; }
+                            show(&ui, id, members(r.client().state_store().get_user_ids(r.room_id(), RoomMemberships::JOIN).await.unwrap_or_default()));
+                        });
+                    }
                 }
                 Cmd::Profile(room, uid) => if let Some(s) = accounts.get_mut(cur) && s.profiled.insert(uid.clone()) && let Some(r) = s.client.get_room(&room) {
                     let (name, avatar) = match r.get_member_no_sync(&uid).await {
@@ -593,3 +624,4 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
         }
     }
 }
+                            m.rail_cache = None;

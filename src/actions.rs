@@ -15,6 +15,7 @@ impl Maser {
         let media = match &i.kind { Kind::Msg { media: Some(m), .. } => Some(m.clone()), _ => None };
         let mut open = true;
         let menu = egui::Id::unique("message menu");
+        let anim = crate::roomlist::instant(ctx, menu);
         egui::Popup::new(menu, ctx.clone(), egui::PopupAnchor::Position(pos), egui::LayerId::new(egui::Order::Foreground, menu))
             .kind(egui::PopupKind::Menu).layout(Layout::top_down_justified(Align::Min)).style(egui::containers::menu::menu_style).open_bool(&mut open)
             .show(|ui| {
@@ -30,6 +31,7 @@ impl Maser {
                 if let Some(m) = &media && ui.button("Download").clicked() { self.download(m); }
                 if (i.own || self.can_redact) && ui.button(RichText::new("Remove").color(c(CRITICAL))).clicked() { self.removing = Some(id.clone()); }
             });
+        ctx.global_style_mut(|s| s.animation_time = anim);
         if !open { self.menu = None; }
     }
 

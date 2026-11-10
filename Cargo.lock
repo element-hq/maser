@@ -3648,6 +3648,7 @@ dependencies = [
  "futures-core",
  "futures-util",
  "image",
+ "libc",
  "log",
  "matrix-rtc-call",
  "matrix-rtc-call-sdk",

@@ -60,7 +60,14 @@ pub(crate) fn video_thumbnail(path: &std::path::Path) -> Option<(matrix_sdk::att
     use std::process::Command;
     let dir = std::env::temp_dir().join("maser").join(format!("poster-{}", std::process::id()));
     std::fs::create_dir_all(&dir).ok()?;
-    Command::new("qlmanage").args(["-t", "-s", "800", "-o"]).arg(&dir).arg(path).output().ok()?;
+    // Videos only, and not for ever: Quick Look can hang on other files (it did on a .zip, and the preview waits on this).
+    if mime_guess2::from_path(path).first()?.type_() != mime::VIDEO { return None; }
+    let mut ql = Command::new("qlmanage").args(["-t", "-s", "800", "-o"]).arg(&dir).arg(path).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().ok()?;
+    let began = std::time::Instant::now();
+    while ql.try_wait().ok()?.is_none() {
+        if began.elapsed() > Duration::from_secs(5) { let _ = ql.kill(); let _ = ql.wait(); return None; }
+        std::thread::sleep(Duration::from_millis(20));
+    }
     let png = dir.join(format!("{}.png", path.file_name()?.to_string_lossy()));
     let poster = thumbnail(&png);
     let _ = std::fs::remove_file(&png);
