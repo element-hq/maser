@@ -598,6 +598,8 @@ struct Maser {
     flash: Option<(String, f64)>,
     /// May we remove other people's messages in the open room?
     can_redact: bool,
+    /// The open room's power levels: those set per user (by id), and everyone else's.
+    powers: (HashMap<String, i64>, i64),
     /// Decoded images (avatars, thumbnails, originals, blurhashes) by cache key; uploaded as textures on first use.
     images: HashMap<String, Arc<Image>>,
     textures: HashMap<String, egui::TextureHandle>,

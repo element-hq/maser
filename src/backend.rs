@@ -446,6 +446,12 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                     // first screenful with their profiles so the list shows whole; then everyone, once
                     // the server has said (on a task of its own: a server that is down holds nothing up).
                     let room = s.client.get_room(&id);
+                    if let Some(r) = &room && let Ok(p) = r.power_levels().await {
+                        let (mut users, rest, id) = (p.users.iter().map(|(u, l)| (u.to_string(), i64::from(*l))).collect::<HashMap<_, _>>(), i64::from(p.users_default), id.clone());
+                        // (A v12 room's creators are above every level, and not in the list of them.)
+                        users.extend(p.rules.privileged_creators.iter().flatten().map(|u| (u.to_string(), i64::MAX)));
+                        ui.send(move |m| if m.selected.as_ref() == Some(&id) { m.powers = (users, rest); });
+                    }
                     let members = |ids: Vec<OwnedUserId>| { let mut ids = ids; ids.sort(); ids.into_iter().map(|u| Member { name: u.localpart().to_owned(), id: u.to_string(), avatar: None, resolved: false }).collect::<Vec<_>>() };
                     let mut list = members(s.client.state_store().get_user_ids(&id, RoomMemberships::JOIN).await.unwrap_or_default());
                     if let Some(r) = &room {

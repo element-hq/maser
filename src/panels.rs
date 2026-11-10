@@ -358,6 +358,10 @@ impl Maser {
                     let q = self.member_filter.to_lowercase();
                     let shown: Vec<usize> = (0..self.members.len()).filter(|&i| q.is_empty() || { let m = &self.members[i]; m.name.to_lowercase().contains(&q) || m.id.to_lowercase().contains(&q) }).collect();
                     // Virtual list: only the visible rows are laid out; they resolve their profile as they appear.
+                    // Names more than one member goes by: those rows say which (their id) as well.
+                    let mut seen: HashMap<&str, u32> = HashMap::new();
+                    for m in &self.members { *seen.entry(m.name.as_str()).or_default() += 1; }
+                    let shared: HashSet<String> = seen.into_iter().filter(|(_, n)| *n > 1).map(|(k, _)| k.to_owned()).collect();
                     egui::ScrollArea::vertical().auto_shrink(false).show_rows(ui, MEMBER_ROW, shown.len(), |ui, range| {
                         for idx in range {
                             let m = self.members[shown[idx]].clone();
@@ -370,9 +374,13 @@ impl Maser {
                                 ui.set_height(MEMBER_ROW);
                                 ui.set_width(ui.available_width());
                                 self.member_avatar(ui, &m, 32.0);
+                                // Under the name: their role when they have power here, and their id when the name alone does not say who.
+                                let role = match self.powers.0.get(&m.id).copied().unwrap_or(self.powers.1) { 0 => None, i64::MAX => Some("Creator".to_owned()), 100 => Some("Admin".to_owned()), 50 => Some("Mod".to_owned()), n => Some(format!("PL {n}")) };
+                                let under = role.into_iter().chain(shared.contains(&m.name).then(|| m.id.clone())).collect::<Vec<_>>().join(" · ");
                                 ui.vertical(|ui| {
+                                    if under.is_empty() { ui.add_space(8.0); }
                                     ui.add(Label::new(RichText::new(&m.name).size(14.0)).truncate().selectable(false));
-                                    ui.add(Label::new(RichText::new(&m.id).size(11.0).color(c(TEXT_SECONDARY))).truncate().selectable(false));
+                                    if !under.is_empty() { ui.add(Label::new(RichText::new(under).size(11.0).color(c(TEXT_SECONDARY))).truncate().selectable(false)); }
                                 });
                             }).response.interact(Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
                             if row.clicked() { self.panel = Panel::Member(m.clone()); }
