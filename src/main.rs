@@ -238,8 +238,8 @@ impl Persisted {
 enum Kind {
     /// A message: plain body, `formatted_body` when it has an HTML one, an image/video, or a
     /// location (static `m.location`, or a live share's latest beacon).
-    /// `emote`: an `m.emote`, shown as "* sender body".
-    Msg { body: String, html: Option<String>, media: Option<Media>, loc: Option<Loc>, emote: bool },
+    /// `emote`: an `m.emote`, shown as "* sender body". `removed`: redacted, the body says by whom.
+    Msg { body: String, html: Option<String>, media: Option<Media>, loc: Option<Loc>, emote: bool, removed: bool },
     /// A state change, as one line ("alice joined the room").
     State(String),
 }
@@ -265,8 +265,8 @@ struct Item {
     kind: Kind,
     /// (key, count, includes me)
     reactions: Vec<(String, usize, bool)>,
-    /// The replied-to event: (sender, body); body "…" while the SDK fetches it.
-    reply: Option<(String, String)>,
+    /// The replied-to event: (its id, sender, body, HTML body); body "…" while the SDK fetches it.
+    reply: Option<(String, String, String, Option<String>)>,
     ts: u64,
     own: bool,
     local: bool,
@@ -277,7 +277,8 @@ struct Item {
     /// The first item after our read marker: what follows is new to us.
     fresh: bool,
     /// Who else has read up to here, most recent first.
-    receipts: Vec<String>,
+    /// Who has read up to here (bar us) and when, the latest first.
+    receipts: Vec<(String, u64)>,
     /// The root of a thread: how many replies it has.
     thread: Option<u32>,
 }
@@ -521,14 +522,13 @@ struct Maser {
     seen: Persisted, // last layout noticed by `persist` (panel widths are written into `layout` directly)
     /// Layout changed and not yet written (written once it has been still for half a second).
     layout_dirty: Option<std::time::Instant>,
-    status: String,
     /// The accounts whose session here is not verified.
     unverified: HashSet<OwnedUserId>,
+    status: String,
     hs: String,
     user: String,
     pass: String,
     rooms: Vec<RoomSummary>,
-    selected: Option<OwnedRoomId>,
     /// The account being asked about logging out of.
     logging_out: Option<OwnedUserId>,
     /// The spaces in tree order with what was missed in each (id, name, avatar, count): worked
@@ -541,6 +541,7 @@ struct Maser {
     panel_was: Panel,
     panel_back: bool,
     rail_cache: Option<Vec<(OwnedRoomId, String, Option<OwnedMxcUri>, u64)>>,
+    selected: Option<OwnedRoomId>,
     /// Rooms viewed, oldest first, and where in them we are (Cmd/Ctrl-[ and ] step through).
     trail: (Vec<OwnedRoomId>, usize),
     items: Vec<Item>,
@@ -651,13 +652,13 @@ struct Maser {
     paginating: bool,
     at_start: bool,
     /// `--screenshot path`: capture after `shot_wait` seconds and exit (smoke test).
-    shot: Option<(String, std::time::Instant, f64)>,
     /// While the thread's view is in place: the thread's root, and (asked for from there) the
     /// event to go to in the room once its view is back.
     thread_root: Option<String>,
     pending_goto: Option<String>,
     /// The SDK side has sent all there is to show of the room just opened (`Maser::open` waits for it).
     opened: bool,
+    shot: Option<(String, std::time::Instant, f64)>,
     shot_n: u32,
     /// The call we are in (or that just ended, until dismissed).
     call: Option<rtc::CallState>,
@@ -702,7 +703,6 @@ fn main() {
     // Test runs: macOS stops painting an occluded window, which would stall the frame-driven hook
     // steps and the screenshot, so keep it on top.
     if shot.is_some() { viewport = viewport.with_always_on_top(); }
-    let opts = eframe::NativeOptions { viewport, ..Default::default() };
     // Each account holds a pool of connections to each of its four SQLite stores (two or three
     // files apiece): a few accounts are past the 256 files a macOS app may have open by default,
     // after which stores, sockets and logins all fail. Ask for more (10240 is macOS's most).
@@ -714,6 +714,7 @@ fn main() {
             libc::setrlimit(libc::RLIMIT_NOFILE, &l);
         }
     }
+    let opts = eframe::NativeOptions { viewport, ..Default::default() };
     eframe::run_native("maser", opts, Box::new(move |cc| {
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
         let (ui_tx, ui_rx) = std::sync::mpsc::channel();

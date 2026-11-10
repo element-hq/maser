@@ -296,7 +296,7 @@ impl Sdk {
                         (true, None) => "Live location: waiting for the first update".to_owned(),
                         (false, _) => "Live location ended".to_owned(),
                     };
-                    Kind::Msg { body, html: None, media: None, loc, emote: false }
+                    Kind::Msg { body, html: None, media: None, loc, emote: false, removed: false }
                 }
                 C::MsgLike(_) => match e.content().as_message() {
                     Some(m) => {
@@ -323,9 +323,19 @@ impl Sdk {
                             MessageType::Location(l) => l.location.as_ref().and_then(|c| c.description.clone()).or_else(|| Some(l.body.clone()).filter(|b| !b.starts_with("geo:") && b != "Location")).unwrap_or_default(),
                             _ => strip_reply_fallback(m.body()),
                         };
-                        Kind::Msg { body, html: formatted.filter(|f| f.format == MessageFormat::Html).map(|f| f.body.clone()), media: att, loc, emote: matches!(m.msgtype(), MessageType::Emote(_)) }
+                        Kind::Msg { body, html: formatted.filter(|f| f.format == MessageFormat::Html).map(|f| f.body.clone()), media: att, loc, emote: matches!(m.msgtype(), MessageType::Emote(_)), removed: false }
                     }
-                    None => Kind::Msg { body: e.content().as_unable_to_decrypt().map(|_| "🔒 Unable to decrypt".to_owned())?, html: None, media: None, loc: None, emote: false },
+                    // Removed: by whom and why are in the redaction, which the event carries.
+                    None if e.content().is_redacted() => {
+                        let because = e.latest_json().and_then(|j| j.get_field::<serde_json::Value>("unsigned").ok().flatten()).and_then(|u| u.get("redacted_because").cloned());
+                        let by = because.as_ref().and_then(|b| b.get("sender")?.as_str()?.parse::<OwnedUserId>().ok());
+                        // ponytail: someone else's removal names them by username; resolve their display name if moderators' read badly.
+                        let by = by.map(|u| if u == e.sender() { sender.clone() } else { u.localpart().to_owned() });
+                        let reason = because.as_ref().and_then(|b| b.get("content")?.get("reason")?.as_str().map(str::to_owned)).filter(|r| !r.trim().is_empty());
+                        let body = format!("Message removed{}{}", by.map(|b| format!(" by {b}")).unwrap_or_default(), reason.map(|r| format!(": {r}")).unwrap_or_default());
+                        Kind::Msg { body, html: None, media: None, loc: None, emote: false, removed: true }
+                    }
+                    None => Kind::Msg { body: e.content().as_unable_to_decrypt().map(|_| "🔒 Unable to decrypt".to_owned())?, html: None, media: None, loc: None, emote: false, removed: false },
                 },
                 C::MembershipChange(m) => {
                     let who = m.display_name().unwrap_or_else(|| m.user_id().localpart().to_owned());
@@ -374,11 +384,13 @@ impl Sdk {
                 reply: e.content().in_reply_to().map(|r| match &r.event {
                     TimelineDetails::Ready(ev) => {
                         let who = match &ev.sender_profile { TimelineDetails::Ready(p) => p.display_name.clone(), _ => None }.unwrap_or_else(|| ev.sender.localpart().to_owned());
-                        let what = ev.content.as_message().map(|m| strip_reply_fallback(m.body())).unwrap_or_else(|| "…".to_owned());
-                        (who, what)
+                        let what = ev.content.as_message().map(|m| strip_reply_fallback(m.body())).unwrap_or_else(|| if ev.content.is_redacted() { "Message removed".to_owned() } else { "…".to_owned() });
+                        let html = ev.content.as_message().and_then(|m| match m.msgtype() { MessageType::Text(t) => t.formatted.as_ref(), MessageType::Notice(t) => t.formatted.as_ref(), MessageType::Emote(t) => t.formatted.as_ref(), _ => None })
+                            .filter(|f| f.format == MessageFormat::Html).map(|f| f.body.clone());
+                        (r.event_id.to_string(), who, what, html)
                     }
                     // fetch_details_for_event takes the *reply* item's id, not the parent's
-                    _ => { to_fetch.extend(e.event_id().map(|id| id.to_owned())); (String::new(), "…".to_owned()) }
+                    _ => { to_fetch.extend(e.event_id().map(|id| id.to_owned())); (r.event_id.to_string(), String::new(), "…".to_owned(), None) }
                 }),
                 kind,
                 reactions: e.reactions().iter().map(|(k, by)| (k.clone(), by.len(), me.as_ref().is_some_and(|m| by.contains_key(m)))).collect(),
@@ -390,7 +402,7 @@ impl Sdk {
                 receipts: {
                     let mut r: Vec<(u64, String)> = e.read_receipts().iter().filter(|(u, _)| Some(*u) != me.as_ref()).map(|(u, r)| (r.ts.map(|t| t.0.into()).unwrap_or(0), u.to_string())).collect();
                     r.sort_by(|a, b| b.0.cmp(&a.0));
-                    r.into_iter().map(|r| r.1).collect()
+                    r.into_iter().map(|r| (r.1, r.0)).collect()
                 },
                 editable: e.is_editable() && e.content().as_message().is_some_and(|m| matches!(m.msgtype(), MessageType::Text(_) | MessageType::Emote(_) | MessageType::Notice(_))),
             })

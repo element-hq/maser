@@ -300,13 +300,17 @@ impl Maser {
         egui::Panel::top("header").frame(egui::Frame::NONE.inner_margin(egui::Margin { left: 8, right: 8, top: 8, bottom: 0 }).fill(ui.visuals().panel_fill)).show_separator_line(false).show(ui, |ui| self.hairline = Self::header(ui, |ui| {
                 match &room {
                     Some(r) => {
-                        self.avatar(ui, r.avatar.as_ref(), r.id.as_str(), &r.name, 32.0);
+                        // In the timeline's columns: the avatar over its avatars, name and topic over its message bodies.
+                        let (indent, gap) = columns(false);
+                        ui.add_space(indent);
+                        self.avatar(ui, r.avatar.as_ref(), r.id.as_str(), &r.name, AVATAR);
+                        ui.add_space(gap - ui.spacing().item_spacing.x);
                         let topic = self.topic.clone().filter(|(t, _)| !t.trim().is_empty());
                         ui.vertical(|ui| {
-                            ui.set_max_width(ui.available_width() - 128.0); // room for the three buttons, so the topic truncates (or wraps) short of them
+                            ui.set_max_width(ui.available_width() - (4.0 * 40.0 + 16.0)); // room for the four buttons and a gap before them, so the topic truncates (or wraps) short of them
                             // The column fills the row's height, so without a topic centre the name by hand.
                             if topic.is_none() { ui.add_space((ui.available_height() - ui.fonts_mut(|f| f.row_height(&FontId::proportional(16.0)))).max(0.0) / 2.0); }
-                            ui.label(bold(&r.name).size(16.0));
+                            ui.add(Label::new(bold(&r.name).size(16.0)).truncate());
                             if let Some((plain, html)) = topic {
                                 let text = match html { Some(h) => rich(&h, "", 12.0, c(TEXT_SECONDARY)), None => Text::plain(&plain, 12.0, c(TEXT_SECONDARY)) };
                                 // ponytail: collapsed = one truncated line; click (not on a link) toggles the full topic
