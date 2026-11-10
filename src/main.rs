@@ -73,6 +73,8 @@ struct RoomSummary {
     alias: Option<String>,
     unread: u64,
     preview: Option<String>,
+    /// The previewed message as formatted text, where it has that: what goes before it ("who: ") and its HTML.
+    rich: Option<(String, String)>,
     members: u64,
     /// Sort key: the latest activity.
     ts: u64,

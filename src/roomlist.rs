@@ -361,7 +361,14 @@ impl Maser {
                     ui.vertical(|ui| {
                         ui.set_max_width(ui.available_width());
                         ui.add(Label::new(bold(&r.name)).truncate().selectable(false));
-                        ui.add(Label::new(plain_job(r.preview.as_deref().unwrap_or(""), 12.0, c(TEXT_SECONDARY))).truncate().selectable(false));
+                        // Formatted as the timeline has it (its first line's worth); its links are not for clicking here.
+                        // ponytail: parsed afresh each frame for each row on screen; cache per room if a long list of formatted previews shows in a profile.
+                        match &r.rich {
+                            Some((lead, html)) => {
+                                rich(html, lead, 12.0, c(TEXT_SECONDARY)).inline(12.0).show(ui, true, Sense::hover());
+                            }
+                            None => { ui.add(Label::new(plain_job(r.preview.as_deref().unwrap_or(""), 12.0, c(TEXT_SECONDARY))).truncate().selectable(false)); }
+                        }
                     });
                 });
             });
