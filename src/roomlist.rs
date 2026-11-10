@@ -420,12 +420,14 @@ impl Maser {
                 let (fav, low) = (r.section == Section::Fav, r.section == Section::Low);
                 if ui.button(if fav { "Remove from favourites" } else { "Favourite" }).clicked() { ask(self, RoomCmd::Tag(id.clone(), true, !fav)); }
                 if ui.button(if low { "Not low priority" } else { "Low priority" }).clicked() { ask(self, RoomCmd::Tag(id.clone(), false, !low)); }
-                if ui.button(if r.marked { "Mark as read" } else { "Mark as unread" }).clicked() { ask(self, RoomCmd::Unread(id.clone(), !r.marked)); }
+                // By what the row claims: its dot or count (messages not read, or the flag) means it can be marked read.
+                let unread = r.marked || r.unread > 0 || r.notifs > 0;
+                if ui.button(if unread { "Mark as read" } else { "Mark as unread" }).clicked() { ask(self, RoomCmd::Unread(id.clone(), !unread)); }
                 if ui.button("Copy link").clicked() { ask(self, RoomCmd::Link(id.clone())); }
             });
+        ctx.global_style_mut(|s| s.animation_time = anim);
         if !open { self.room_menu = None; }
     }
-        ctx.global_style_mut(|s| s.animation_time = anim);
 }
 
 /// A thread under its room in the list: its name and a line of preview.
