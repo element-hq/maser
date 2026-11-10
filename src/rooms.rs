@@ -212,6 +212,8 @@ impl Maser {
                     ui.add_space(8.0);
                     if f.encrypted { ui.label(RichText::new("Messages in this room are end-to-end encrypted.").color(c(TEXT_SECONDARY))); }
                     else { ui.checkbox(&mut f.encrypt, "Turn on end-to-end encryption (it cannot be turned off again)"); }
+                    ui.add_space(8.0);
+                    ui.add(Label::new(RichText::new(room.as_str()).monospace().size(11.0).color(c(TEXT_SECONDARY))).wrap().selectable(true));
                 }
                 Dialog::Directory(q, found) => {
                     let edit = ui.add(TextEdit::singleline(q).margin(egui::Margin::symmetric(8, 6)).hint_text("Search public rooms").desired_width(f32::INFINITY));
