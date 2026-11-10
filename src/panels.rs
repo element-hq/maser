@@ -141,7 +141,7 @@ impl Maser {
     pub(crate) fn right_panel(&mut self, ui: &mut egui::Ui) {
         if self.panel == Panel::None { return; }
         let right_max = (ui.available_width() - Self::CENTRE_MIN).max(160.0);
-        let right = egui::Panel::right("right").default_size(self.layout.right.unwrap_or(260.0)).min_size(160.0).max_size(right_max).show(ui, |ui| {
+        let right = egui::Panel::right(("right", self.selected.as_ref().map(|r| r.to_string()))).default_size(self.layout.right.unwrap_or(260.0)).min_size(160.0).max_size(right_max).show(ui, |ui| {
             match self.panel.clone() {
                 Panel::None => {}
                 Panel::Threads => {

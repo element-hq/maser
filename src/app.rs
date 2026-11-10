@@ -8,7 +8,7 @@ impl Maser {
             tx, rx, logged_in: false, restoring: data_dir().join("session.json").exists(),
             restore_room: std::fs::read_to_string(data_dir().join("last_room")).ok().and_then(|s| s.trim().parse().ok()), layout: Persisted::default(), seen: Persisted::default(), layout_dirty: None, probed: None, verified: None, verify: Verify::Idle, recovery_key: String::new(), verify_later: false, typing: vec![], typing_hole: false, marker: None, marker_done: false, uploading: None, power: None, power_asked: String::new(), custom_level: None, moderate: None, verify_as: None, accounts: vec![], acting: None, adding: false, hairline: 0.0, hs: std::env::var("MASER_HS").unwrap_or_default(), status: String::new(), user: String::new(), pass: String::new(),
             rooms: vec![], selected: None, trail: (vec![], 0), items: vec![], draft: String::new(), draft_pills: vec![], compose: Compose::New, focus_composer: false, menu: None, removing: None, history: None, source: None, spaces: vec![], space: None, space_filter: String::new(), space_open: false, room_menu: None, video: None, dialog: None, dialog_as: None, dialog_busy: false, dialog_err: None, goto: None, flash: None, can_redact: false, images: HashMap::new(), textures: HashMap::new(), lightbox: None, tiles: None, map_mem: walkers::MapMemory::default(), inject_scroll: None, pad: 0.0, icons: HashMap::new(), member_filter: String::new(), switcher: None, call: None, call_frames: HashMap::new(), call_tex: HashMap::new(), call_tile_h: HashMap::new(), geo: None,
-            topic: None, topic_open: false, panel: Panel::None, thread: None, in_thread: false, to_thread: false, threads: None, pending_open: None, members: vec![], shown: WINDOW, rescroll: 0, last: None, anchor: None,
+            topic: None, topic_open: false, panel: Panel::None, thread: None, in_thread: false, to_thread: false, dropped: None, ac_sel: 0, ac_off: None, ac_asked: None, threads: None, pending_open: None, members: vec![], shown: WINDOW, rescroll: 0, last: None, anchor: None,
             set_offset: None, last_off: 0.0, paginating: false, at_start: false, shot: None, shot_n: 0,
         }
     }
@@ -52,6 +52,14 @@ impl Maser {
         self.thread = None;
         self.panel = to;
         if let Some(room) = self.selected.clone() { self.send(Cmd::OpenThread(room, None)); }
+    }
+
+    /// A file dropped at `pos`: over the thread panel it is for the thread, else for the room.
+    pub(crate) fn drop_at(&mut self, ctx: &egui::Context, path: std::path::PathBuf, pos: Option<egui::Pos2>) {
+        let Some(id) = self.selected.clone() else { return };
+        let edge = ctx.content_rect().right() - self.layout.right.unwrap_or(260.0);
+        let thread = self.panel == Panel::Thread && pos.is_some_and(|p| p.x >= edge);
+        self.within(thread, |m| m.upload(id, path));
     }
 
     /// The thread index, on or off.
@@ -157,7 +165,18 @@ impl Maser {
     pub(crate) fn persist(&mut self, ctx: &egui::Context) {
         // Outer position (what `with_position` takes) and inner size (what `with_inner_size` takes).
         self.layout.win = ctx.input(|i| i.viewport().outer_rect.zip(i.viewport().inner_rect)).map(|(o, r)| [o.min.x, o.min.y, r.width(), r.height()]).or(self.layout.win);
-        self.layout.panel = match &self.panel { Panel::None | Panel::Threads | Panel::Thread => None, Panel::Members => Some("members".into()), Panel::Member(m) => Some(format!("member:{}", m.id)) };
+        self.layout.panel = match &self.panel {
+            Panel::None => None,
+            Panel::Members => Some("members".into()),
+            Panel::Member(m) => Some(format!("member:{}", m.id)),
+            Panel::Threads => Some("threads".into()),
+            Panel::Thread => self.thread.as_ref().map(|t| format!("thread:{}", t.root)),
+        };
+        // Each room remembers its own panel and how wide it was.
+        if let Some(room) = &self.selected {
+            let now = (self.layout.panel.clone(), self.layout.right);
+            if self.layout.rooms.get(room.as_str()) != Some(&now) { self.layout.rooms.insert(room.to_string(), now); }
+        }
         if self.layout != self.seen {
             if std::env::var_os("MASER_TRACE").is_some() { eprintln!("layout: {:?} {:?} -> {:?}", ctx.input(|i| i.viewport().outer_rect), ctx.input(|i| i.viewport().inner_rect), self.layout); }
             self.seen = self.layout.clone(); self.layout_dirty = Some(std::time::Instant::now());
@@ -200,12 +219,19 @@ impl Maser {
         self.members.clear();
         self.member_filter.clear();
         self.shown = WINDOW;
-        if self.panel != Panel::None { self.panel = Panel::Members; self.send(Cmd::Members(id.clone())); }
+        // The right panel as this room last had it (a room new to us keeps it open on the member list, or shut).
+        let saved = self.layout.rooms.get(id.as_str()).cloned();
+        if let Some((_, Some(w))) = &saved { self.layout.right = Some(*w); }
+        let thread = saved.as_ref().and_then(|(p, _)| p.as_deref()?.strip_prefix("thread:").map(str::to_owned));
+        self.panel = match &saved { Some((p, _)) => Persisted::panel_of(p.as_deref()), None if self.panel != Panel::None => Panel::Members, None => Panel::None };
+        match &self.panel { Panel::None => {} Panel::Threads => self.send(Cmd::Threads(id.clone())), _ => self.send(Cmd::Members(id.clone())) }
+        if let Panel::Member(m) = &self.panel && let Ok(uid) = m.id.parse::<OwnedUserId>() { self.send(Cmd::Profile(id.clone(), uid)); }
         self.rescroll = 3;
         self.pad = 0.0;
         self.at_start = false;
         self.paginating = false;
         self.send(Cmd::Open(id));
+        if let Some(root) = thread { self.open_thread(root); }
     }
 
 }
@@ -346,6 +372,15 @@ impl eframe::App for Maser {
                     Some(("threadattach", path)) => if let Some(id) = self.selected.clone() { let path = path.to_owned(); self.within(true, |m| m.upload(id, path.into())); },
                     // focus gives the composer the keyboard; paste:<text> pastes into it (a later step: it must have focus by then).
                     None if k == "focus" => self.focus_composer = true,
+                    // type:<text> types into the composer (as paste, needs focus); key:<up|down|enter|esc> presses a key.
+                    Some(("type", text)) => ctx.input_mut(|i| i.events.push(egui::Event::Text(text.replace('_', " ")))),
+                    Some(("key", name)) => if let Some(key) = match name { "up" => Some(egui::Key::ArrowUp), "down" => Some(egui::Key::ArrowDown), "enter" => Some(egui::Key::Enter), "esc" => Some(egui::Key::Escape), _ => None } {
+                        ctx.input_mut(|i| i.events.push(egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE }));
+                    },
+                    // drop:<x>:<path> drops a file with the pointer at that x.
+                    Some(("drop", xp)) => if let Some((x, path)) = xp.split_once(':') {
+                        self.drop_at(ctx, path.into(), Some(pos2(x.parse().unwrap_or(0.0), 300.0)));
+                    },
                     None if k == "send" => self.send_draft(),
                     Some(("paste", text)) => ctx.input_mut(|i| i.events.push(egui::Event::Paste(text.replace('_', " ")))),
                     None if k == "threadback" => if let Some(t) = &self.thread { let back = t.back.clone(); self.close_thread(back); },
@@ -389,7 +424,16 @@ impl eframe::App for Maser {
             }
             // Drag and drop onto the window: the first file goes to the open room's upload preview.
             let (dropped, hovering) = ctx.input(|i| (i.raw.dropped_files.first().map(|f| f.path().to_path_buf()), !i.raw.hovered_files.is_empty()));
-            if let Some(path) = dropped && let Some(id) = self.selected.clone() { self.upload(id, path); }
+            if let Some(path) = dropped { self.dropped = Some((path, ctx.input(|i| i.pointer.latest_pos()), t())); }
+            // Onto the thread panel: into the thread. No pointer positions arrive during an OS drag, so
+            // where it landed is known when the pointer next moves: wait for that (briefly).
+            if let Some((path, was, at)) = self.dropped.clone() {
+                let now = ctx.input(|i| i.pointer.latest_pos());
+                if now != was || t() - at > 0.3 {
+                    self.dropped = None;
+                    self.drop_at(ctx, path, now);
+                } else { ctx.request_repaint(); }
+            }
             if let Some(url) = ctx.data_mut(|d| d.remove_temp::<String>(egui::Id::unique("follow"))) { self.follow(&url); }
             self.message_menu(ctx);
             self.within(true, |m| m.message_menu(ctx));

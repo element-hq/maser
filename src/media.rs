@@ -131,6 +131,8 @@ impl Maser {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 send |= ui.add(egui::Button::new(RichText::new("Send").color(Color32::WHITE)).fill(c(ACCENT))).clicked();
                 cancel |= ui.button("Cancel").clicked();
+                // With a thread open: which of the two it goes to (as it was picked or dropped, by default).
+                if self.thread.is_some() { ui.with_layout(Layout::left_to_right(Align::Center), |ui| ui.checkbox(&mut self.to_thread, "Send in thread")); }
             });
         });
         self.uploading = if cancel || resp.should_close() { None } else { Some((path, caption)) };
