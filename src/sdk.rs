@@ -263,20 +263,6 @@ impl Sdk {
         let tl = tl.clone();
         let mut to_fetch: Vec<matrix_sdk::ruma::OwnedEventId> = Vec::new();
         let mut thumbs: Vec<(String, MediaSource, MediaFormat)> = Vec::new();
-        // Thumbnail: the sender's one for encrypted media (servers can't make one), else a server scale.
-        let mut media = |source: &MediaSource, tsrc: Option<&MediaSource>, blurhash: Option<&String>, w: Option<matrix_sdk::ruma::UInt>, h: Option<matrix_sdk::ruma::UInt>, video: bool, body: &str, filename: Option<&String>| {
-            let key = match source { MediaSource::Plain(u) => u.to_string(), MediaSource::Encrypted(f) => f.url.to_string() };
-            let fmt = MediaFormat::Thumbnail(MediaThumbnailSettings::with_method(Method::Scale, 800u32.into(), 600u32.into()));
-            match (source, tsrc) {
-                (_, Some(t @ MediaSource::Encrypted(_))) => thumbs.push((format!("t:{key}"), t.clone(), MediaFormat::File)),
-                (_, Some(t)) => thumbs.push((format!("t:{key}"), t.clone(), fmt)),
-                (MediaSource::Plain(_), None) if !video => thumbs.push((format!("t:{key}"), source.clone(), fmt)),
-                (MediaSource::Encrypted(_), None) if !video => thumbs.push((format!("t:{key}"), source.clone(), MediaFormat::File)),
-                _ => {}
-            }
-            let caption = filename.filter(|f| *f != body).map(|_| body.to_owned());
-            Media { key, source: source.clone(), blurhash: blurhash.cloned(), w: w.map(u64::from).unwrap_or(0) as u32, h: h.map(u64::from).unwrap_or(0) as u32, video, file: false, size: 0, mime: String::new(), caption, name: filename.cloned().unwrap_or_else(|| body.to_owned()) }
-        };
         // Set by the read marker, for the item after it.
         let mut fresh = false;
         let out: Vec<Item> = items.iter().filter_map(|i| {
@@ -306,14 +292,7 @@ impl Sdk {
                             MessageType::Emote(t) => t.formatted.as_ref(),
                             _ => None,
                         };
-                        let att = match m.msgtype() {
-                            MessageType::Image(c) => { let i = c.info.as_deref(); Some(media(&c.source, i.and_then(|i| i.thumbnail_source.as_ref()), i.and_then(|i| i.blurhash.as_ref()), i.and_then(|i| i.width), i.and_then(|i| i.height), false, &c.body, c.filename.as_ref())) }
-                            MessageType::Video(c) => { let i = c.info.as_deref(); Some(media(&c.source, i.and_then(|i| i.thumbnail_source.as_ref()), i.and_then(|i| i.blurhash.as_ref()), i.and_then(|i| i.width), i.and_then(|i| i.height), true, &c.body, c.filename.as_ref())) }
-                            // Files and audio: a card, no thumbnail (built as a video so none is fetched).
-                            MessageType::File(c) => { let i = c.info.as_deref(); Some(Media { video: false, file: true, size: i.and_then(|i| i.size).map(u64::from).unwrap_or(0), mime: i.and_then(|i| i.mimetype.clone()).unwrap_or_default(), ..media(&c.source, None, None, None, None, true, &c.body, c.filename.as_ref()) }) }
-                            MessageType::Audio(c) => { let i = c.info.as_deref(); Some(Media { video: false, file: true, size: i.and_then(|i| i.size).map(u64::from).unwrap_or(0), mime: i.and_then(|i| i.mimetype.clone()).unwrap_or_default(), ..media(&c.source, None, None, None, None, true, &c.body, c.filename.as_ref()) }) }
-                            _ => None,
-                        };
+                        let att = attachment(m.msgtype(), &mut thumbs);
                         let loc = match m.msgtype() {
                             MessageType::Location(l) => geo(&l.geo_uri).map(|(lat, lon)| Loc { lat, lon, live: None }),
                             _ => None,
@@ -432,14 +411,17 @@ impl Sdk {
     }
 }
 
-/// A room's threads, the most recently active first, named by their first message.
+/// A room's threads, the most recently active first, named by their first message and who sent it.
 pub(crate) async fn list_threads(room: &Room) -> Vec<ThreadRow> {
     let service = matrix_sdk_ui::timeline::thread_list_service::ThreadListService::new(room.clone());
     // ponytail: the first page only; page on (and keep the service, which follows new replies) for rooms with more.
     if let Err(e) = service.paginate().await { eprintln!("maser: threads: {e:?}"); }
     service.items().into_iter().map(|t| ThreadRow {
         root: t.root_event.event_id.to_string(),
-        name: t.root_event.content.as_ref().and_then(|c| c.as_message()).map(|m| m.body().lines().next().unwrap_or("").chars().take(80).collect::<String>()).filter(|s| !s.is_empty()).unwrap_or_else(|| "Thread".to_owned()),
+        first: full(&t.root_event),
+        latest: t.latest_event.as_ref().map(full),
+        name: said(&t.root_event).unwrap_or_else(|| "Thread".to_owned()),
+        preview: t.latest_event.as_ref().and_then(said),
         replies: t.num_replies,
         ts: t.latest_event.as_ref().unwrap_or(&t.root_event).timestamp.0.into(),
         unread: 0,
@@ -461,6 +443,19 @@ pub(crate) async fn thread_unread(room: &Room, rows: &mut [ThreadRow]) {
 pub(crate) async fn room_topic(room: &Room) -> Option<(String, Option<String>)> {
     let plain = room.topic()?;
     let html = match room.get_state_event_static::<RoomTopicEventContent>().await {
+    // "Who: what they said" (its first line), as a room's preview.
+    let said = |e: &matrix_sdk_ui::timeline::thread_list_service::ThreadListItemEvent| {
+        let body: String = e.content.as_ref()?.as_message()?.body().lines().next().unwrap_or("").chars().take(80).collect();
+        let who = if e.is_own { "You".to_owned() } else { match &e.sender_profile { TimelineDetails::Ready(p) => p.display_name.clone(), _ => None }.unwrap_or_else(|| e.sender.localpart().to_owned()) };
+        (!body.is_empty()).then(|| format!("{who}: {body}"))
+    };
+    let full = |e: &matrix_sdk_ui::timeline::thread_list_service::ThreadListItemEvent| {
+        let p = match &e.sender_profile { TimelineDetails::Ready(p) => Some(p), _ => None };
+        Said {
+            id: e.sender.to_string(), who: p.and_then(|p| p.display_name.clone()).unwrap_or_else(|| e.sender.localpart().to_owned()), avatar: p.and_then(|p| p.avatar_url.clone()),
+            body: e.content.as_ref().and_then(|c| c.as_message()).map(|m| strip_reply_fallback(m.body()).chars().take(300).collect()).unwrap_or_default(), ts: e.timestamp.0.into(),
+        }
+    };
         Ok(Some(RawSyncOrStrippedState::Sync(raw))) => match raw.deserialize() {
             Ok(SyncStateEvent::Original(ev)) => ev.content.topic_block.text.find_html().map(str::to_owned),
             _ => None,
@@ -562,4 +557,67 @@ pub(crate) async fn verify_flow(req: VerificationRequest, ui: UiSender, slot: Fl
         }
         st = match states.next().await { Some(s) => s, None => return };
     }
+}
+
+/// Fetch + decode an image off to the side, downscaled to fit `max` (0 = as is); the UI gets it through `tx`.
+pub(crate) fn fetch_image(media: matrix_sdk::Media, tx: UnboundedSender<(String, Arc<Image>)>, key: String, source: MediaSource, format: MediaFormat, max: (u32, u32)) {
+    tokio::spawn(async move {
+        let Ok(bytes) = media.get_media_content(&MediaRequestParameters { source, format }, true).await else { return };
+        let Ok(mut decoded) = image::load_from_memory(&bytes) else { return };
+        if max.0 > 0 && (decoded.width() > max.0 || decoded.height() > max.1) { decoded = decoded.thumbnail(max.0, max.1); }
+        let rgba = decoded.to_rgba8();
+        let _ = tx.send((key, Arc::new(Image::from_rgba_unmultiplied([rgba.width() as usize, rgba.height() as usize], &rgba))));
+    });
+}
+
+/// A message's attachment (image, video, file, audio) as the UI has one; what to fetch for its
+/// thumbnail is added to `thumbs`.
+pub(crate) fn attachment(m: &matrix_sdk::ruma::events::room::message::MessageType, thumbs: &mut Vec<(String, MediaSource, MediaFormat)>) -> Option<Media> {
+    use matrix_sdk::ruma::{UInt, events::room::message::MessageType};
+    // Thumbnail: the sender's one for encrypted media (servers can't make one), else a server scale.
+    let mut media = |source: &MediaSource, tsrc: Option<&MediaSource>, blurhash: Option<&String>, w: Option<UInt>, h: Option<UInt>, video: bool, body: &str, filename: Option<&String>, size: Option<UInt>| {
+        let key = match source { MediaSource::Plain(u) => u.to_string(), MediaSource::Encrypted(f) => f.url.to_string() };
+        let fmt = MediaFormat::Thumbnail(MediaThumbnailSettings::with_method(Method::Scale, 800u32.into(), 600u32.into()));
+        match (source, tsrc) {
+            (_, Some(t @ MediaSource::Encrypted(_))) => thumbs.push((format!("t:{key}"), t.clone(), MediaFormat::File)),
+            (_, Some(t)) => thumbs.push((format!("t:{key}"), t.clone(), fmt)),
+            (MediaSource::Plain(_), None) if !video => thumbs.push((format!("t:{key}"), source.clone(), fmt)),
+            (MediaSource::Encrypted(_), None) if !video => thumbs.push((format!("t:{key}"), source.clone(), MediaFormat::File)),
+            _ => {}
+        }
+        let caption = filename.filter(|f| *f != body).map(|_| body.to_owned());
+        Media { key, source: source.clone(), blurhash: blurhash.cloned(), w: w.map(u64::from).unwrap_or(0) as u32, h: h.map(u64::from).unwrap_or(0) as u32, video, file: false, size: size.map(u64::from).unwrap_or(0), mime: String::new(), caption, name: filename.cloned().unwrap_or_else(|| body.to_owned()) }
+    };
+    match m {
+        MessageType::Image(c) => { let i = c.info.as_deref(); Some(media(&c.source, i.and_then(|i| i.thumbnail_source.as_ref()), i.and_then(|i| i.blurhash.as_ref()), i.and_then(|i| i.width), i.and_then(|i| i.height), false, &c.body, c.filename.as_ref(), i.and_then(|i| i.size))) }
+        MessageType::Video(c) => { let i = c.info.as_deref(); Some(media(&c.source, i.and_then(|i| i.thumbnail_source.as_ref()), i.and_then(|i| i.blurhash.as_ref()), i.and_then(|i| i.width), i.and_then(|i| i.height), true, &c.body, c.filename.as_ref(), i.and_then(|i| i.size))) }
+        // Files and audio: a card, no thumbnail (built as a video so none is fetched).
+        MessageType::File(c) => { let i = c.info.as_deref(); Some(Media { video: false, file: true, mime: i.and_then(|i| i.mimetype.clone()).unwrap_or_default(), ..media(&c.source, None, None, None, None, true, &c.body, c.filename.as_ref(), i.and_then(|i| i.size)) }) }
+        MessageType::Audio(c) => { let i = c.info.as_deref(); Some(Media { video: false, file: true, mime: i.and_then(|i| i.mimetype.clone()).unwrap_or_default(), ..media(&c.source, None, None, None, None, true, &c.body, c.filename.as_ref(), i.and_then(|i| i.size)) }) }
+        _ => None,
+    }
+}
+
+/// A room's attachments, oldest first: (the attachment, who sent it, when).
+// ponytail: the newest 1000 events at most (decrypted here; a server's URL filter cannot see into
+// encrypted rooms), stopping at 60 files; page further back on demand if rooms need their whole history.
+pub(crate) async fn list_files(room: Room, tx: UnboundedSender<(String, Arc<Image>)>) -> Vec<(Media, String, u64)> {
+    use matrix_sdk::ruma::events::{AnySyncMessageLikeEvent, AnySyncTimelineEvent, SyncMessageLikeEvent};
+    let (mut out, mut from, mut thumbs) = (vec![], None::<String>, vec![]);
+    for _ in 0..10 {
+        let mut opts = matrix_sdk::room::MessagesOptions::backward().from(from.as_deref());
+        opts.limit = 100u32.into();
+        let Ok(page) = room.messages(opts).await else { break };
+        for ev in &page.chunk {
+            let Ok(AnySyncTimelineEvent::MessageLike(AnySyncMessageLikeEvent::RoomMessage(SyncMessageLikeEvent::Original(m)))) = ev.raw().deserialize() else { continue };
+            let Some(media) = attachment(&m.content.msgtype, &mut thumbs) else { continue };
+            let who = match room.get_member_no_sync(&m.sender).await { Ok(Some(p)) => p.name().to_owned(), _ => m.sender.localpart().to_owned() };
+            out.push((media, who, m.origin_server_ts.0.into()));
+        }
+        from = page.end;
+        if from.is_none() || out.len() >= 60 { break; }
+    }
+    for (key, src, fmt) in thumbs { fetch_image(room.client().media(), tx.clone(), key, src, fmt, (800, 600)); }
+    out.reverse();
+    out
 }

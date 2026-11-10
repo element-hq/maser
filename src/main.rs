@@ -90,12 +90,21 @@ struct RoomSummary {
     threads: Vec<ThreadRow>,
 }
 
-/// A thread, as the room list and the thread index show it: named by its first message.
+/// A thread, as the room list and the thread index show it: named by its first message, as a room is by its name.
+/// A message in brief: who sent it (user id, name, avatar), what it says and when.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Said { id: String, who: String, avatar: Option<OwnedMxcUri>, body: String, ts: u64 }
+
 #[derive(Clone, PartialEq)]
 struct ThreadRow {
     /// The event the thread hangs off.
     root: String,
+    /// The root message and (once replied to) the newest reply, as the threads panel shows them.
+    first: Said,
+    latest: Option<Said>,
     name: String,
+    /// Its newest reply, as a room's preview: "who: what".
+    preview: Option<String>,
     replies: u32,
     /// When it was last replied to.
     ts: u64,
@@ -154,6 +163,10 @@ enum Panel {
     None,
     Members,
     Member(Member),
+    /// The room itself (avatar, name, alias, topic) and the way to the other panels and its settings.
+    Info,
+    /// The room's attachments.
+    Files,
     /// Every thread in the room.
     Threads,
     /// One thread (`Maser::thread`): its timeline and composer.
@@ -184,20 +197,19 @@ struct View {
     draft: String,
     draft_pills: Vec<(String, String)>,
     compose: Compose,
+    edit: Option<(String, String, bool)>,
     focus_composer: bool,
     menu: Option<(String, egui::Pos2)>,
     removing: Option<String>,
     hairline: f32,
 }
 
-/// The thread open in the right panel: its root event, what the panel showed before (the
-/// back button returns there) and its timeline's state.
-struct Thread { root: String, back: Panel, view: View }
+/// The thread open in the right panel: its root event and its timeline's state.
+struct Thread { root: String, view: View }
 
 /// `~/.maser/layout`: window rect, panel widths and the right panel's contents, so a relaunch
 /// draws the same skeleton before the SDK has anything to put in it.
 #[derive(Clone, PartialEq, Default, Debug, Serialize, Deserialize)]
-    edit: Option<(String, String, bool)>,
 struct Persisted {
     win: Option<[f32; 4]>,
     left: Option<f32>,
@@ -215,6 +227,10 @@ struct Persisted {
     /// Per account (user id): its colour, and whether it is toggled on.
     #[serde(default)]
     accounts: HashMap<String, (u32, bool)>,
+    /// The rail's accounts and spaces (user and room ids) in the order they were dragged into;
+    /// any not listed follow, in their own order.
+    #[serde(default)]
+    rail: Vec<String>,
 }
 
 impl Persisted {
@@ -225,12 +241,10 @@ impl Persisted {
         match panel {
             Some("members") => Panel::Members,
             Some("threads") => Panel::Threads,
+            Some("info") => Panel::Info,
+            Some("files") => Panel::Files,
             Some(p) if let Some(id) = p.strip_prefix("member:") => Panel::Member(Member { id: id.to_owned(), name: id.to_owned(), avatar: None, resolved: false }),
             _ => Panel::None,
-    /// The rail's accounts and spaces (user and room ids) in the order they were dragged into;
-    /// any not listed follow, in their own order.
-    #[serde(default)]
-    rail: Vec<String>,
         }
     }
 }
@@ -297,8 +311,6 @@ enum Compose {
     New,
     /// A reply to this event, quoted above the composer: (event id, sender, body).
     Reply(String, String, String),
-    /// A new version of this event; the draft that was being typed comes back afterwards.
-    Edit { id: String, saved: String },
 }
 
 /// A permalink being followed: scroll to this event once it is in the timeline, paginating
@@ -387,6 +399,8 @@ enum Cmd {
     OpenThread(OwnedRoomId, Option<String>),
     /// List the room's threads.
     Threads(OwnedRoomId),
+    /// List the room's attachments (for the files panel).
+    Files(OwnedRoomId),
     /// Send a text message, as a reply when an event id is given.
     Send(OwnedRoomId, String, Option<String>),
     /// Replace a message of ours (timeline item id) with new text.
@@ -508,27 +522,13 @@ struct Maser {
     verify_later: bool,
     /// The account the verify modal is about.
     verify_as: Option<OwnedUserId>,
+    /// The accounts whose session here is not verified.
+    unverified: HashSet<OwnedUserId>,
     /// Who we are logged in as, the one talking in the open room, and whether the
     /// "add another account" login is up.
     accounts: Vec<Account>,
     acting: Option<OwnedUserId>,
     adding: bool,
-    /// y of the bottom of the room header (or call panel): the top of the timeline.
-    hairline: f32,
-    /// A saved session is being restored: show nothing rather than flash the login form.
-    restoring: bool,
-    /// Room to reopen once the room list arrives (`~/.maser/last_room`).
-    restore_room: Option<OwnedRoomId>,
-    layout: Persisted,
-    seen: Persisted, // last layout noticed by `persist` (panel widths are written into `layout` directly)
-    /// Layout changed and not yet written (written once it has been still for half a second).
-    /// The accounts whose session here is not verified.
-    unverified: HashSet<OwnedUserId>,
-    layout_dirty: Option<std::time::Instant>,
-    status: String,
-    hs: String,
-    user: String,
-    pass: String,
     /// The account being asked about logging out of.
     logging_out: Option<OwnedUserId>,
     /// The spaces in tree order with what was missed in each (id, name, avatar, count): worked
@@ -541,6 +541,20 @@ struct Maser {
     panel_was: Panel,
     panel_back: bool,
     rail_cache: Option<Vec<(OwnedRoomId, String, Option<OwnedMxcUri>, u64)>>,
+    /// y of the bottom of the room header (or call panel): the top of the timeline.
+    hairline: f32,
+    /// A saved session is being restored: show nothing rather than flash the login form.
+    restoring: bool,
+    /// Room to reopen once the room list arrives (`~/.maser/last_room`).
+    restore_room: Option<OwnedRoomId>,
+    layout: Persisted,
+    seen: Persisted, // last layout noticed by `persist` (panel widths are written into `layout` directly)
+    /// Layout changed and not yet written (written once it has been still for half a second).
+    layout_dirty: Option<std::time::Instant>,
+    status: String,
+    hs: String,
+    user: String,
+    pass: String,
     rooms: Vec<RoomSummary>,
     selected: Option<OwnedRoomId>,
     /// Rooms viewed, oldest first, and where in them we are (Cmd/Ctrl-[ and ] step through).
@@ -635,7 +649,15 @@ struct Maser {
     thread: Option<Thread>,
     in_thread: bool,
     threads: Option<Vec<ThreadRow>>,
+    /// The open room's attachments, oldest first (`None` while they are fetched): (it, who sent it, when).
+    files: Option<Vec<(Media, String, u64)>>,
     pending_open: Option<OwnedRoomId>,
+    /// While the thread's view is in place: the thread's root, and (asked for from there) the
+    /// event to go to in the room once its view is back.
+    thread_root: Option<String>,
+    pending_goto: Option<String>,
+    /// The SDK side has sent all there is to show of the room just opened (`Maser::open` waits for it).
+    opened: bool,
     /// Joined members of the open room, sorted by id; rows resolve profiles as they show.
     members: Vec<Member>,
     /// How many of the newest timeline items are rendered; grows as the user scrolls up.
@@ -652,12 +674,6 @@ struct Maser {
     /// Content height when a widen/paginate was requested; gates another until it grows.
     anchor: Option<f32>,
     set_offset: Option<f32>,
-    /// While the thread's view is in place: the thread's root, and (asked for from there) the
-    /// event to go to in the room once its view is back.
-    thread_root: Option<String>,
-    pending_goto: Option<String>,
-    /// The SDK side has sent all there is to show of the room just opened (`Maser::open` waits for it).
-    opened: bool,
     /// Back-pagination in flight / the room's start was reached.
     paginating: bool,
     at_start: bool,
@@ -687,6 +703,17 @@ mod anyhow_lite {
 }
 
 fn main() {
+    // Each account holds a pool of connections to each of its four SQLite stores (two or three
+    // files apiece): a few accounts are past the 256 files a macOS app may have open by default,
+    // after which stores, sockets and logins all fail. Ask for more (10240 is macOS's most).
+    #[cfg(unix)]
+    unsafe {
+        let mut l = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+        if libc::getrlimit(libc::RLIMIT_NOFILE, &mut l) == 0 && l.rlim_cur < 10240 {
+            l.rlim_cur = l.rlim_max.min(10240);
+            libc::setrlimit(libc::RLIMIT_NOFILE, &l);
+        }
+    }
     rustls::crypto::ring::default_provider().install_default().expect("rustls provider");
     // `maser --screenshot out.png [--wait secs]`: capture the window after `wait` seconds and exit.
     let shot = std::env::args().skip_while(|a| a != "--screenshot").nth(1);
@@ -703,17 +730,6 @@ fn main() {
         _ => viewport.with_inner_size([900.0, 600.0]),
     };
     viewport = viewport.with_min_inner_size([200.0 + Maser::CENTRE_MIN + 160.0, 300.0]);
-    // Each account holds a pool of connections to each of its four SQLite stores (two or three
-    // files apiece): a few accounts are past the 256 files a macOS app may have open by default,
-    // after which stores, sockets and logins all fail. Ask for more (10240 is macOS's most).
-    #[cfg(unix)]
-    unsafe {
-        let mut l = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
-        if libc::getrlimit(libc::RLIMIT_NOFILE, &mut l) == 0 && l.rlim_cur < 10240 {
-            l.rlim_cur = l.rlim_max.min(10240);
-            libc::setrlimit(libc::RLIMIT_NOFILE, &l);
-        }
-    }
     if let Some(icon) = icon { viewport = viewport.with_icon(icon); }
     // Test runs: macOS stops painting an occluded window, which would stall the frame-driven hook
     // steps and the screenshot, so keep it on top.

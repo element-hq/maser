@@ -185,6 +185,13 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                         }
                     }
                 }
+                Cmd::Files(room) => if let Some(s) = accounts.get(cur) && let Some(r) = s.client.get_room(&room) {
+                    let (ui, tx) = (ui.clone(), s.avatar_tx.clone());
+                    tokio::spawn(async move {
+                        let files = crate::sdk::list_files(r, tx).await;
+                        ui.send(move |m| if m.selected.as_ref() == Some(&room) { m.files = Some(files); });
+                    });
+                }
                 Cmd::Threads(room) => if let Some(r) = accounts.get(cur).and_then(|s| s.client.get_room(&room)) {
                     let ui = ui.clone();
                     tokio::spawn(async move {
@@ -422,6 +429,9 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                         }
                     }));
                     });
+                } else {
+                    // No such timeline (not this account's room): nothing is coming, so stop the spinner.
+                    ui.send(move |m| m.within(threaded, |m| if m.selected.as_ref() == Some(&id) { m.paginating = false; m.at_start = true; }));
                 }
                 Cmd::React(room, item, key) => if let Some(s) = accounts.get_mut(cur) && let Some(tl) = s.timeline(&room).await {
                     let _ = tl.toggle_reaction(&item_id(&item), &key).await;
@@ -429,9 +439,6 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                 // Member list: ids only (one cheap store query); rows resolve their profile
                 // as they scroll into view. Sorted by id since names aren't known yet.
                 Cmd::Members(id) => if let Some(s) = accounts.get_mut(cur) {
-                } else {
-                    // No such timeline (not this account's room): nothing is coming, so stop the spinner.
-                    ui.send(move |m| m.within(threaded, |m| if m.selected.as_ref() == Some(&id) { m.paginating = false; m.at_start = true; }));
                     s.profiled.clear();
                     // Those the store knows of now (with lazy loading: whoever has spoken lately), the
                     // first screenful with their profiles so the list shows whole; then everyone, once
@@ -617,6 +624,7 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                             name_ids(spaces.iter().map(|s| (s.id.to_string(), s.name.clone(), s.avatar.as_ref().map(|u| u.to_string()))));
                             if m.space.as_ref().is_some_and(|id| !spaces.iter().any(|s| &s.id == id)) { m.space = None; }
                             m.spaces = spaces;
+                            m.rail_cache = None;
                         });
                     }
                 }
@@ -624,4 +632,3 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
         }
     }
 }
-                            m.rail_cache = None;
