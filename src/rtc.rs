@@ -660,6 +660,9 @@ async fn subscribe(inner: &Arc<Inner>, sfu: &Arc<SfuClient>, identity: &str, kid
             remotes.insert(identity.to_owned(), Peer { demand: true, ..Default::default() });
             inner.emit(ConnectionEvent::RemoteJoined { identity: identity.to_owned() });
         }
+        // A key the peer has sent ahead of using it (a rotation): nothing is published under it
+        // yet, and what plays under the key before must keep playing until something is.
+        if tracks.is_empty() { return }
         let peer = remotes.get_mut(identity).unwrap();
         peer.key = (kid, key.to_vec());
         peer.origin = origin.to_owned();
