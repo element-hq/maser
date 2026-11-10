@@ -326,10 +326,29 @@ impl Text {
         let link = resp.hover_pos().filter(|_| !self.links.is_empty()).and_then(|pos| {
             let ch = galley.cursor_from_pos(pos - resp.rect.min).index;
             let byte = galley.text().char_indices().nth(ch.into()).map_or(galley.text().len(), |(b, _)| b);
-            self.links.iter().find(|(r, _)| r.contains(&byte)).map(|(_, u)| u.clone())
+            self.links.iter().find(|(r, _)| r.contains(&byte)).cloned()
         });
-        if let Some(url) = link {
+        if let Some((range, url)) = link {
             ui.output_mut(|o| o.cursor_icon = egui::CursorIcon::PointingHand);
+            // Underlined while pointed at (a pill has its background instead), just under the
+            // baseline: a format's own underline sits at the bottom of the line's height.
+            if !self.pills.iter().any(|(r, _)| *r == range) {
+                let chars = |byte: usize| galley.text()[..byte].chars().count();
+                let (from, to, mut n) = (chars(range.start), chars(range.end), 0);
+                let colour = c(if url.starts_with("maser:") { TEXT_SECONDARY } else { LINK });
+                for row in &galley.rows {
+                    let mut span: Option<(f32, f32, f32)> = None;
+                    for g in &row.glyphs {
+                        if (from..to).contains(&n) { span = Some((span.map_or(g.pos.x, |s| s.0), g.max_x(), g.pos.y)); }
+                        n += 1;
+                    }
+                    if row.ends_with_newline { n += 1; }
+                    if let Some((a, b, y)) = span {
+                        let at = resp.rect.min + row.pos.to_vec2();
+                        ui.painter().hline((at.x + a)..=(at.x + b), at.y + y + 2.0, Stroke::new(1.0, colour));
+                    }
+                }
+            }
             // Where it goes, when the text does not say (a pill, a named link).
             if !url.starts_with("maser:") && !galley.text().contains(&url) { resp = resp.on_hover_text_at_pointer(&url); }
             if resp.clicked() {
@@ -342,8 +361,11 @@ impl Text {
     }
 }
 
+const LINK: u32 = 0x60a5fa;
+
+/// A link by its colour; `Text::block` underlines it while it is pointed at.
 pub(crate) fn link_format(f: &TextFormat) -> TextFormat {
-    TextFormat { color: c(0x60a5fa), underline: Stroke::new(1.0, c(0x60a5fa)), ..f.clone() }
+    TextFormat { color: c(LINK), ..f.clone() }
 }
 
 /// Two versions of a message as one text: words only in the old one struck through in red,

@@ -23,11 +23,12 @@ impl Maser {
         if !thread { return f(self); }
         let Some(mut t) = self.thread.take() else { return };
         self.swap_view(&mut t.view);
-        self.in_thread = true;
+        (self.in_thread, self.thread_root) = (true, Some(t.root.clone()));
         f(self);
-        self.in_thread = false;
+        (self.in_thread, self.thread_root) = (false, None);
         self.swap_view(&mut t.view);
         self.thread = Some(t);
+        if let Some(id) = self.pending_goto.take() { self.goto = Some(Goto { id, pages: 0, settle: 3 }); }
         if let Some(id) = self.pending_open.take() { self.open(id); }
     }
 
@@ -93,15 +94,15 @@ impl Maser {
     }
 
     /// Recolour an account or toggle it (remembered in the layout).
-    pub(crate) fn set_account(&mut self, user: &OwnedUserId, colour: Option<u32>, on: Option<bool>) {
     /// Is this the one account whose rooms show? (It cannot be turned off: some account's always do.)
     pub(crate) fn only_on(&self, user: &OwnedUserId) -> bool {
         self.account_on(user) && !self.accounts.iter().any(|a| a.user != *user && self.account_on(&a.user))
     }
 
+    pub(crate) fn set_account(&mut self, user: &OwnedUserId, colour: Option<u32>, on: Option<bool>) {
         let n = self.accounts.iter().position(|a| a.user == *user).unwrap_or(0);
-        let e = self.layout.accounts.entry(user.to_string()).or_insert((SWATCHES[n % SWATCHES.len()], true));
         if on == Some(false) && self.only_on(user) { return; }
+        let e = self.layout.accounts.entry(user.to_string()).or_insert((SWATCHES[n % SWATCHES.len()], true));
         *e = (colour.unwrap_or(e.0), on.unwrap_or(e.1));
         self.send_off();
     }
@@ -117,9 +118,9 @@ impl Maser {
     /// share it top to bottom.
     pub(crate) fn account_line(&self, ui: &egui::Ui, rect: Rect, who: &[OwnedUserId]) {
         let p = ui.painter().with_clip_rect(ui.clip_rect().union(Rect::from_min_max(pos2(rect.left(), ui.clip_rect().top()), ui.clip_rect().left_bottom())));
-        let h = rect.height() / who.len().max(1) as f32;
         // With one account's rooms showing there is nothing to tell apart.
         if self.accounts.iter().filter(|a| self.account_on(&a.user)).count() < 2 { return; }
+        let h = rect.height() / who.len().max(1) as f32;
         for (n, u) in who.iter().enumerate() {
             let r = Rect::from_min_size(rect.left_top() + Vec2::new(0.0, n as f32 * h), Vec2::new(rect.width(), h));
             let (top, bottom) = (if n == 0 { 2 } else { 0 }, if n + 1 == who.len() { 2 } else { 0 });
@@ -153,8 +154,8 @@ impl Maser {
         name_ids(rooms.iter().flat_map(|r| { let av = r.avatar.as_ref().map(|u| u.to_string()); [Some((r.id.to_string(), r.name.clone(), av.clone())), r.alias.clone().map(|a| (a, r.name.clone(), av))] }).flatten());
         self.rooms = rooms;
     }
-
         self.rail_cache = None;
+
     pub(crate) fn set_items(&mut self, items: Vec<Item>) {
         name_ids(items.iter().map(|i| (i.sender_id.clone(), i.sender.clone(), i.avatar.as_ref().map(|u| u.to_string()))));
         event_senders(items.iter().filter(|i| i.remote()).map(|i| (i.id.clone(), i.sender_id.clone())));
@@ -245,13 +246,13 @@ impl Maser {
 
 }
 
-impl eframe::App for Maser {
         // The room arrives in pieces (members, topic, timeline): wait for the lot, so that it
         // shows in one frame instead of filling in over several. Not for long: a room that
         // takes longer (its first visit, a slow store) fills in as it comes after all.
         self.opened = false;
         let until = std::time::Instant::now() + Duration::from_millis(250);
         while !self.opened && let Ok(f) = self.rx.recv_timeout(until.saturating_duration_since(std::time::Instant::now())) { f(self); }
+impl eframe::App for Maser {
     /// Leave a live call before the process goes, so the SFU session is closed and the
     /// membership left now (not at the idle timeout or the dead man's switch).
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
@@ -275,11 +276,11 @@ impl eframe::App for Maser {
         if self.logged_in {
             // Smoke test hooks: MASER_OPEN=<room name substring>, MASER_PANEL=members.
             if self.selected.is_none() && let Ok(want) = std::env::var("MASER_OPEN") && let Some(r) = self.rooms.iter().find(|r| r.name.contains(&want)) {
-                let id = r.id.clone();
         // MASER_TRACE: what asked for this frame, about once a second (for when it paints without pause).
         if std::env::var_os("MASER_TRACE").is_some() && ui.ctx().current_pass_index() == 0 && ui.ctx().cumulative_frame_nr() % 60 == 0 {
             eprintln!("repaint: t {:.3} frame {} dt {:.1}ms {}", t(), ui.ctx().cumulative_frame_nr(), ui.input(|i| i.unstable_dt) * 1e3, ui.ctx().repaint_causes().iter().map(|c| c.to_string()).collect::<Vec<_>>().join("; "));
         }
+                let id = r.id.clone();
                 self.open(id.clone());
                 if std::env::var("MASER_PANEL").is_ok() { self.panel = Panel::Members; self.send(Cmd::Members(id)); }
             }
@@ -483,8 +484,8 @@ impl eframe::App for Maser {
         } else if self.restoring {
             self.main(ui); // empty skeleton in the saved layout
         } else {
-            egui::CentralPanel::default().show(ui, |ui| self.login(ui));
             self.logout_modal(ctx);
+            egui::CentralPanel::default().show(ui, |ui| self.login(ui));
         }
         self.persist(ctx);
         if let Some((path, t0, wait)) = &self.shot {

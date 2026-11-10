@@ -85,7 +85,6 @@ impl Maser {
             let context = match &self.compose {
                 Compose::New => None,
                 Compose::Reply(_, who, what) => Some((format!("Replying to {who}"), what.clone())),
-                Compose::Edit { .. } => Some(("Editing message".to_owned(), String::new())),
             };
             if let Some((title, quote)) = context {
                 let row = ui.horizontal(|ui| {
@@ -128,6 +127,10 @@ impl Maser {
                         let none = egui::Modifiers::NONE;
                         if i.consume_key(none, egui::Key::ArrowDown) { self.ac_sel = (self.ac_sel + 1) % n; }
                         if i.consume_key(none, egui::Key::ArrowUp) { self.ac_sel = (self.ac_sel + n - 1) % n; }
+        let (indent, gap) = columns(self.in_thread);
+        // The input's box starts its own margin left of the body column (where the gap allows), so
+        // what is typed, in the timeline's font, starts where the timeline's text does.
+        let inset = (gap - ui.spacing().item_spacing.x).min(8.0);
                         if i.consume_key(none, egui::Key::Enter) { pick = Some(self.ac_sel); }
                         if i.consume_key(none, egui::Key::Escape) { self.ac_off = token.as_ref().map(|t| t.0); }
                     });
@@ -138,8 +141,10 @@ impl Maser {
                 if self.compose != Compose::New && (self.icon_button(ui, "close").on_hover_text("Cancel").clicked() || esc) {
                     self.cancel_compose();
                 }
-                let hint = if matches!(self.compose, Compose::Reply(..)) { "Reply…" } else if self.in_thread { "Reply in thread…" } else { "Message…" };
-                // With several accounts: who we are talking as here, at the far left.
+                // (Short in a thread: a hint that wraps in the narrow panel makes its composer taller than the room's.)
+                let hint = if matches!(self.compose, Compose::Reply(..)) || self.in_thread { "Reply…" } else { "Message…" };
+                // The input starts where the timeline's message bodies do, leaving the avatar column:
+                // with several accounts, who we are talking as here goes in it.
                 let me = self.acting.clone().filter(|_| enabled && self.accounts.len() > 1).and_then(|u| self.accounts.iter().find(|a| a.user == u).cloned());
                 // Enter sends; Shift-Enter is a line break (what Enter is to a multiline edit).
                 // ponytail: the input grows with its lines without limit; scroll it past a dozen if essays get pasted.
@@ -149,7 +154,7 @@ impl Maser {
                 let pasted = ui.input(|i| i.events.iter().find_map(|e| if let egui::Event::Paste(s) = e { Some(s.clone()) } else { None })).filter(|_| focused);
                 self.draft_pills.retain(|(l, _)| self.draft.contains(l.as_str()));
                 let pills = self.draft_pills.clone();
-                let fmt = TextFormat { font_id: egui::TextStyle::Body.resolve(ui.style()), color: ui.visuals().override_text_color.unwrap_or_else(|| ui.visuals().widgets.inactive.text_color()), ..Default::default() };
+                let fmt = TextFormat { font_id: FontId::proportional(BODY), color: ui.visuals().override_text_color.unwrap_or_else(|| ui.visuals().widgets.inactive.text_color()), ..Default::default() };
                 let mut layouter = |ui: &egui::Ui, text: &dyn egui::TextBuffer, wrap: f32| {
                     let mut job = LayoutJob::default();
                     job.wrap.max_width = wrap;
@@ -212,9 +217,10 @@ impl Maser {
                     let who = self.selected.as_ref().and_then(|id| self.rooms.iter().find(|r| &r.id == id)).map(|r| r.who.clone()).filter(|w| !w.is_empty()).unwrap_or_else(|| vec![a.user.clone()]);
                     // The account talking left the list (toggled off, logged out): another of the room's takes over.
                     if !who.contains(&a.user) { self.act_as(who[0].clone()); }
-                    let resp = self.avatar(ui, a.avatar.as_ref(), a.user.as_str(), &a.name, 28.0).on_hover_text(format!("Talking as {}", a.user));
+                    ui.add_space(gap - ui.spacing().item_spacing.x - inset);
+                    let resp = self.avatar(ui, a.avatar.as_ref(), a.user.as_str(), &a.name, AVATAR).on_hover_text(format!("Talking as {}", a.user));
                     // The line and avatar are who is talking; with more of our accounts in the room, the avatar picks another.
-                    self.account_line(ui, Rect::from_min_size(resp.rect.left_top() - Vec2::new(16.0, 0.0), Vec2::new(3.0, 28.0)), std::slice::from_ref(&a.user)); // 16: against the panel's edge
+                    self.account_line(ui, Rect::from_min_size(pos2(ui.clip_rect().left(), resp.rect.top()), Vec2::new(3.0, AVATAR)), std::slice::from_ref(&a.user)); // against the panel's edge
                     if who.len() > 1 {
                         egui::Popup::menu(&resp.on_hover_cursor(egui::CursorIcon::PointingHand)).show(|ui| for u in &who {
                             if ui.selectable_label(*u == a.user, format!("Talk as {u}")).clicked() { self.act_as(u.clone()); ui.close(); }
