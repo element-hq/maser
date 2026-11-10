@@ -431,6 +431,8 @@ struct Maser {
     pass: String,
     rooms: Vec<RoomSummary>,
     selected: Option<OwnedRoomId>,
+    /// Rooms viewed, oldest first, and where in them we are (Cmd/Ctrl-[ and ] step through).
+    trail: (Vec<OwnedRoomId>, usize),
     items: Vec<Item>,
     draft: String,
     compose: Compose,
