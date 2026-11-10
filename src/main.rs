@@ -227,6 +227,10 @@ impl Persisted {
             Some(p) if let Some(id) = p.strip_prefix("member:") => Panel::Member(Member { id: id.to_owned(), name: id.to_owned(), avatar: None, resolved: false }),
             _ => Panel::None,
         }
+    /// The rail's accounts and spaces (user and room ids) in the order they were dragged into;
+    /// any not listed follow, in their own order.
+    #[serde(default)]
+    rail: Vec<String>,
     }
 }
 
@@ -353,9 +357,9 @@ enum Section { Fav, Invite, Dm, Room, Low }
 /// The room list's sections, in order, with their labels (which also key their saved layout).
 const SECTIONS: [(Section, &str); 5] = [(Section::Fav, "Favourites"), (Section::Invite, "Invites"), (Section::Dm, "People"), (Section::Room, "Rooms"), (Section::Low, "Low priority")];
 
-/// A joined space and what it lists as children (rooms and spaces).
+/// A joined space, what it lists as children (rooms and spaces) and which of our accounts are in it.
 #[derive(Clone, PartialEq)]
-struct Space { id: OwnedRoomId, name: String, avatar: Option<OwnedMxcUri>, children: Vec<OwnedRoomId> }
+struct Space { id: OwnedRoomId, name: String, avatar: Option<OwnedMxcUri>, children: Vec<OwnedRoomId>, who: Vec<OwnedUserId> }
 
 /// When something happened, briefly, for the room list: the time today, the weekday within the
 /// last week, else the date.
@@ -518,17 +522,13 @@ struct Maser {
     /// Layout changed and not yet written (written once it has been still for half a second).
     layout_dirty: Option<std::time::Instant>,
     status: String,
+    /// The accounts whose session here is not verified.
+    unverified: HashSet<OwnedUserId>,
     hs: String,
     user: String,
     pass: String,
     rooms: Vec<RoomSummary>,
     selected: Option<OwnedRoomId>,
-    /// Rooms viewed, oldest first, and where in them we are (Cmd/Ctrl-[ and ] step through).
-    trail: (Vec<OwnedRoomId>, usize),
-    items: Vec<Item>,
-    draft: String,
-    /// Pills in the draft: (their marked label as it sits in the text, the link).
-    draft_pills: Vec<(String, String)>,
     /// The account being asked about logging out of.
     logging_out: Option<OwnedUserId>,
     /// The spaces in tree order with what was missed in each (id, name, avatar, count): worked
@@ -541,6 +541,12 @@ struct Maser {
     panel_was: Panel,
     panel_back: bool,
     rail_cache: Option<Vec<(OwnedRoomId, String, Option<OwnedMxcUri>, u64)>>,
+    /// Rooms viewed, oldest first, and where in them we are (Cmd/Ctrl-[ and ] step through).
+    trail: (Vec<OwnedRoomId>, usize),
+    items: Vec<Item>,
+    draft: String,
+    /// Pills in the draft: (their marked label as it sits in the text, the link).
+    draft_pills: Vec<(String, String)>,
     compose: Compose,
     /// Give the composer keyboard focus on the next frame (a reply or edit was just started).
     focus_composer: bool,
@@ -646,18 +652,18 @@ struct Maser {
     at_start: bool,
     /// `--screenshot path`: capture after `shot_wait` seconds and exit (smoke test).
     shot: Option<(String, std::time::Instant, f64)>,
-    shot_n: u32,
-    /// The call we are in (or that just ended, until dismissed).
-    call: Option<rtc::CallState>,
-    /// Latest video frame per tile ("you" = our preview, else member id) and its texture.
-    call_frames: HashMap<String, Arc<egui::ColorImage>>,
-    call_tex: HashMap<String, (egui::TextureHandle, usize)>,
     /// While the thread's view is in place: the thread's root, and (asked for from there) the
     /// event to go to in the room once its view is back.
     thread_root: Option<String>,
     pending_goto: Option<String>,
     /// The SDK side has sent all there is to show of the room just opened (`Maser::open` waits for it).
     opened: bool,
+    shot_n: u32,
+    /// The call we are in (or that just ended, until dismissed).
+    call: Option<rtc::CallState>,
+    /// Latest video frame per tile ("you" = our preview, else member id) and its texture.
+    call_frames: HashMap<String, Arc<egui::ColorImage>>,
+    call_tex: HashMap<String, (egui::TextureHandle, usize)>,
     /// The tile height last reported per member, so a layout change reports once.
     call_tile_h: HashMap<String, u32>,
     /// CoreLocation, started when the location picker first opens.
@@ -697,12 +703,6 @@ fn main() {
     // steps and the screenshot, so keep it on top.
     if shot.is_some() { viewport = viewport.with_always_on_top(); }
     let opts = eframe::NativeOptions { viewport, ..Default::default() };
-    eframe::run_native("maser", opts, Box::new(move |cc| {
-        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
-        let (ui_tx, ui_rx) = std::sync::mpsc::channel();
-        install_fonts(&cc.egui_ctx);
-        // Animated scroll targets outlive the frame that set them and fight the offset
-        // corrections the timeline makes when history is prepended.
     // Each account holds a pool of connections to each of its four SQLite stores (two or three
     // files apiece): a few accounts are past the 256 files a macOS app may have open by default,
     // after which stores, sockets and logins all fail. Ask for more (10240 is macOS's most).
@@ -714,6 +714,12 @@ fn main() {
             libc::setrlimit(libc::RLIMIT_NOFILE, &l);
         }
     }
+    eframe::run_native("maser", opts, Box::new(move |cc| {
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        let (ui_tx, ui_rx) = std::sync::mpsc::channel();
+        install_fonts(&cc.egui_ctx);
+        // Animated scroll targets outlive the frame that set them and fight the offset
+        // corrections the timeline makes when history is prepended.
         // Pad, prepend and stale-offset corrections can each need a re-run of the same frame.
         cc.egui_ctx.options_mut(|o| o.max_passes = std::num::NonZeroUsize::new(4).unwrap());
         cc.egui_ctx.all_styles_mut(|s| {

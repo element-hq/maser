@@ -82,7 +82,11 @@ impl Sdk {
             if std::env::var_os("MASER_TRACE").is_some() { eprintln!("verified: t {:.3} {v:?}", t()); }
             // One modal for every account: it stays with an unverified one until that is dealt with.
             let me = me.clone();
-            ui2.send(move |m| if v == Some(false) { m.verified = v; m.verify_as = me; } else if m.verify_as.is_none() || m.verify_as == me { m.verified = v; });
+            ui2.send(move |m| {
+                // Each account's own state, for its menu (which offers another go at one left unverified).
+                if let Some(u) = &me { if v == Some(false) { m.unverified.insert(u.clone()); } else { m.unverified.remove(u); } }
+                if v == Some(false) { m.verified = v; m.verify_as = me; } else if m.verify_as.is_none() || m.verify_as == me { m.verified = v; }
+            });
             if vs.next().await.is_none() { break; }
         } });
         if std::env::var_os("MASER_TRACE").is_some() {
@@ -155,13 +159,13 @@ pub(crate) fn fetch_avatar(media: matrix_sdk::Media, uri: OwnedMxcUri, tx: Unbou
     }
 
     pub(crate) async fn timeline(&mut self, id: &OwnedRoomId) -> Option<Arc<Timeline>> {
+}
+
+impl Sdk {
         if self.in_thread && let Some((_, _, t)) = &self.thread { return Some(t.clone()); }
         if let Some(t) = self.timelines.get(id) {
             return Some(t.clone());
         }
-}
-
-impl Sdk {
         let room: Room = self.client.get_room(id)?;
         let t = Arc::new(room.timeline_builder().with_focus(TimelineFocus::Live { hide_threaded_events: true }).build().await.ok()?);
         // What is already held (at least the event the room list previews) shows at once; the view asks for history.
@@ -224,7 +228,8 @@ impl Sdk {
                 OwnedRoomId::try_from(key.ok().flatten()?).ok()
             }).collect();
             self.fetch_avatar(r.avatar_url().as_ref());
-            out.push(Space { id: r.room_id().to_owned(), name: r.cached_display_name().map(|n| n.to_string()).unwrap_or_else(|| r.room_id().to_string()), avatar: r.avatar_url(), children });
+            if let Some(u) = r.avatar_url() && self.fetched.insert(format!("sq:{u}")) { fetch_avatar(self.client.media(), u, self.avatar_tx.clone(), true); }
+            out.push(Space { id: r.room_id().to_owned(), name: r.cached_display_name().map(|n| n.to_string()).unwrap_or_else(|| r.room_id().to_string()), avatar: r.avatar_url(), children, who: self.client.user_id().map(|u| u.to_owned()).into_iter().collect() });
         }
         out.sort_by_key(|s| s.name.to_lowercase());
         out

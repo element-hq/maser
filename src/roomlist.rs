@@ -64,8 +64,9 @@ impl Maser {
         self.layout.left = Some(left);
     }
 
-    /// The rail at the far left (when in any spaces): "All chats" and each joined space in
-    /// tree order, badged with the notifications missed in its rooms; click to switch to it.
+    /// The rail at the far left: our accounts, then (when in any spaces) "All chats", the space
+    /// we are in and those with notifications missed in their rooms (the count is their badge),
+    /// in tree order; click to switch to one. The rest are in the switcher.
     pub(crate) fn space_panel(&mut self, ui: &mut egui::Ui) {
         let missed = |m: &Maser, within: Option<&HashSet<OwnedRoomId>>| m.rooms.iter().filter(|r| within.is_none_or(|w| w.contains(&r.id))).map(|r| r.notifs).sum::<u64>();
         let mut entries = vec![];
@@ -80,10 +81,13 @@ impl Maser {
         egui::Panel::left("spaces").resizable(false).default_size(56.0).min_size(56.0).max_size(56.0).show(ui, |ui| {
             egui::ScrollArea::vertical().auto_shrink(false).scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(ui, |ui| ui.vertical_centered(|ui| {
                 ui.add_space(6.0);
-                self.account_rail(ui);
+                self.account_rail(ui, &mut rail);
                 for (id, name, avatar, n) in entries {
-                    let resp = self.avatar(ui, avatar.as_ref(), id.as_ref().map_or("all chats", |i| i.as_str()), &name, 36.0).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(&name);
-                    if self.space == id { ui.painter().circle_stroke(resp.rect.center(), 21.0, Stroke::new(2.0, c(ACCENT))); }
+                    let resp = self.space_avatar(ui, avatar.as_ref(), id.as_ref().map(|i| i.as_str()), &name, 36.0).on_hover_cursor(egui::CursorIcon::PointingHand);
+                    let resp = match &id { Some(i) => { let r = resp.interact(Sense::drag()); rail.push((i.to_string(), 1, r.rect, r.dragged(), r.drag_stopped())); r } None => resp };
+                    // Its name at once (not after the usual pause): the rail is all initials and avatars.
+                    if resp.hovered() && !resp.dragged() { egui::Tooltip::always_open(ui.ctx().clone(), resp.layer_id, resp.id, &resp).gap(4.0).show(|ui| ui.label(&name)); }
+                    if self.space == id { ui.painter().rect_stroke(resp.rect.expand(2.0), 11.0, Stroke::new(2.0, c(ACCENT)), egui::StrokeKind::Outside); }
                     if n > 0 {
                         let count = ui.painter().layout_no_wrap(n.to_string(), FontId::proportional(10.0), Color32::WHITE);
                         let b = Rect::from_center_size(resp.rect.right_top() + Vec2::new(-4.0, 4.0), Vec2::new((count.size().x + 8.0).max(16.0), 16.0));
@@ -93,16 +97,30 @@ impl Maser {
                     if resp.clicked() { self.space = id; }
                     ui.add_space(10.0);
                 }
+                // One being dragged: a line where it would go, among its kind, and on release it goes there.
+                if let Some((key, kind, _, _, dropped)) = rail.iter().find(|r| r.3 || r.4).cloned() && let Some(p) = ui.input(|i| i.pointer.interact_pos()) {
+                    let peers: Vec<_> = rail.iter().filter(|r| r.1 == kind && r.0 != key).collect();
+                    let before = peers.iter().find(|r| p.y < r.2.center().y);
+                    if let Some(y) = before.map(|r| r.2.top() - 5.0).or(peers.last().map(|r| r.2.bottom() + 5.0)) {
+                        ui.painter().hline(ui.max_rect().x_range().shrink(6.0), y, Stroke::new(2.0, c(ACCENT)));
+                    }
+                    ui.output_mut(|o| o.cursor_icon = egui::CursorIcon::Grabbing);
+                    if dropped { let before = before.map(|r| r.0.clone()); self.rail_move(kind, key, before); }
+                }
             }));
         });
     }
 
-    /// Our accounts, at the top of the rail: each avatar opens that account's menu. One that is
-    /// on has its colour as a line to its left; one that is off is greyed out.
-    fn account_rail(&mut self, ui: &mut egui::Ui) {
-        for (n, a) in self.accounts.clone().into_iter().enumerate() {
+    /// Our accounts, at the top of the rail: a click of either button opens that account's menu.
+    /// One that is off is greyed out; while several are on, each has its colour as a line to its left.
+    fn account_rail(&mut self, ui: &mut egui::Ui, rail: &mut Vec<(String, u8, Rect, bool, bool)>) {
+        let mut accounts: Vec<(usize, Account)> = self.accounts.clone().into_iter().enumerate().collect();
+        accounts.sort_by_key(|(_, a)| self.rail_rank(a.user.as_str()));
+        for (n, a) in accounts {
             let on = self.account_on(&a.user);
-            let resp = self.avatar(ui, a.avatar.as_ref(), a.user.as_str(), &a.name, 36.0).on_hover_cursor(egui::CursorIcon::PointingHand);
+            let resp = self.avatar(ui, a.avatar.as_ref(), a.user.as_str(), &a.name, 36.0).on_hover_cursor(egui::CursorIcon::PointingHand).interact(Sense::drag());
+            rail.push((a.user.to_string(), 0, resp.rect, resp.dragged(), resp.drag_stopped()));
+            if resp.secondary_clicked() { egui::Popup::open_id(ui.ctx(), egui::Popup::default_response_id(&resp)); }
             if on { self.account_line(ui, Rect::from_min_size(pos2(ui.ctx().content_rect().left(), resp.rect.top()), Vec2::new(3.0, 36.0)), std::slice::from_ref(&a.user)); }
             else { ui.painter().circle_filled(resp.rect.center(), 18.5, c(BG_CANVAS).gamma_multiply(0.7)); }
             let open = egui::Id::unique("account open");
@@ -120,6 +138,21 @@ impl Maser {
         }
     }
 
+    /// Where an account or space comes in the rail: as dragged, else after those that were.
+    fn rail_rank(&self, id: &str) -> usize { self.layout.rail.iter().position(|k| k == id).unwrap_or(usize::MAX) }
+
+    /// An account (kind 0) or space (1) dragged to before another of its kind (or to their end).
+    /// The order kept is of all of that kind, the spaces the rail is not showing included.
+    fn rail_move(&mut self, kind: u8, key: String, before: Option<String>) {
+        let mut all: Vec<String> = if kind == 0 { self.accounts.iter().map(|a| a.user.to_string()).collect() } else { self.space_tree(None).into_iter().map(|(_, s)| s.id.to_string()).collect() };
+        all.sort_by_key(|k| self.rail_rank(k));
+        all.retain(|k| *k != key);
+        let at = before.and_then(|b| all.iter().position(|k| *k == b)).unwrap_or(all.len());
+        all.insert(at, key);
+        self.layout.rail.retain(|k| !all.contains(k));
+        self.layout.rail.extend(all);
+    }
+
     /// Who an account is, whether its rooms show, its colour, and managing it, logging it out
     /// or adding another.
     fn account_menu(&mut self, ui: &mut egui::Ui, a: &Account, on: bool) {
@@ -133,7 +166,7 @@ impl Maser {
         });
         ui.add_space(4.0);
         let mut show = on;
-        if ui.checkbox(&mut show, "Show this account's rooms").changed() { self.set_account(&a.user, None, Some(show)); }
+        if ui.add_enabled(!self.only_on(&a.user), egui::Checkbox::new(&mut show, "Show this account's rooms")).changed() { self.set_account(&a.user, None, Some(show)); }
         let mine = self.account_colour(&a.user);
         ui.horizontal(|ui| for s in SWATCHES {
             let (r, resp) = ui.allocate_exact_size(Vec2::splat(20.0), Sense::click());
@@ -142,14 +175,14 @@ impl Maser {
             if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() { self.set_account(&a.user, Some(s), None); }
         });
         ui.separator();
-        if a.oidc && ui.button("Manage account").clicked() { self.send(Cmd::Manage(a.user.clone())); ui.close(); }
-        // Logging out loses this device's keys: ask twice.
-        let sure = egui::Id::unique(("log out", a.user.as_str()));
-        let asked = ui.ctx().data(|d| d.get_temp::<bool>(sure)).unwrap_or(false);
-        if ui.button(RichText::new(if asked { "Really log out? Click again" } else { "Log out" }).color(c(CRITICAL))).clicked() {
-            ui.ctx().data_mut(|d| d.insert_temp(sure, !asked));
-            if asked { self.send(Cmd::Logout(a.user.clone())); ui.close(); }
+        // Verification put off or failed: another go at it.
+        if self.unverified.contains(&a.user) && ui.button("Verify this session").clicked() {
+            (self.verify_as, self.verified, self.verify, self.verify_later) = (Some(a.user.clone()), Some(false), Verify::Idle, false);
+            ui.close();
         }
+        if a.oidc && ui.button("Manage account").clicked() { self.send(Cmd::Manage(a.user.clone())); ui.close(); }
+        // (Asked about first, in a modal: it loses this device's keys.)
+        if ui.button(RichText::new("Log out").color(c(CRITICAL))).clicked() { self.logging_out = Some(a.user.clone()); ui.close(); }
         ui.separator();
         if ui.button("Add another account").clicked() { self.add_account(); ui.close(); }
     }
@@ -168,7 +201,7 @@ impl Maser {
         Self::header(ui, |ui| {
             let title = ui.scope_builder(egui::UiBuilder::new().sense(Sense::click()), |ui| {
                 ui.set_max_width(ui.available_width() - 84.0); // room for the two buttons
-                if let Some(s) = &space { self.avatar(ui, s.avatar.as_ref(), s.id.as_str(), &s.name, 24.0); }
+                if let Some(s) = &space { self.space_avatar(ui, s.avatar.as_ref(), Some(s.id.as_str()), &s.name, 24.0); }
                 ui.add(Label::new(bold(space.as_ref().map_or("All chats", |s| &s.name)).size(16.0)).truncate().selectable(false));
                 let chevron = self.icon(ui.ctx(), "chevron-down");
                 ui.add(egui::Image::from_texture((chevron, Vec2::splat(16.0))).tint(c(TEXT_SECONDARY)));
@@ -193,27 +226,66 @@ impl Maser {
         let edit = ui.add(TextEdit::singleline(&mut self.space_filter).margin(egui::Margin::symmetric(8, 6)).hint_text("Filter spaces").desired_width(f32::INFINITY));
         edit.request_focus(); // the only thing to type into while the switcher is open
         let q = self.space_filter.trim().to_lowercase();
-        let rows: Vec<(usize, Space)> = if q.is_empty() { self.space_tree() } else { self.spaces.iter().filter(|s| s.name.to_lowercase().contains(&q)).map(|s| (0, s.clone())).collect() };
+        // With several accounts on, each one's spaces under its name (one that several are in, under each).
+        let on: Vec<Account> = self.accounts.iter().filter(|a| self.account_on(&a.user)).cloned().collect();
+        let groups: Vec<Option<Account>> = if on.len() > 1 { on.into_iter().map(Some).collect() } else { vec![None] };
+        let groups: Vec<(Option<Account>, Vec<(usize, Space)>)> = groups.into_iter().map(|a| {
+            let who = a.as_ref().map(|a| &a.user);
+            let rows = if q.is_empty() { self.space_tree(who) } else { self.spaces.iter().filter(|s| who.is_none_or(|u| s.who.contains(u)) && s.name.to_lowercase().contains(&q)).map(|s| (0, s.clone())).collect() };
+            (a, rows)
+        }).filter(|(_, rows)| !rows.is_empty()).collect();
         let mut pick = None;
-        if edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && let Some((_, s)) = rows.first() { pick = Some(Some(s.id.clone())); }
+        if edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && let Some((_, s)) = groups.first().and_then(|g| g.1.first()) { pick = Some(Some(s.id.clone())); }
         ui.add_space(4.0);
         egui::ScrollArea::vertical().max_height(360.0).min_scrolled_height(360.0).show(ui, |ui| {
-            if q.is_empty() && self.space_row(ui, 0, None, "all chats", "All chats", self.space.is_none()) { pick = Some(None); }
-            for (depth, s) in &rows {
-                if self.space_row(ui, *depth, s.avatar.as_ref(), s.id.as_str(), &s.name, self.space.as_ref() == Some(&s.id)) { pick = Some(Some(s.id.clone())); }
+            if q.is_empty() && self.space_row(ui, 0, None, None, "All chats", self.space.is_none()) { pick = Some(None); }
+            for (a, rows) in &groups {
+                if let Some(a) = a {
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        let (dot, _) = ui.allocate_exact_size(Vec2::new(14.0, 14.0), Sense::hover());
+                        ui.painter().circle_filled(dot.center(), 3.5, self.account_colour(&a.user));
+                        ui.add(Label::new(RichText::new(a.user.as_str()).size(11.0).color(c(TEXT_SECONDARY))).truncate().selectable(false));
+                    });
+                }
+                for (depth, s) in rows {
+                    if self.space_row(ui, *depth, s.avatar.as_ref(), Some(s.id.as_str()), &s.name, self.space.as_ref() == Some(&s.id)) { pick = Some(Some(s.id.clone())); }
+                }
             }
-            if rows.is_empty() { ui.label(RichText::new(if q.is_empty() { "You are not in any spaces" } else { "No spaces match" }).color(c(TEXT_SECONDARY))); }
+            if groups.is_empty() { ui.label(RichText::new(if q.is_empty() { "You are not in any spaces" } else { "No spaces match" }).color(c(TEXT_SECONDARY))); }
         });
         if let Some(space) = pick { self.space = space; self.space_filter.clear(); ui.close(); }
     }
 
-    fn space_row(&mut self, ui: &mut egui::Ui, depth: usize, avatar: Option<&OwnedMxcUri>, id: &str, name: &str, selected: bool) -> bool {
+    /// A space's avatar: a square with rounded corners (people and rooms are round), its
+    /// initial until it has one; "All chats" (no id) is a house.
+    fn space_avatar(&mut self, ui: &mut egui::Ui, avatar: Option<&OwnedMxcUri>, id: Option<&str>, name: &str, size: f32) -> egui::Response {
+        let (rect, resp) = ui.allocate_exact_size(Vec2::splat(size), Sense::click());
+        let Some(id) = id else {
+            ui.painter().rect_filled(rect, size / 4.0, c(BORDER));
+            let home = self.icon(ui.ctx(), "home");
+            egui::Image::from_texture((home, Vec2::splat(48.0))).tint(c(TEXT_PRIMARY)).paint_at(ui, Rect::from_center_size(rect.center(), Vec2::splat(size * 0.6)));
+            return resp;
+        };
+        match avatar.and_then(|u| self.tex(ui.ctx(), &format!("sq:{u}"))) {
+            Some((tex, _)) => { ui.painter().image(tex, rect, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE); }
+            None => {
+                let (bg, fg) = decorative(id);
+                ui.painter().rect_filled(rect, size / 4.0, c(bg));
+                let initial = name.chars().next().map(|ch| ch.to_uppercase().to_string()).unwrap_or_default();
+                ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, initial, FontId::proportional((size * 0.4).max(9.0)), c(fg));
+            }
+        }
+        resp
+    }
+
+    fn space_row(&mut self, ui: &mut egui::Ui, depth: usize, avatar: Option<&OwnedMxcUri>, id: Option<&str>, name: &str, selected: bool) -> bool {
         let bg = ui.painter().add(egui::Shape::Noop);
         let resp = ui.scope_builder(egui::UiBuilder::new().sense(Sense::click()), |ui| {
             ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), 32.0), Layout::left_to_right(Align::Center), |ui| {
                 ui.set_min_width(ui.available_width());
                 ui.add_space(4.0 + depth as f32 * 16.0);
-                self.avatar(ui, avatar, id, name, 24.0);
+                self.space_avatar(ui, avatar, id, name, 24.0);
                 ui.add(Label::new(RichText::new(name).size(14.0)).truncate().selectable(false));
             });
         }).response;
@@ -221,18 +293,19 @@ impl Maser {
         resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
     }
 
-    /// Joined spaces as a tree, depth first: (depth, space). Top level are those no joined
-    /// space lists as a child.
-    fn space_tree(&self) -> Vec<(usize, Space)> {
-        let children: HashSet<&OwnedRoomId> = self.spaces.iter().flat_map(|s| &s.children).collect();
-        let mut stack: Vec<(usize, &Space)> = self.spaces.iter().rev().filter(|s| !children.contains(&s.id)).map(|s| (0, s)).collect();
+    /// Joined spaces (`who`'s, or everyone's) as a tree, depth first: (depth, space). Top level
+    /// are those no joined space lists as a child.
+    fn space_tree(&self, who: Option<&OwnedUserId>) -> Vec<(usize, Space)> {
+        let spaces: Vec<&Space> = self.spaces.iter().filter(|s| who.is_none_or(|u| s.who.contains(u))).collect();
+        let children: HashSet<&OwnedRoomId> = spaces.iter().flat_map(|s| &s.children).collect();
+        let mut stack: Vec<(usize, &Space)> = spaces.iter().copied().rev().filter(|s| !children.contains(&s.id)).map(|s| (0, s)).collect();
         let (mut out, mut seen) = (vec![], HashSet::new());
         while let Some((depth, s)) = stack.pop() {
             if !seen.insert(&s.id) { continue; } // a space can sit in several, or in a loop: list it once
             out.push((depth, s.clone()));
-            stack.extend(self.spaces.iter().rev().filter(|c| s.children.contains(&c.id)).map(|c| (depth + 1, c)));
+            stack.extend(spaces.iter().copied().rev().filter(|c| s.children.contains(&c.id)).map(|c| (depth + 1, c)));
         }
-        out.extend(self.spaces.iter().filter(|s| !seen.contains(&s.id)).map(|s| (0, s.clone()))); // only reachable through a loop
+        out.extend(spaces.iter().copied().filter(|s| !seen.contains(&s.id)).map(|s| (0, s.clone()))); // only reachable through a loop
         out
     }
 
@@ -332,6 +405,7 @@ impl Maser {
                     return;
                 }
                 let (fav, low) = (r.section == Section::Fav, r.section == Section::Low);
+        let anim = instant(ctx, menu);
                 if ui.button(if fav { "Remove from favourites" } else { "Favourite" }).clicked() { ask(self, RoomCmd::Tag(id.clone(), true, !fav)); }
                 if ui.button(if low { "Not low priority" } else { "Low priority" }).clicked() { ask(self, RoomCmd::Tag(id.clone(), false, !low)); }
                 if ui.button(if r.marked { "Mark as read" } else { "Mark as unread" }).clicked() { ask(self, RoomCmd::Unread(id.clone(), !r.marked)); }
@@ -355,5 +429,4 @@ pub(crate) fn instant(ctx: &egui::Context, menu: egui::Id) -> f32 {
     ctx.global_style_mut(|s| s.animation_time = 1e-6);
     t
 }
-        let anim = instant(ctx, menu);
         ctx.global_style_mut(|s| s.animation_time = anim);

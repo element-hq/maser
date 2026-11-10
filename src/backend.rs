@@ -608,7 +608,7 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                 if ticks % 5 == 1 {
                     let mut spaces: Vec<Space> = vec![];
                     for s in accounts.iter_mut().filter(|s| !off.iter().any(|u| is(s, u))) {
-                        for sp in s.spaces().await { if !spaces.iter().any(|x| x.id == sp.id) { spaces.push(sp); } }
+                        for sp in s.spaces().await { match spaces.iter_mut().find(|x| x.id == sp.id) { Some(x) => x.who.extend(sp.who), None => spaces.push(sp) } }
                     }
                     spaces.sort_by_key(|s| s.name.to_lowercase());
                     if spaces != last_spaces {
