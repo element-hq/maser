@@ -198,7 +198,9 @@ impl Sdk {
     pub(crate) fn rooms(&mut self) -> Vec<RoomSummary> {
         let me = self.client.user_id().map(|u| u.to_owned());
         let all = self.client.joined_rooms().into_iter().map(|r| (r, false)).chain(self.client.invited_rooms().into_iter().map(|r| (r, true)));
-        let rooms: Vec<RoomSummary> = all.filter(|(r, _)| !r.is_space()).map(|(r, invite)| {
+        // A room upgraded to one we are in is history: its successor is the room.
+        let replaced = |r: &Room| r.successor_room().is_some_and(|s| self.client.get_room(&s.room_id).is_some_and(|n| n.state() == matrix_sdk::RoomState::Joined));
+        let rooms: Vec<RoomSummary> = all.filter(|(r, _)| !r.is_space() && !replaced(r)).map(|(r, invite)| {
             let latest = matrix_sdk::BaseRoom::latest_event(&r); // the sync one, not Room::latest_event().await
             let preview = match &latest {
                 LatestEventValue::Remote(ev) => ev.raw().get_field::<serde_json::Value>("content").ok().flatten()
