@@ -35,6 +35,7 @@ impl Maser {
                 "threads" => include_bytes!("../assets/icons/threads.png"),
                 "home" => include_bytes!("../assets/icons/home-solid.png"),
                 "info" => include_bytes!("../assets/icons/info.png"),
+                "theme" => include_bytes!("../assets/icons/theme.png"),
                 "files" => include_bytes!("../assets/icons/files.png"),
                 "user-add" => include_bytes!("../assets/icons/user-add.png"),
                 "document" => include_bytes!("../assets/icons/document.png"),
@@ -289,7 +290,7 @@ impl Maser {
                         // On to the other panels, and the room's settings.
                         for (icon, label) in [("members", "People"), ("threads", "Threads"), ("files", "Files"), ("settings", "Settings")] {
                             let (rect, row) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 40.0), Sense::click());
-                            if row.hovered() { ui.painter().rect_filled(rect, 8.0, Color32::from_white_alpha(8)); }
+                            if row.hovered() { ui.painter().rect_filled(rect, 8.0, veil(8)); }
                             let tex = self.icon(ui.ctx(), icon);
                             egui::Image::from_texture((tex, Vec2::splat(48.0))).tint(c(TEXT_SECONDARY)).paint_at(ui, Rect::from_center_size(pos2(rect.left() + 20.0, rect.center().y), Vec2::splat(20.0)));
                             ui.painter().text(pos2(rect.left() + 44.0, rect.center().y), egui::Align2::LEFT_CENTER, label, FontId::proportional(14.0), ui.visuals().text_color());

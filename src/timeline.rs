@@ -118,7 +118,7 @@ impl Maser {
                 }).response.rect;
                 // Who they are: their page in the right panel.
                 let row = ui.interact(row, ui.id().with(("reader", id)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(id);
-                if row.hovered() { ui.painter().rect_filled(row.rect.expand(2.0), 4.0, Color32::from_white_alpha(8)); }
+                if row.hovered() { ui.painter().rect_filled(row.rect.expand(2.0), 4.0, veil(8)); }
                 if row.clicked() {
                     self.panel = Panel::Member(Member { id: id.clone(), name, avatar: avatar.map(Into::into), resolved: true });
                     ui.close();
@@ -292,7 +292,7 @@ impl Maser {
                     ui.painter().set(bg, egui::Shape::rect_filled(lit, 8.0, c(ACCENT).gamma_multiply(0.35 * a)));
                     ui.ctx().request_repaint();
                 } else if hovered || self.menu.as_ref().is_some_and(|(id, _)| *id == i.id) {
-                    ui.painter().set(bg, egui::Shape::rect_filled(lit, 8.0, Color32::from_white_alpha(6)));
+                    ui.painter().set(bg, egui::Shape::rect_filled(lit, 8.0, veil(6)));
                 }
                 if hovered && ui.input(|p| p.pointer.secondary_clicked()) && let Some(pos) = ui.input(|p| p.pointer.interact_pos()) { self.menu = Some((i.id.clone(), pos)); ui.ctx().request_discard("menu"); }
                 // Beside the first line of the body: under the name (4 + 20 + 5) and so the avatar, when

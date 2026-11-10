@@ -110,6 +110,12 @@ impl Maser {
                     if dropped { let before = before.map(|r| r.0.clone()); self.rail_move(kind, key, before); }
                 }
             }));
+            // At the foot of the rail: light theme or dark.
+            let foot = Rect::from_center_size(pos2(ui.max_rect().center().x, ui.max_rect().bottom() - 26.0), Vec2::splat(32.0));
+            if ui.scope_builder(egui::UiBuilder::new().max_rect(foot), |ui| self.icon_button(ui, "theme")).inner.on_hover_text(if light() { "Dark theme" } else { "Light theme" }).clicked() {
+                self.layout.light = !light();
+                apply_theme(ui.ctx(), self.layout.light);
+            }
         });
     }
 
@@ -291,7 +297,7 @@ impl Maser {
                 ui.add(Label::new(RichText::new(name).size(14.0)).truncate().selectable(false));
             });
         }).response;
-        if selected || resp.hovered() { ui.painter().set(bg, egui::Shape::rect_filled(resp.rect, 6.0, if selected { c(SELECTED) } else { Color32::from_white_alpha(8) })); }
+        if selected || resp.hovered() { ui.painter().set(bg, egui::Shape::rect_filled(resp.rect, 6.0, if selected { c(SELECTED) } else { veil(8) })); }
         resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
     }
 
@@ -354,7 +360,7 @@ impl Maser {
             });
         }).response;
         if sel || resp.hovered() {
-            let colour = if sel { c(SELECTED) } else { Color32::from_white_alpha(8) };
+            let colour = if sel { c(SELECTED) } else { veil(8) };
             ui.painter().set(bg, egui::Shape::rect_filled(resp.rect.expand2(Vec2::new(4.0, 4.0)), 8.0, colour));
         }
         // With several accounts, whose room this is: their colours down its left edge.
@@ -371,7 +377,7 @@ impl Maser {
             let (rect, row) = ui.allocate_exact_size(Vec2::new(ui.available_width() - 8.0, THREAD_ROW), Sense::click());
             let open = sel && self.panel == Panel::Thread && self.thread.as_ref().is_some_and(|x| x.root == t.root);
             let text = rect.with_min_x(rect.left() + 40.0);
-            if open || row.hovered() { ui.painter().rect_filled(text.expand2(Vec2::new(4.0, 0.0)), 4.0, if open { c(SELECTED) } else { Color32::from_white_alpha(8) }); }
+            if open || row.hovered() { ui.painter().rect_filled(text.expand2(Vec2::new(4.0, 0.0)), 4.0, if open { c(SELECTED) } else { veil(8) }); }
             // The trunk comes down from the avatar (through the gap under the room, for the first) and stops at the last branch.
             let (x, y) = (rect.left() + 20.0, rect.center().y);
             ui.painter().vline(x, (rect.top() - if k == 0 { 8.0 } else { 0.0 })..=(if k + 1 == r.threads.len() { y } else { rect.bottom() }), line);

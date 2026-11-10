@@ -280,7 +280,7 @@ impl Maser {
                                     ui.add(Label::new(RichText::new(&m.name)).selectable(false));
                                     ui.add(Label::new(RichText::new(&m.id).size(11.0).color(c(TEXT_SECONDARY))).truncate().selectable(false));
                                 })).response;
-                                if n == self.ac_sel || row.hovered() { ui.painter().set(bg, egui::Shape::rect_filled(row.rect.expand(2.0), 4.0, if n == self.ac_sel { c(SELECTED) } else { Color32::from_white_alpha(8) })); }
+                                if n == self.ac_sel || row.hovered() { ui.painter().set(bg, egui::Shape::rect_filled(row.rect.expand(2.0), 4.0, if n == self.ac_sel { c(SELECTED) } else { veil(8) })); }
                                 if row.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() { clicked = Some(n); }
                             }
                         });

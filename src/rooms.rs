@@ -340,7 +340,7 @@ impl Maser {
                 });
             });
         }).response;
-        if resp.hovered() { ui.painter().set(bg, egui::Shape::rect_filled(resp.rect.expand(2.0), 6.0, Color32::from_white_alpha(8))); }
+        if resp.hovered() { ui.painter().set(bg, egui::Shape::rect_filled(resp.rect.expand(2.0), 6.0, veil(8))); }
         resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
     }
 }
