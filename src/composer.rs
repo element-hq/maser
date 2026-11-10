@@ -173,6 +173,26 @@ impl Maser {
                 if token.as_ref().map(|t| t.0) != self.ac_off { self.ac_off = None; }
                 let cands = match &token { Some((_, _, sigil, q)) if self.ac_off.is_none() => self.candidates(*sigil, q), _ => vec![] };
                 let mut pick = None;
+                // Tab completes the one picked out, as its pill; Tab again (or Shift-Tab) swaps that pill for the
+                // next match (or the one before), round and round, for as long as the cursor stays just after it.
+                let cyc = egui::Id::unique(("mention cycle", self.in_thread));
+                let cycle = ui.ctx().data(|d| d.get_temp::<(usize, String, Vec<(Member, String)>, usize)>(cyc))
+                    .filter(|(at, put, ..)| self.draft.get(*at..at + put.len()) == Some(put.as_str()) && cursor == Some(at + put.len()));
+                // (Tab is the composer's while either is on offer, not the key that moves focus on.)
+                if focused && (!cands.is_empty() || cycle.is_some()) { ui.memory_mut(|m| m.set_focus_lock_filter(input, egui::EventFilter { tab: true, ..Default::default() })); }
+                let (back, tab) = if focused && (!cands.is_empty() || cycle.is_some()) { ui.input_mut(|i| (i.consume_key(egui::Modifiers::SHIFT, egui::Key::Tab), i.consume_key(egui::Modifiers::NONE, egui::Key::Tab))) } else { (false, false) };
+                let put = |m: &Member| format!("{PILL_MARK}{}{PILL_MARK} ", m.name);
+                if (tab || back) && !cands.is_empty() && let Some((start, cur, ..)) = &token {
+                    let n = self.ac_sel.min(cands.len() - 1);
+                    self.pick_mention(ui.ctx(), input, *start, *cur, &cands[n]);
+                    ui.ctx().data_mut(|d| d.insert_temp(cyc, (*start, put(&cands[n].0), cands.clone(), n)));
+                } else if (tab || back) && let Some((at, was, list, n)) = cycle {
+                    let n = (n + if back { list.len() - 1 } else { 1 }) % list.len();
+                    self.draft.replace_range(at..at + was.len(), "");
+                    self.pick_mention(ui.ctx(), input, at, at, &list[n]);
+                    ui.ctx().data_mut(|d| d.insert_temp(cyc, (at, put(&list[n].0), list, n)));
+                }
+                let cands = if tab || back { vec![] } else { cands };
                 if !cands.is_empty() && focused {
                     let n = cands.len();
                     self.ac_sel = self.ac_sel.min(n - 1);
