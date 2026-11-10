@@ -132,8 +132,10 @@ impl Maser {
             }
             ui.add_space(8.0);
             let edit = ui.add(TextEdit::singleline(&mut caption).margin(egui::Margin::symmetric(8, 6)).hint_text(format!("Caption for {name}…")).desired_width(f32::INFINITY));
-            if ui.ctx().memory(|m| m.focused().is_none()) { edit.request_focus(); }
-            send |= edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            // The caption has the keyboard from the start (whatever had it before), and Enter in it sends.
+            let fresh = egui::Id::unique("upload focused");
+            if !ui.ctx().data(|d| d.get_temp::<bool>(fresh).unwrap_or(false)) { ui.ctx().data_mut(|d| d.insert_temp(fresh, true)); edit.request_focus(); }
+            send |= (edit.has_focus() || edit.lost_focus()) && ui.input(|i| i.key_pressed(egui::Key::Enter));
             ui.add_space(12.0);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 send |= ui.add(egui::Button::new(RichText::new("Send").color(Color32::WHITE)).fill(c(ACCENT))).clicked();
@@ -144,6 +146,7 @@ impl Maser {
         });
         self.uploading = if cancel || resp.should_close() { None } else { Some((path, caption)) };
         if send { self.send_upload(); }
+        if self.uploading.is_none() { ctx.data_mut(|d| d.remove_temp::<bool>(egui::Id::unique("upload focused"))); }
     }
 
     /// Open the location picker at a fallback point; it jumps to the device's fix when one arrives.
