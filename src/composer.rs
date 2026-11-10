@@ -61,8 +61,7 @@ impl Maser {
                 let enabled = self.selected.is_some();
                 ui.add_enabled_ui(enabled, |ui| if !self.draft.trim().is_empty() {
                     if self.icon_button(ui, "send").clicked() { self.send_draft(); }
-                // ponytail: no attachments or locations into a thread yet (their modals send to the room); route them when wanted.
-                } else if self.compose == Compose::New && !self.in_thread {
+                } else if self.compose == Compose::New {
                     let plus = self.icon_button(ui, "plus");
                     egui::Popup::menu(&plus).show(|ui| {
                         if ui.button("Send attachment").clicked() && let Some(id) = self.selected.clone()

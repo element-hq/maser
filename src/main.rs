@@ -563,6 +563,8 @@ struct Maser {
     lightbox: Option<Lightbox>,
     /// A file about to be sent, and the caption being typed for it.
     uploading: Option<(std::path::PathBuf, String)>,
+    /// The file or location being picked is for the open thread, not the room.
+    to_thread: bool,
     tiles: Option<walkers::HttpTiles>,
     /// The lightbox map's view; reset to the point when it opens.
     map_mem: walkers::MapMemory,

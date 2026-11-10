@@ -102,6 +102,7 @@ impl Maser {
             self.images.insert(format!("u:{}", path.display()), Arc::new(Image::from_rgba_unmultiplied([rgba.width() as usize, rgba.height() as usize], &rgba)));
         }
         self.uploading = Some((path, String::new()));
+        self.to_thread = self.in_thread;
     }
 
     /// The file about to be sent: its preview (an image, or a video's poster frame; at most
@@ -143,12 +144,13 @@ impl Maser {
         self.map_mem = walkers::MapMemory::default();
         let _ = self.map_mem.set_zoom(15.0);
         self.lightbox = Some(Lightbox::Pick(lat, lon));
+        self.to_thread = self.in_thread;
     }
 
     pub(crate) fn send_upload(&mut self) {
         if let (Some(id), Some((path, caption))) = (self.selected.clone(), self.uploading.take()) {
-            self.rescroll = 3;
-            self.send(Cmd::Attach(id, path, caption));
+            // Into the thread it was picked from (dropped if that has been closed since).
+            self.within(self.to_thread, |m| { m.rescroll = 3; m.send(Cmd::Attach(id, path, caption)); });
         }
     }
 
@@ -296,7 +298,7 @@ impl Maser {
                     let b = ui.put(Rect::from_center_size(pos2(inner.center().x, inner.max.y + 28.0), Vec2::new(180.0, 32.0)), egui::Button::new(RichText::new("Share this location").color(Color32::WHITE)).fill(c(ACCENT)));
                     if b.clicked() && let Some(id) = self.selected.clone() {
                         let at = self.map_mem.detached().unwrap_or(pos);
-                        self.send(Cmd::Location(id, at.y(), at.x()));
+                        self.within(self.to_thread, |m| m.send(Cmd::Location(id, at.y(), at.x())));
                         self.lightbox = None;
                     }
                 }
