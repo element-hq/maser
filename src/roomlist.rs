@@ -332,6 +332,8 @@ impl Maser {
         // Background goes in a placeholder shape and is sized from the row's final rect:
         // `max_rect` inside a scroll area is everything below, not the row.
         let bg = ui.painter().add(egui::Shape::Noop);
+        // The preview takes the clicks on it when it has a link: those not on the link are the row's all the same.
+        let mut preview: Option<(egui::Response, bool)> = None;
         let resp = ui.scope_builder(egui::UiBuilder::new().sense(Sense::click()), |ui| {
             // Fixed-height row (a nested layout would otherwise take the whole scroll area);
             // the right column first (right to left) so the text column truncates to what is left.
@@ -361,20 +363,19 @@ impl Maser {
                     ui.vertical(|ui| {
                         ui.set_max_width(ui.available_width());
                         ui.add(Label::new(bold(&r.name)).truncate().selectable(false));
-                        // Formatted as the timeline has it (its first line's worth); its links are not for clicking here.
+                        // Formatted as the timeline has it (its first line's worth), links and all.
                         // ponytail: parsed afresh each frame for each row on screen; cache per room if a long list of formatted previews shows in a profile.
                         match &r.rich {
-                            Some((lead, html)) => {
-                                rich(html, lead, 12.0, c(TEXT_SECONDARY)).inline(12.0).show(ui, true, Sense::hover());
-                            }
-                            None => { ui.add(Label::new(plain_job(r.preview.as_deref().unwrap_or(""), 12.0, c(TEXT_SECONDARY))).truncate().selectable(false)); }
+                            Some((lead, html)) => preview = Some(rich(html, lead, 12.0, c(TEXT_SECONDARY)).inline(12.0).show(ui, true, Sense::hover())),
+                            None => preview = Some(Text::plain(r.preview.as_deref().unwrap_or(""), 12.0, c(TEXT_SECONDARY)).inline(12.0).show(ui, true, Sense::hover())),
                         }
                     });
                 });
             });
         }).response;
         self.row_rects.push((resp.rect.intersect(ui.clip_rect()), r.id.clone()));
-        if sel || resp.hovered() {
+        let (clicked, secondary) = preview.map_or((resp.clicked(), resp.secondary_clicked()), |(p, opened)| (resp.clicked() || (p.clicked() && !opened), resp.secondary_clicked() || p.secondary_clicked()));
+        if sel || resp.contains_pointer() {
             let colour = if sel { c(SELECTED) } else { veil(8) };
             ui.painter().set(bg, egui::Shape::rect_filled(resp.rect.expand2(Vec2::new(4.0, 4.0)), 8.0, colour));
         }
@@ -382,8 +383,8 @@ impl Maser {
         if self.accounts.len() > 1 { self.account_line(ui, Rect::from_min_size(resp.rect.left_top() - Vec2::new(8.0, 0.0), Vec2::new(3.0, resp.rect.height())), &r.who); }
         let invite = r.section == Section::Invite;
         // An invitation is answered from its menu; any other room opens.
-        if resp.secondary_clicked() || (invite && resp.clicked()) { self.room_menu = resp.interact_pointer_pos().map(|p| (r.id.clone(), p)); ui.ctx().request_discard("menu"); }
-        else if resp.clicked() { self.open(r.id.clone()); }
+        if secondary || (invite && clicked) { self.room_menu = ui.ctx().pointer_latest_pos().map(|p| (r.id.clone(), p)); ui.ctx().request_discard("menu"); }
+        else if clicked { self.open(r.id.clone()); }
         ui.add_space(8.0);
         // Its threads, as a one-deep tree hanging off the avatar: a name and a line of preview each.
         let gap = std::mem::replace(&mut ui.spacing_mut().item_spacing.y, 0.0);
@@ -392,7 +393,7 @@ impl Maser {
             let (rect, row) = ui.allocate_exact_size(Vec2::new(ui.available_width() - 8.0, THREAD_ROW), Sense::click());
             let open = sel && self.panel == Panel::Thread && self.thread.as_ref().is_some_and(|x| x.root == t.root);
             let text = rect.with_min_x(rect.left() + 40.0);
-            if open || row.hovered() { ui.painter().rect_filled(text.expand2(Vec2::new(4.0, 0.0)), 4.0, if open { c(SELECTED) } else { veil(8) }); }
+            if open || row.contains_pointer() { ui.painter().rect_filled(text.expand2(Vec2::new(4.0, 0.0)), 4.0, if open { c(SELECTED) } else { veil(8) }); }
             // The trunk comes down from the avatar (through the gap under the room, for the first) and stops at the last branch.
             let (x, y) = (rect.left() + 20.0, rect.center().y);
             ui.painter().vline(x, (rect.top() - if k == 0 { 8.0 } else { 0.0 })..=(if k + 1 == r.threads.len() { y } else { rect.bottom() }), line);
@@ -410,12 +411,12 @@ impl Maser {
             let mut name = plain_job(&t.name, 13.0, inner.visuals().text_color());
             for s in &mut name.sections { s.format.font_id.family = bold_family(); }
             let size = inner.available_size();
-            inner.allocate_ui_with_layout(size, Layout::top_down(Align::LEFT), |ui| {
+            let (said, opened) = inner.allocate_ui_with_layout(size, Layout::top_down(Align::LEFT), |ui| {
                 ui.add_space(2.0);
                 ui.add(Label::new(name).truncate().selectable(false));
-                ui.add(Label::new(plain_job(t.preview.as_deref().unwrap_or(""), 12.0, c(TEXT_SECONDARY))).truncate().selectable(false));
-            });
-            if row.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() { self.open(r.id.clone()); self.open_thread(t.root.clone()); }
+                Text::plain(t.preview.as_deref().unwrap_or(""), 12.0, c(TEXT_SECONDARY)).show(ui, true, Sense::hover())
+            }).inner;
+            if row.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() || (said.clicked() && !opened) { self.open(r.id.clone()); self.open_thread(t.root.clone()); }
         }
         if !r.threads.is_empty() { ui.add_space(8.0); }
         ui.spacing_mut().item_spacing.y = gap;

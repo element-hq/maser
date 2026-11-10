@@ -209,7 +209,7 @@ impl Sdk {
                     // A reaction is "who reacted with what" (`threads` adds what to); anything else "who: its body".
                     .and_then(|c| match c.get("m.relates_to").and_then(|r| r.get("key")?.as_str()) {
                         Some(key) => Some((" reacted ", key.to_owned())),
-                        None => c.get("body")?.as_str().map(|s| (": ", s.chars().take(80).collect::<String>())),
+                        None => c.get("body")?.as_str().map(|s| (": ", clip(s, 80).to_owned())),
                     })
                     // ponytail: the author by username; resolve display names (async) if that reads badly.
                     .map(|(sep, body)| match ev.raw().get_field::<OwnedUserId>("sender").ok().flatten() {
@@ -293,7 +293,7 @@ impl Sdk {
                     let (cache, room, to) = (self.reacted.clone(), room.clone(), to.clone());
                     tokio::spawn(async move {
                         let body = room.load_or_fetch_event(&to, None).await.ok().and_then(|e| e.raw().get_field::<serde_json::Value>("content").ok().flatten())
-                            .and_then(|c| Some(strip_reply_fallback(c.get("body")?.as_str()?).lines().next().unwrap_or("").chars().take(60).collect::<String>())).unwrap_or_default();
+                            .and_then(|c| Some(clip(strip_reply_fallback(c.get("body")?.as_str()?).lines().next().unwrap_or(""), 60).to_owned())).unwrap_or_default();
                         cache.lock().unwrap().insert(to, body);
                     });
                 }
@@ -471,13 +471,27 @@ impl Sdk {
 }
 
 /// A room's threads, the most recently active first, named by their first message and who sent it.
+/// The first `n` characters, and on to the end of the word they stop in: a preview's link is whole or absent.
+/// ponytail: a word is however long it is; cap it if a megabyte of base64 turns up in a room list.
+fn clip(s: &str, n: usize) -> &str {
+    let cut = s.char_indices().nth(n).map_or(s.len(), |(i, _)| i);
+    &s[..cut + s[cut..].find(char::is_whitespace).unwrap_or(s.len() - cut)]
+}
+
+#[test]
+fn clip_keeps_words_whole() {
+    assert_eq!(clip("see https://example.org/long now", 8), "see https://example.org/long");
+    assert_eq!(clip("short", 80), "short");
+    assert_eq!(clip("héllo wörld", 5), "héllo");
+}
+
 pub(crate) async fn list_threads(room: &Room) -> Vec<ThreadRow> {
     let service = matrix_sdk_ui::timeline::thread_list_service::ThreadListService::new(room.clone());
     // ponytail: the first page only; page on (and keep the service, which follows new replies) for rooms with more.
     if let Err(e) = service.paginate().await { eprintln!("maser: threads: {e:?}"); }
     // "Who: what they said" (its first line), as a room's preview.
     let said = |e: &matrix_sdk_ui::timeline::thread_list_service::ThreadListItemEvent| {
-        let body: String = e.content.as_ref()?.as_message()?.body().lines().next().unwrap_or("").chars().take(80).collect();
+        let body = clip(e.content.as_ref()?.as_message()?.body().lines().next().unwrap_or(""), 80);
         let who = if e.is_own { "You".to_owned() } else { match &e.sender_profile { TimelineDetails::Ready(p) => p.display_name.clone(), _ => None }.unwrap_or_else(|| e.sender.localpart().to_owned()) };
         (!body.is_empty()).then(|| format!("{who}: {body}"))
     };
