@@ -182,6 +182,7 @@ struct View {
     typing: Vec<String>,
     typing_hole: bool,
     draft: String,
+    draft_pills: Vec<(String, String)>,
     compose: Compose,
     focus_composer: bool,
     menu: Option<(String, egui::Pos2)>,
@@ -520,6 +521,8 @@ struct Maser {
     trail: (Vec<OwnedRoomId>, usize),
     items: Vec<Item>,
     draft: String,
+    /// Pills in the draft: (their marked label as it sits in the text, the link).
+    draft_pills: Vec<(String, String)>,
     compose: Compose,
     /// Give the composer keyboard focus on the next frame (a reply or edit was just started).
     focus_composer: bool,

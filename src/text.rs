@@ -109,6 +109,58 @@ fn pill(text: &str, url: &str) -> Option<Pill> {
     })
 }
 
+/// Brackets a pill's label in the composer's text (invisible): the draft holds the label,
+/// `Maser::draft_pills` the link it stands for.
+pub(crate) const PILL_MARK: char = '\u{2060}';
+
+/// Swap the Matrix links just pasted into a draft for their pills' labels. Returns each
+/// (marked label, link) and the byte where the last one ends (for the cursor).
+pub(crate) fn pill_paste(draft: &mut String, pasted: &str) -> (Vec<(String, String)>, Option<usize>) {
+    let (mut pills, mut end) = (vec![], None);
+    for url in pasted.split_whitespace() {
+        if let Some(p) = pill(url, url) && let Some(i) = draft.find(url) {
+            let label = format!("{PILL_MARK}{}{PILL_MARK}", p.label);
+            draft.replace_range(i..i + url.len(), &label);
+            end = Some(i + label.len());
+            pills.push((label, url.to_owned()));
+        }
+    }
+    (pills, end)
+}
+
+/// A draft as it is sent: its pills as Markdown links (pills again for whoever reads it).
+// ponytail: a user pill does not set m.mentions (no ping); add when Cmd::Send carries mentions.
+pub(crate) fn pill_expand(draft: &str, pills: &[(String, String)]) -> String {
+    let mut out = draft.to_owned();
+    for (label, url) in pills { out = out.replace(label, &format!("[{}]({url})", label.trim_matches(PILL_MARK).replace(['[', ']'], ""))); }
+    out.replace(PILL_MARK, "")
+}
+
+/// Markdown links to Matrix things as just their text (a sent pill, in the plain body).
+pub(crate) fn pill_plain(body: &str) -> String {
+    let mut out = body.to_owned();
+    for scheme in ["](matrix:", "](https://matrix.to/"] {
+        while let Some(mid) = out.find(scheme) && let Some(open) = out[..mid].rfind('[') && let Some(close) = out[mid..].find(')') {
+            let label = out[open + 1..mid].to_owned();
+            out.replace_range(open..mid + close + 1, &label);
+        }
+    }
+    out
+}
+
+#[test]
+fn pill_pastes() {
+    assert_eq!(pill_plain("ask [Bob](https://matrix.to/#/@bob:example.org) and [x](https://example.org)"), "ask Bob and [x](https://example.org)");
+    let mut d = "ask https://matrix.to/#/@bob:example.org now".to_owned();
+    let (pills, end) = pill_paste(&mut d, "https://matrix.to/#/@bob:example.org");
+    assert_eq!(d, "ask \u{2060}@bob:example.org\u{2060} now");
+    assert_eq!(end, Some(d.len() - 4));
+    assert_eq!(pill_expand(&d, &pills), "ask [@bob:example.org](https://matrix.to/#/@bob:example.org) now");
+    // Not a Matrix link: left alone. A label edited apart: plain text.
+    assert_eq!(pill_paste(&mut "see https://example.org".to_owned(), "https://example.org").1, None);
+    assert_eq!(pill_expand("ask \u{2060}@bob:example.or now", &pills), "ask @bob:example.or now");
+}
+
 #[test]
 fn pill_labels() {
     name_ids([("!r:hs".to_owned(), "Lounge".to_owned(), None), ("@a:hs".to_owned(), "Alice".to_owned(), None)]);
@@ -228,7 +280,7 @@ impl Text {
         if truncate { self.job.wrap.max_rows = 1; self.job.wrap.break_anywhere = true; }
         let galley = ui.fonts_mut(|f| f.layout_job(self.job));
         let pill_bg = ui.painter().add(egui::Shape::Noop);
-        let resp = ui.add(Label::new(galley.clone()).sense(sense | Sense::click()));
+        let mut resp = ui.add(Label::new(galley.clone()).sense(sense | Sense::click()));
         if !self.pills.is_empty() {
             // ponytail: a pill that wraps across rows gets no background (its text still links).
             let at = |byte: usize| galley.pos_from_cursor(egui::text::CCursor::new(galley.text()[..byte].chars().count()));
@@ -248,6 +300,8 @@ impl Text {
         });
         if let Some(url) = link {
             ui.output_mut(|o| o.cursor_icon = egui::CursorIcon::PointingHand);
+            // Where it goes, when the text does not say (a pill, a named link).
+            if !url.starts_with("maser:") && !galley.text().contains(&url) { resp = resp.on_hover_text_at_pointer(&url); }
             if resp.clicked() {
                 // Ours and Matrix permalinks go to `Maser::follow` (next frame); the rest to the browser.
                 if is_internal_link(&url) { ui.ctx().data_mut(|d| d.insert_temp(egui::Id::unique("follow"), url)); } else { ui.ctx().open_url(egui::OpenUrl::new_tab(url)); }

@@ -7,7 +7,7 @@ impl Maser {
         Maser {
             tx, rx, logged_in: false, restoring: data_dir().join("session.json").exists(),
             restore_room: std::fs::read_to_string(data_dir().join("last_room")).ok().and_then(|s| s.trim().parse().ok()), layout: Persisted::default(), seen: Persisted::default(), layout_dirty: None, probed: None, verified: None, verify: Verify::Idle, recovery_key: String::new(), verify_later: false, typing: vec![], typing_hole: false, marker: None, marker_done: false, uploading: None, power: None, power_asked: String::new(), custom_level: None, moderate: None, verify_as: None, accounts: vec![], acting: None, adding: false, hairline: 0.0, hs: std::env::var("MASER_HS").unwrap_or_default(), status: String::new(), user: String::new(), pass: String::new(),
-            rooms: vec![], selected: None, trail: (vec![], 0), items: vec![], draft: String::new(), compose: Compose::New, focus_composer: false, menu: None, removing: None, history: None, source: None, spaces: vec![], space: None, space_filter: String::new(), space_open: false, room_menu: None, video: None, dialog: None, dialog_as: None, dialog_busy: false, dialog_err: None, goto: None, flash: None, can_redact: false, images: HashMap::new(), textures: HashMap::new(), lightbox: None, tiles: None, map_mem: walkers::MapMemory::default(), inject_scroll: None, pad: 0.0, icons: HashMap::new(), member_filter: String::new(), switcher: None, call: None, call_frames: HashMap::new(), call_tex: HashMap::new(), call_tile_h: HashMap::new(), geo: None,
+            rooms: vec![], selected: None, trail: (vec![], 0), items: vec![], draft: String::new(), draft_pills: vec![], compose: Compose::New, focus_composer: false, menu: None, removing: None, history: None, source: None, spaces: vec![], space: None, space_filter: String::new(), space_open: false, room_menu: None, video: None, dialog: None, dialog_as: None, dialog_busy: false, dialog_err: None, goto: None, flash: None, can_redact: false, images: HashMap::new(), textures: HashMap::new(), lightbox: None, tiles: None, map_mem: walkers::MapMemory::default(), inject_scroll: None, pad: 0.0, icons: HashMap::new(), member_filter: String::new(), switcher: None, call: None, call_frames: HashMap::new(), call_tex: HashMap::new(), call_tile_h: HashMap::new(), geo: None,
             topic: None, topic_open: false, panel: Panel::None, thread: None, in_thread: false, to_thread: false, threads: None, pending_open: None, members: vec![], shown: WINDOW, rescroll: 0, last: None, anchor: None,
             set_offset: None, last_off: 0.0, paginating: false, at_start: false, shot: None, shot_n: 0,
         }
@@ -33,7 +33,7 @@ impl Maser {
 
     fn swap_view(&mut self, v: &mut View) {
         macro_rules! swap { ($($f:ident),*) => { $(std::mem::swap(&mut self.$f, &mut v.$f);)* } }
-        swap!(items, shown, pad, last, last_off, anchor, set_offset, paginating, at_start, rescroll, goto, flash, marker, marker_done, typing, typing_hole, draft, compose, focus_composer, menu, removing, hairline);
+        swap!(items, shown, pad, last, last_off, anchor, set_offset, paginating, at_start, rescroll, goto, flash, marker, marker_done, typing, typing_hole, draft, draft_pills, compose, focus_composer, menu, removing, hairline);
     }
 
     /// Show a thread of the open room in the right panel.
@@ -344,6 +344,10 @@ impl eframe::App for Maser {
                     None if k == "startthread" => if let Some(i) = self.items.iter().rev().find(|i| i.remote() && matches!(i.kind, Kind::Msg { .. })) { self.open_thread(i.id.clone()); },
                     Some(("threadsay", text)) => { let text = text.replace('_', " "); self.within(true, |m| { m.draft = text; m.send_draft(); }); },
                     Some(("threadattach", path)) => if let Some(id) = self.selected.clone() { let path = path.to_owned(); self.within(true, |m| m.upload(id, path.into())); },
+                    // focus gives the composer the keyboard; paste:<text> pastes into it (a later step: it must have focus by then).
+                    None if k == "focus" => self.focus_composer = true,
+                    None if k == "send" => self.send_draft(),
+                    Some(("paste", text)) => ctx.input_mut(|i| i.events.push(egui::Event::Paste(text.replace('_', " ")))),
                     None if k == "threadback" => if let Some(t) = &self.thread { let back = t.back.clone(); self.close_thread(back); },
                     None if k == "threadclose" => self.close_thread(Panel::None),
                     None if k == "back" || k == "forward" => self.step(if k == "back" { -1 } else { 1 }),
