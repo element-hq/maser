@@ -300,6 +300,28 @@ impl Maser {
         resp
     }
 
+    /// A profile-sized avatar: the original once it is here (asked for once), the thumbnail until then.
+    pub(crate) fn big_avatar(&mut self, ui: &mut egui::Ui, uri: Option<&OwnedMxcUri>, id: &str, name: &str, size: f32) -> egui::Response {
+        let (rect, resp) = ui.allocate_exact_size(Vec2::splat(size), Sense::click());
+        match uri.and_then(|u| self.tex(ui.ctx(), &format!("f:{u}"))) {
+            // Centre-cropped to a square, in a circle.
+            Some((t, sz)) => {
+                let s = sz.x.min(sz.y);
+                egui::Image::from_texture((t, Vec2::splat(size))).uv(Rect::from_center_size(pos2(0.5, 0.5), Vec2::new(s / sz.x, s / sz.y))).corner_radius(size / 2.0).paint_at(ui, rect);
+            }
+            None => {
+                let tex = uri.and_then(|u| self.tex(ui.ctx(), u.as_str())).map(|t| t.0);
+                paint_avatar(ui.painter(), rect, tex, id, name);
+                let asked = egui::Id::unique("big avatar");
+                if let Some(u) = uri && ui.ctx().data(|d| d.get_temp::<String>(asked)).as_deref() != Some(u.as_str()) {
+                    ui.ctx().data_mut(|d| d.insert_temp(asked, u.to_string()));
+                    self.send(Cmd::Fetch(u.to_string(), MediaSource::Plain(u.clone())));
+                }
+            }
+        }
+        resp
+    }
+
     pub(crate) fn member_avatar(&mut self, ui: &mut egui::Ui, m: &Member, size: f32) {
         if self.avatar(ui, m.avatar.as_ref(), &m.id, &m.name, size).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
             self.panel = Panel::Member(m.clone());
