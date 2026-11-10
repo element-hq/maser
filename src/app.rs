@@ -404,7 +404,7 @@ impl eframe::App for Maser {
                     None if k == "focus" => self.focus_composer = true,
                     // type:<text> types into the composer (as paste, needs focus); key:<up|down|enter|esc> presses a key.
                     Some(("type", text)) => ctx.input_mut(|i| i.events.push(egui::Event::Text(text.replace('_', " ")))),
-                    Some(("key", name)) => if let Some(key) = match name { "up" => Some(egui::Key::ArrowUp), "down" => Some(egui::Key::ArrowDown), "enter" => Some(egui::Key::Enter), "esc" => Some(egui::Key::Escape), _ => None } {
+                    Some(("key", name)) => if let Some(key) = match name { "up" => Some(egui::Key::ArrowUp), "down" => Some(egui::Key::ArrowDown), "enter" => Some(egui::Key::Enter), "esc" => Some(egui::Key::Escape), "tab" => Some(egui::Key::Tab), _ => None } {
                         ctx.input_mut(|i| i.events.push(egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE }));
                     },
                     // drop:<x>:<path> drops a file with the pointer at that x.
