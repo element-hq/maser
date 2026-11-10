@@ -202,8 +202,10 @@ impl Sdk {
         let replaced = |r: &Room| r.successor_room().is_some_and(|s| self.client.get_room(&s.room_id).is_some_and(|n| n.state() == matrix_sdk::RoomState::Joined));
         let rooms: Vec<RoomSummary> = all.filter(|(r, _)| !r.is_space() && !replaced(r)).map(|(r, invite)| {
             let latest = matrix_sdk::BaseRoom::latest_event(&r); // the sync one, not Room::latest_event().await
+            // What it says now: an edit's content is its replacement (the outer body is a "* " fallback).
+            let content = |ev: &matrix_sdk::deserialized_responses::TimelineEvent| ev.raw().get_field::<serde_json::Value>("content").ok().flatten().map(|c| c.get("m.new_content").cloned().unwrap_or(c));
             let preview = match &latest {
-                LatestEventValue::Remote(ev) => ev.raw().get_field::<serde_json::Value>("content").ok().flatten()
+                LatestEventValue::Remote(ev) => content(ev)
                     // A reaction is "who reacted with what" (`threads` adds what to); anything else "who: its body".
                     .and_then(|c| match c.get("m.relates_to").and_then(|r| r.get("key")?.as_str()) {
                         Some(key) => Some((" reacted ", key.to_owned())),
@@ -217,7 +219,7 @@ impl Sdk {
                 _ => None,
             };
             let rich = match &latest {
-                LatestEventValue::Remote(ev) => ev.raw().get_field::<serde_json::Value>("content").ok().flatten()
+                LatestEventValue::Remote(ev) => content(ev)
                     .filter(|c| c.get("format").and_then(|f| f.as_str()) == Some("org.matrix.custom.html"))
                     .and_then(|c| Some(c.get("formatted_body")?.as_str()?.to_owned()))
                     .zip(preview.as_ref().and_then(|p| p.split_once(": ")).map(|(who, _)| format!("{who}: ")))
