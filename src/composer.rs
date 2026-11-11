@@ -360,6 +360,8 @@ impl Maser {
                     let resp = self.avatar(ui, a.avatar.as_ref(), a.user.as_str(), &a.name, AVATAR).on_hover_text(format!("Talking as {}", a.user));
                     // The avatar and its ring are who is talking; with more of our accounts in the room, the avatar picks another.
                     self.account_ring(ui, resp.rect, std::slice::from_ref(&a.user));
+                    // Whether the room is to be trusted: green with everyone in it verified, red with an unverified device about.
+                    if let Some(id) = self.selected.clone() { self.trust_mark(ui, id.as_str(), resp.rect.right_bottom() - Vec2::splat(4.0), 14.0); }
                     if who.len() > 1 {
                         egui::Popup::menu(&resp.on_hover_cursor(egui::CursorIcon::PointingHand)).show(|ui| for u in &who {
                             if ui.selectable_label(*u == a.user, format!("Talk as {u}")).clicked() { self.act_as(u.clone()); ui.close(); }

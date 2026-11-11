@@ -395,6 +395,9 @@ impl Maser {
         if !self.trust.contains_key(id) && let Ok(user) = id.parse() {
             self.trust.insert(id.to_owned(), None);
             self.send(Cmd::Trust(user));
+        } else if !self.trust.contains_key(id) && let Ok(room) = id.parse() {
+            self.trust.insert(id.to_owned(), None);
+            self.send(Cmd::RoomTrust(room));
         }
         self.trust.get(id).cloned().flatten()
     }
