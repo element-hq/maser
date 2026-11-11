@@ -6,7 +6,7 @@ impl Maser {
     pub(crate) fn fresh(tx: UnboundedSender<Cmd>, rx: std::sync::mpsc::Receiver<Box<dyn FnOnce(&mut Maser) + Send>>) -> Maser {
         Maser {
             tx, rx, logged_in: false, restoring: data_dir().join("session.json").exists(),
-            restore_room: std::fs::read_to_string(data_dir().join("last_room")).ok().and_then(|s| s.trim().parse().ok()), layout: Persisted::default(), seen: Persisted::default(), layout_dirty: None, probed: None, verified: None, verify: Verify::Idle, recovery_key: String::new(), verify_later: false, typing: vec![], typing_hole: false, marker: None, marker_done: false, uploading: None, power: None, power_asked: String::new(), custom_level: None, moderate: None, verify_as: None, unverified: HashSet::new(), accounts: vec![], acting: None, adding: false, logging_out: None, rail_cache: None, files_asked: None, powers: Default::default(), panel_stack: vec![], panel_was: Panel::None, panel_back: false, hairline: 0.0, hs: std::env::var("MASER_HS").unwrap_or_default(), status: String::new(), user: String::new(), pass: String::new(),
+            restore_room: std::fs::read_to_string(data_dir().join("last_room")).ok().and_then(|s| s.trim().parse().ok()), held: None, layout: Persisted::default(), seen: Persisted::default(), layout_dirty: None, probed: None, verified: None, verify: Verify::Idle, recovery_key: String::new(), verify_later: false, typing: vec![], typing_hole: false, marker: None, marker_done: false, uploading: None, power: None, power_asked: String::new(), custom_level: None, moderate: None, verify_as: None, unverified: HashSet::new(), accounts: vec![], acting: None, adding: false, logging_out: None, rail_cache: None, files_asked: None, powers: Default::default(), panel_stack: vec![], panel_was: Panel::None, panel_back: false, hairline: 0.0, hs: std::env::var("MASER_HS").unwrap_or_default(), status: String::new(), user: String::new(), pass: String::new(),
             rooms: vec![], selected: None, trail: (vec![], 0), items: vec![], draft: String::new(), draft_pills: vec![], compose: Compose::New, edit: None, focus_composer: false, menu: None, removing: None, history: None, search: None, source: None, spaces: vec![], space: None, space_filter: String::new(), space_open: false, room_menu: None, video: None, dialog: None, dialog_as: None, dialog_busy: false, dialog_err: None, goto: None, flash: None, can_redact: false, images: HashMap::new(), textures: HashMap::new(), lightbox: None, tiles: None, map_mem: walkers::MapMemory::default(), inject_scroll: None, pad: 0.0, icons: HashMap::new(), member_filter: String::new(), switcher: None, call: None, row_rects: vec![], centre: Rect::NOTHING, rings: vec![], call_devices: Default::default(), call_frames: HashMap::new(), call_tex: HashMap::new(), call_tile_h: HashMap::new(), geo: None,
             topic: None, topic_open: false, panel: Panel::None, thread: None, in_thread: false, to_thread: false, dropped: None, ac_sel: 0, ac_off: None, ac_asked: None, threads: None, files: None, pending_open: None, thread_root: None, pending_goto: None, opened: false, members: vec![], shown: WINDOW, rescroll: 0, last: None, anchor: None,
             set_offset: None, last_off: 0.0, paginating: false, at_start: false, shot: None, shot_n: 0,
@@ -160,6 +160,14 @@ impl Maser {
         name_ids(rooms.iter().flat_map(|r| { let av = r.avatar.as_ref().map(|u| u.to_string()); [Some((r.id.to_string(), r.name.clone(), av.clone())), r.alias.clone().map(|a| (a, r.name.clone(), av))] }).flatten());
         self.rooms = rooms;
         self.rail_cache = None;
+        self.order_rooms();
+    }
+
+    /// The room list's order: rooms with missed notifications first (the one `held` among them), then the latest activity.
+    fn order_rooms(&mut self) {
+        let held = self.held.clone();
+        let first = |r: &RoomSummary| r.notifs > 0 || held.as_ref() == Some(&r.id);
+        self.rooms.sort_by(|a, b| first(b).cmp(&first(a)).then(b.ts.cmp(&a.ts)).then_with(|| a.id.cmp(&b.id)));
     }
 
     pub(crate) fn set_items(&mut self, items: Vec<Item>) {
@@ -232,6 +240,8 @@ impl Maser {
         self.video = None;
         if self.rooms.iter().any(|r| r.id == id && r.marked) { self.send(Cmd::Rooms(RoomCmd::Unread(id.clone(), false))); }
         let _ = std::fs::write(data_dir().join("last_room"), id.as_str());
+        // (Opened again while open: held as it was.)
+        if self.selected.as_ref() != Some(&id) { self.held = self.rooms.iter().any(|r| r.id == id && r.notifs > 0).then(|| id.clone()); self.order_rooms(); }
         self.selected = Some(id.clone());
         self.items.clear();
         self.topic = None;
