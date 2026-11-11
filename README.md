@@ -16,7 +16,8 @@ right panel (sorted, 50 more per scroll) with member profiles on avatar click,
 composer with an attachment menu (plus button while the draft is empty: send a file via the
 native picker or drag-and-drop onto the window, previewed with a caption field; images go with
 a JPEG thumbnail and blurhash, EXIF orientation applied; or share a location from a map whose
-centre is the pin, started at the device's CoreLocation fix when the app is bundled, else the
+centre is the pin, started at the device's fix (CoreLocation when the app is bundled; GeoClue on Linux and
+Windows.Devices.Geolocation on Windows, both compiled by `./cross.sh linux|windows` but never run), else the
 room's last share; the send button takes its place once there is text), log out, Dock icon, window title with the open room. Layout follows Compound (element-hq/compound: 300 px sidebar,
 40/32 px avatars, decorative avatar colours from `useIdColorHash`) on Blender's
 canvas and widgets.
