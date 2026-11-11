@@ -105,7 +105,7 @@ impl Maser {
                 ui.add_space(6.0);
                 self.account_rail(ui, &mut rail);
                 for (id, name, avatar, n) in entries {
-                    let resp = self.space_avatar(ui, avatar.as_ref(), id.as_ref().map(|i| i.as_str()), &name, 36.0).on_hover_cursor(egui::CursorIcon::PointingHand);
+                    let resp = self.space_avatar(ui, avatar.as_ref(), id.as_ref().map(|i| i.as_str()), &name, 32.0).on_hover_cursor(egui::CursorIcon::PointingHand);
                     let resp = match &id { Some(i) => { let r = resp.interact(Sense::drag()); rail.push((i.to_string(), 1, r.rect, r.dragged(), r.drag_stopped())); r } None => resp };
                     // Its name at once (not after the usual pause): the rail is all initials and avatars.
                     if resp.hovered() && !resp.dragged() { egui::Tooltip::always_open(ui.ctx().clone(), resp.layer_id, resp.id, &resp).gap(4.0).show(|ui| ui.label(&name)); }
@@ -117,13 +117,13 @@ impl Maser {
                         ui.painter().galley(b.center() - count.size() / 2.0, count, Color32::PLACEHOLDER);
                     }
                     if resp.clicked() { self.space = id; }
-                    ui.add_space(10.0);
+                    ui.add_space(14.0);
                 }
                 // One being dragged: a line where it would go, among its kind, and on release it goes there.
                 if let Some((key, kind, _, _, dropped)) = rail.iter().find(|r| r.3 || r.4).cloned() && let Some(p) = ui.input(|i| i.pointer.interact_pos()) {
                     let peers: Vec<_> = rail.iter().filter(|r| r.1 == kind && r.0 != key).collect();
                     let before = peers.iter().find(|r| p.y < r.2.center().y);
-                    if let Some(y) = before.map(|r| r.2.top() - 5.0).or(peers.last().map(|r| r.2.bottom() + 5.0)) {
+                    if let Some(y) = before.map(|r| r.2.top() - 7.0).or(peers.last().map(|r| r.2.bottom() + 7.0)) {
                         ui.painter().hline(ui.max_rect().x_range().shrink(6.0), y, Stroke::new(2.0, c(ACCENT)));
                     }
                     ui.output_mut(|o| o.cursor_icon = egui::CursorIcon::Grabbing);
@@ -146,23 +146,23 @@ impl Maser {
         accounts.sort_by_key(|(_, a)| self.rail_rank(a.user.as_str()));
         for (n, a) in accounts {
             let on = self.account_on(&a.user);
-            let resp = self.avatar(ui, a.avatar.as_ref(), a.user.as_str(), &a.name, 36.0).on_hover_cursor(egui::CursorIcon::PointingHand).interact(Sense::drag());
+            let resp = self.avatar(ui, a.avatar.as_ref(), a.user.as_str(), &a.name, 32.0).on_hover_cursor(egui::CursorIcon::PointingHand).interact(Sense::drag());
             rail.push((a.user.to_string(), 0, resp.rect, resp.dragged(), resp.drag_stopped()));
             if resp.secondary_clicked() { egui::Popup::open_id(ui.ctx(), egui::Popup::default_response_id(&resp)); }
             if on { self.account_ring(ui, resp.rect, std::slice::from_ref(&a.user)); }
-            else { ui.painter().circle_filled(resp.rect.center(), 18.5, c(BG_CANVAS).gamma_multiply(0.7)); }
+            else { ui.painter().circle_filled(resp.rect.center(), 16.5, c(BG_CANVAS).gamma_multiply(0.7)); }
             let open = egui::Id::unique("account open");
             if ui.ctx().data(|d| d.get_temp::<usize>(open)) == Some(n) {
                 ui.ctx().data_mut(|d| d.remove_temp::<usize>(open));
                 egui::Popup::open_id(ui.ctx(), egui::Popup::default_response_id(&resp));
             }
             egui::Popup::menu(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| self.account_menu(ui, &a, on));
-            ui.add_space(10.0);
+            ui.add_space(14.0);
         }
         if !self.accounts.is_empty() && !self.spaces.is_empty() {
             let (line, _) = ui.allocate_exact_size(Vec2::new(24.0, 1.0), Sense::hover());
             ui.painter().rect_filled(line, 0.0, c(BORDER));
-            ui.add_space(10.0);
+            ui.add_space(14.0);
         }
     }
 
@@ -378,7 +378,7 @@ impl Maser {
                     ui.painter().circle_filled(pos2(b.right() - 9.0, b.center().y), 4.0, c(TEXT_SECONDARY));
                 }
                 ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), 40.0), Layout::left_to_right(Align::Center), |ui| {
-                    let avatar = self.avatar(ui, r.avatar.as_ref(), r.id.as_str(), &r.name, 40.0).rect;
+                    let avatar = self.avatar(ui, r.avatar.as_ref(), r.id.as_str(), &r.name, 36.0).rect;
                     // With several accounts, whose room this is: their colours around its avatar.
                     self.account_ring(ui, avatar, &r.who);
                     ui.vertical(|ui| {
