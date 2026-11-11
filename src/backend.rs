@@ -79,6 +79,14 @@ fn announce(accounts: &[Sdk], ui: &UiSender) {
     }
 }
 
+/// The login form's Cancel: the login in flight gives up.
+pub(crate) static LOGIN_CANCEL: tokio::sync::Notify = tokio::sync::Notify::const_new();
+
+/// A login, unless cancelled first.
+async fn cancellable(login: impl Future<Output = anyhow_lite::Result<Sdk>>) -> anyhow_lite::Result<Sdk> {
+    tokio::select! { r = login => r, _ = LOGIN_CANCEL.notified() => Err("Cancelled".to_owned()) }
+}
+
 /// A login finished: one more account (unless that user already is one).
 async fn add(r: anyhow_lite::Result<Sdk>, dir: &std::path::Path, accounts: &mut Vec<Sdk>, ui: &UiSender) {
     let r = match r {
@@ -93,9 +101,9 @@ async fn add(r: anyhow_lite::Result<Sdk>, dir: &std::path::Path, accounts: &mut 
         Ok(s) => {
             accounts.push(s);
             announce(accounts, ui);
-            ui.send(|m| { m.logged_in = true; m.adding = false; m.pass.clear(); m.status.clear(); });
+            ui.send(|m| { m.logged_in = true; m.adding = false; m.logging_in = false; m.pass.clear(); m.status.clear(); });
         }
-        Err(e) => { wipe(dir); ui.send(move |m| m.status = e); }
+        Err(e) => { wipe(dir); ui.send(move |m| (m.status, m.logging_in) = (e, false)); }
     }
 }
 
@@ -212,33 +220,37 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                 }
                 Cmd::Login { hs, user, pass } => {
                     let dir = free_slot(&accounts);
-                    let r: anyhow_lite::Result<Sdk> = async {
+                    let r = cancellable(async {
                         let client = build_client(&hs, &dir).await?;
                         client.matrix_auth().login_username(&user, &pass).initial_device_display_name("maser").await.map_err(|e| e.to_string())?;
                         if let Some(matrix_sdk::AuthSession::Matrix(s)) = client.session() {
                             save_session(&dir.join("session.json"), &client, Saved::Matrix(s));
                         }
                         Sdk::start(client, dir.clone(), avatar_tx.clone(), ui.clone()).await
-                    }.await;
+                    }).await;
                     add(r, &dir, &mut accounts, &ui).await;
                 }
                 Cmd::Probe { hs } => {
-                    // A throwaway in-memory client: just the auth metadata discovery.
-                    let oidc = match Client::builder().server_name_or_homeserver_url(&hs).build().await {
-                        Ok(c) => c.oauth().server_metadata().await.is_ok(),
-                        Err(_) => false,
-                    };
-                    ui.send(move |m| if m.probed.as_ref().is_some_and(|(h, _)| *h == hs) { m.probed = Some((hs, oidc)); });
+                    // A throwaway in-memory client: just the auth metadata discovery. (Off this loop:
+                    // a server that hangs must not hold up the login, or its Cancel, behind it.)
+                    let ui = ui.clone();
+                    tokio::spawn(async move {
+                        let oidc = match Client::builder().server_name_or_homeserver_url(&hs).build().await {
+                            Ok(c) => c.oauth().server_metadata().await.is_ok(),
+                            Err(_) => false,
+                        };
+                        ui.send(move |m| if m.probed.as_ref().is_some_and(|(h, _)| *h == hs) { m.probed = Some((hs, oidc)); });
+                    });
                 }
                 Cmd::Oidc { hs } => {
                     let dir = free_slot(&accounts);
-                    let r: anyhow_lite::Result<Sdk> = async {
+                    let r = cancellable(async {
                         let client = build_client(&hs, &dir).await?;
                         oidc_login(&client).await?;
                         let s = client.oauth().full_session().ok_or("no session after login")?;
                         save_session(&dir.join("session.json"), &client, Saved::OAuth { client_id: s.client_id.to_string(), user: s.user });
                         Sdk::start(client, dir.clone(), avatar_tx.clone(), ui.clone()).await
-                    }.await;
+                    }).await;
                     add(r, &dir, &mut accounts, &ui).await;
                 }
                 Cmd::Call(id) => if let Some(s) = accounts.get_mut(cur) {
