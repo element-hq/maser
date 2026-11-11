@@ -700,7 +700,8 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                         }
                     }
                 }
-                // Rooms with missed notifications first (within each section), then the latest activity.
+                // Rooms with missed notifications first (within each section), then the latest activity
+                // (`Maser::order_rooms` sorts again, holding the open room where it was).
                 rooms.sort_by(|a, b| (b.notifs > 0).cmp(&(a.notifs > 0)).then(b.ts.cmp(&a.ts)).then_with(|| a.id.cmp(&b.id)));
                 if rooms != last_rooms {
                     last_rooms = rooms.clone();
