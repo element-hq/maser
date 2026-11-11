@@ -1473,7 +1473,7 @@ impl Resampler {
     }
 }
 
-mod devices {
+pub(crate) mod devices {
     use super::*;
     use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
     use cpal::{FromSample, Sample, SizedSample, Stream};
@@ -1536,15 +1536,21 @@ mod devices {
                 for c in frame { *c = s; }
             }
         };
-        let o = match ocfg.sample_format() {
-            cpal::SampleFormat::F32 => playback::<f32>(&output, &ocfg.into(), source),
-            cpal::SampleFormat::I16 => playback::<i16>(&output, &ocfg.into(), source),
-            cpal::SampleFormat::U16 => playback::<u16>(&output, &ocfg.into(), source),
+        let o = speaker(&output, ocfg, source)?;
+        streams.push(o);
+        Ok(streams)
+    }
+
+    /// A started stream on that speaker, which `source` fills (floats, whatever the device takes).
+    pub(crate) fn speaker(output: &cpal::Device, cfg: cpal::SupportedStreamConfig, source: impl FnMut(&mut [f32]) + Send + 'static) -> Result<Stream, String> {
+        let o = match cfg.sample_format() {
+            cpal::SampleFormat::F32 => playback::<f32>(output, &cfg.into(), source),
+            cpal::SampleFormat::I16 => playback::<i16>(output, &cfg.into(), source),
+            cpal::SampleFormat::U16 => playback::<u16>(output, &cfg.into(), source),
             f => return Err(format!("unsupported speaker sample format {f:?}")),
         }?;
         o.play().map_err(|e| e.to_string())?;
-        streams.push(o);
-        Ok(streams)
+        Ok(o)
     }
 
     /// One 48 kHz sample: every live peer summed, clipped.

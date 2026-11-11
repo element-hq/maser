@@ -329,8 +329,12 @@ The video scrubber seeks exactly; with it focused the arrow keys step a frame (h
 
 Video (`video.rs`): sending one attaches a poster frame, size and length (Quick Look and
 Spotlight, so macOS only); clicking one in the timeline downloads it and plays it in place
-(AVPlayer, frames pulled into a texture) with play/pause, time, seek and mute. Other platforms
-open it in the OS player. Hook: `play` (newest video, muted).
+(AVPlayer, frames pulled into a texture) with play/pause, time, seek and mute. Elsewhere a
+thread of ours plays it against a wall clock (sound through cpal), from one of two decoders:
+Media Foundation's source reader on Windows (compiled, never run), and on Linux a static FFmpeg
+that `cross.sh` builds with only what an mp4/mov/webm needs (H.264, HEVC, VP8, VP9, AAC, MP3,
+Opus, Vorbis; no AV1; ~3 MB; LGPL). `./cross.sh mac` builds this Mac a binary with the FFmpeg
+player in AVPlayer's place, which is how it is tested. Hook: `play` (newest video, muted).
 
 Hooks for those: `act:menu|reply|edit|remove|history|source|link|react` (on the newest
 message each applies to), `cancel`, `goto:<matrix URI>`, `dialog:dm|create|invite|settings|explore`,
