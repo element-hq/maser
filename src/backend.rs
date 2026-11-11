@@ -269,7 +269,8 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                         let kind = if direct { CallKind::Direct { ring: start.then(|| RingConfig { intent, ..Default::default() }) } } else { CallKind::Group { notify: start.then(|| GroupNotify { intent, ..Default::default() }) } };
                         s.call = Some(rtc::start(s.client.clone(), id.to_string(), sfu, kind, devices.clone(), Arc::new(move |up| match up {
                             rtc::Up::Devices(mics, cams) => ui2.send(move |m| m.call_devices = (mics, cams)),
-                            rtc::Up::State(state) => ui2.send(move |m| { if state.ended { m.call_frames.clear(); } m.call = Some(state); }),
+                            // (Hung up, the strip is gone: the call's last words do not bring it back.)
+                            rtc::Up::State(state) => { let id = id.clone(); ui2.send(move |m| if m.call_room.as_ref() == Some(&id) { if state.ended { m.call_frames.clear(); } m.call = Some(state); }) },
                             rtc::Up::Frame(id, Some(img)) => ui2.send(move |m| { m.call_frames.insert(id, img); }),
                             rtc::Up::Frame(id, None) => ui2.send(move |m| { m.call_frames.remove(&id); }),
                         })));

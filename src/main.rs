@@ -791,6 +791,10 @@ struct Maser {
     shot_n: u32,
     /// The call we are in (or that just ended, until dismissed).
     call: Option<rtc::CallState>,
+    /// The room that call is in: its strip shows there only.
+    call_room: Option<OwnedRoomId>,
+    /// A login is in flight (the form offers Cancel).
+    logging_in: bool,
     /// Where the room list's rows were drawn this frame: a file dropped on one is for that room.
     row_rects: Vec<(Rect, OwnedRoomId)>,
     /// Where the room (header, timeline, composer) is on screen: the search dialog hangs under its header.
