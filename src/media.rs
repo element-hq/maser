@@ -384,10 +384,30 @@ impl Maser {
         resp
     }
 
-    pub(crate) fn member_avatar(&mut self, ui: &mut egui::Ui, m: &Member, size: f32) {
-        if self.avatar(ui, m.avatar.as_ref(), &m.id, &m.name, size).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-            self.panel = Panel::Member(m.clone());
+    pub(crate) fn member_avatar(&mut self, ui: &mut egui::Ui, m: &Member, size: f32) -> Rect {
+        let resp = self.avatar(ui, m.avatar.as_ref(), &m.id, &m.name, size).on_hover_cursor(egui::CursorIcon::PointingHand);
+        if resp.clicked() { self.panel = Panel::Member(m.clone()); }
+        resp.rect
+    }
+
+    /// What we know of someone's trust, asked for the first time it is wanted.
+    pub(crate) fn trust_of(&mut self, id: &str) -> Option<Trust> {
+        if !self.trust.contains_key(id) && let Ok(user) = id.parse() {
+            self.trust.insert(id.to_owned(), None);
+            self.send(Cmd::Trust(user));
         }
+        self.trust.get(id).cloned().flatten()
+    }
+
+    /// Compound's mark for it, centred on `at`: a red roundel while they have devices they have
+    /// not verified, else a green rosette once we have verified them, else nothing.
+    pub(crate) fn trust_mark(&mut self, ui: &egui::Ui, id: &str, at: egui::Pos2, size: f32) {
+        let Some(t) = self.trust_of(id) else { return };
+        let (name, colour) = if !t.unverified.is_empty() { ("error", CRITICAL) } else if t.verified { ("verified", ACCENT) } else { return };
+        let icon = self.icon(ui.ctx(), name);
+        // On a disc of the background, so it reads over whatever it overlaps.
+        ui.painter().circle_filled(at, size / 2.0 + 1.0, ui.visuals().panel_fill);
+        egui::Image::from_texture((icon, Vec2::splat(48.0))).tint(c(colour)).paint_at(ui, Rect::from_center_size(at, Vec2::splat(size)));
     }
 }
 

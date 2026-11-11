@@ -42,6 +42,8 @@ impl Maser {
                 "user-add" => include_bytes!("../assets/icons/user-add.png"),
                 "document" => include_bytes!("../assets/icons/document.png"),
                 "download" => include_bytes!("../assets/icons/download.png"),
+                "verified" => include_bytes!("../assets/icons/verified.png"),
+                "error" => include_bytes!("../assets/icons/error-solid.png"),
                 _ => include_bytes!("../assets/icons/send-solid.png"),
             };
             let img = image::load_from_memory(png).expect("icon").to_rgba8();
@@ -281,6 +283,8 @@ impl Maser {
                     if self.power_asked != m.id && let (Some(room), Some(user)) = (room.clone(), user.clone()) {
                         (self.power, self.custom_level, self.power_asked) = (None, None, m.id.clone());
                         self.send(Cmd::Power(room, user));
+                        self.trust.remove(&m.id); // asked afresh
+
                     }
                     let power = self.power.clone().filter(|p| p.user == m.id);
                     egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| ui.vertical_centered(|ui| {
@@ -293,6 +297,24 @@ impl Maser {
                         ui.add_space(8.0);
                         ui.label(bold(&m.name).size(16.0));
                         ui.label(RichText::new(&m.id).size(12.0).color(c(TEXT_SECONDARY)));
+                        // Their standing with us: verified or not, and the devices they have not verified themselves.
+                        if let Some(t) = self.trust_of(&m.id) {
+                            let mut line = |m: &mut Maser, ui: &mut egui::Ui, icon: &'static str, colour: u32, text: String| {
+                                let galley = ui.painter().layout_no_wrap(text, FontId::proportional(13.0), c(colour));
+                                let (rect, _) = ui.allocate_exact_size(Vec2::new(20.0 + galley.size().x, 20.0), Sense::hover());
+                                let tex = m.icon(ui.ctx(), icon);
+                                egui::Image::from_texture((tex, Vec2::splat(48.0))).tint(c(colour)).paint_at(ui, Rect::from_min_size(rect.min + Vec2::new(0.0, 2.0), Vec2::splat(16.0)));
+                                ui.painter().galley(pos2(rect.left() + 20.0, rect.center().y - galley.size().y / 2.0), galley, Color32::PLACEHOLDER);
+                            };
+                            if t.verified || !t.unverified.is_empty() { ui.add_space(8.0); }
+                            if t.verified { line(self, ui, "verified", ACCENT, "Verified".into()); }
+                            if !t.unverified.is_empty() {
+                                line(self, ui, "error", CRITICAL, match t.unverified.len() { 1 => "1 unverified device".into(), n => format!("{n} unverified devices") });
+                                for (id, name) in &t.unverified {
+                                    ui.add(Label::new(RichText::new(if name.is_empty() { id.clone() } else { format!("{name} ({id})") }).size(12.0).color(c(TEXT_SECONDARY))).wrap());
+                                }
+                            }
+                        }
                         let (Some(room), Some(user)) = (room, user) else { return };
                         if let Some(p) = &power {
                             ui.add_space(8.0);
@@ -448,7 +470,8 @@ impl Maser {
                             let row = ui.horizontal(|ui| {
                                 ui.set_height(MEMBER_ROW);
                                 ui.set_width(ui.available_width());
-                                self.member_avatar(ui, &m, 32.0);
+                                let avatar = self.member_avatar(ui, &m, 32.0);
+                                self.trust_mark(ui, &m.id, avatar.right_bottom() - Vec2::splat(4.0), 14.0);
                                 // Under the name: their role when they have power here, and their id when the name alone does not say who.
                                 let role = match self.powers.0.get(&m.id).copied().unwrap_or(self.powers.1) { 0 => None, i64::MAX | 150 => Some("Owner".to_owned()), 100 => Some("Admin".to_owned()), 50 => Some("Mod".to_owned()), n => Some(format!("PL {n}")) };
                                 let under = role.into_iter().chain(shared.contains(&m.name).then(|| m.id.clone())).collect::<Vec<_>>().join(" · ");

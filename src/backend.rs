@@ -524,6 +524,7 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                 // as they scroll into view. Sorted by id since names aren't known yet.
                 Cmd::Members(id) => if let Some(s) = accounts.get_mut(cur) {
                     s.profiled.clear();
+                    ui.send(|m| m.trust.clear()); // asked again as rows show: verification moves on
                     // Those the store knows of now (with lazy loading: whoever has spoken lately), the
                     // first screenful with their profiles so the list shows whole; then everyone, once
                     // the server has said (on a task of its own: a server that is down holds nothing up).
@@ -580,6 +581,13 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                 Cmd::Typing(room, on) => if let Some(r) = accounts.get(cur).and_then(|s| s.client.get_room(&room)) {
                     tokio::spawn(async move { let _ = r.typing_notice(on).await; });
                 },
+                // From the crypto store alone (no request): nothing is known of people we share no encrypted room with.
+                Cmd::Trust(user) => if let Some(s) = accounts.get(cur) {
+                    let e = s.client.encryption();
+                    let verified = e.get_user_identity(&user).await.ok().flatten().is_some_and(|i| i.is_verified());
+                    let unverified = e.get_user_devices(&user).await.map(|d| d.devices().filter(|d| !d.is_cross_signed_by_owner()).map(|d| (d.device_id().to_string(), d.display_name().unwrap_or_default().to_owned())).collect()).unwrap_or_default();
+                    ui.send(move |m| { m.trust.insert(user.to_string(), Some(Trust { verified, unverified })); });
+                }
                 Cmd::Power(room, user) => if let Some(s) = accounts.get(cur) && let Some(r) = s.client.get_room(&room) && let Some(me) = s.client.user_id().map(|u| u.to_owned()) {
                     let ui = ui.clone();
                     tokio::spawn(async move {
