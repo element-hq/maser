@@ -1,4 +1,4 @@
-//! The room list: the space switcher in its header, sections that collapse and resize, room
+//! The room list (one scroll): the space switcher in its header, sections that collapse and resize, room
 //! rows and their right-click menu.
 
 use super::*;
@@ -20,7 +20,7 @@ impl Maser {
             let groups: Vec<(&str, Vec<(usize, f32)>)> = SECTIONS.iter().map(|(s, label)| (*label, self.rooms.iter().enumerate().filter(|(_, r)| r.section == *s && within.as_ref().is_none_or(|w| w.contains(&r.id))).map(|(n, r)| (n, row(r))).collect::<Vec<_>>()))
                 .filter(|(label, list)| !list.is_empty() || *label == "Rooms").collect();
             let open: Vec<bool> = groups.iter().map(|(l, _)| !self.layout.collapsed.iter().any(|c| c == l)).collect();
-            let last_open = open.iter().rposition(|o| *o);
+            egui::ScrollArea::vertical().id_salt("room list").auto_shrink(false).show(ui, |ui| {
             for (n, (label, list)) in groups.iter().enumerate() {
                 let (rect, head) = ui.allocate_exact_size(Vec2::new(ui.available_width(), SECTION_LABEL), Sense::click());
                 // A hairline along the top of each section (the first has the header's under it already), across the panel's margins.
@@ -30,39 +30,34 @@ impl Maser {
                 ui.painter().text(pos2(rect.left() + 20.0, rect.center().y), egui::Align2::LEFT_CENTER, label, FontId::proportional(12.0), c(TEXT_SECONDARY));
                 if head.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() { self.toggle_section(label); }
                 if !open[n] { continue; }
-                // Each section scrolls on its own. All but the last open one have a height (dragged,
-                // remembered, never more than their content); the last takes what is left.
-                let below: f32 = (n + 1..groups.len()).map(|m| SECTION_LABEL + if open[m] { 56.0 + GRIP } else { 0.0 }).sum();
-                let room = (ui.available_height() - below).max(56.0);
-                let key = egui::Id::unique(*label);
-                let content: f32 = ui.ctx().data(|d| d.get_temp(key)).unwrap_or(list.len() as f32 * 56.0);
-                let last = last_open == Some(n);
-                let h = if last { room } else { self.layout.sections.get(*label).copied().unwrap_or(content).min(content).min(room) };
-                let measured = ui.allocate_ui(Vec2::new(ui.available_width(), h), |ui| {
-                    egui::ScrollArea::vertical().id_salt(*label).auto_shrink(false).show_viewport(ui, |ui, view| {
-                        let (mut y, mut skipped, w) = (4.0, 4.0, ui.available_width());
-                        for (n, h) in list {
-                            if y + h < view.top() || y > view.bottom() { skipped += h; } else {
-                                ui.add_space(std::mem::take(&mut skipped));
-                                let (rect, _) = ui.allocate_exact_size(Vec2::new(w, *h), Sense::hover());
-                                let mut row = ui.new_child(egui::UiBuilder::new().max_rect(rect));
-                                row.spacing_mut().item_spacing.y = gap;
-                                let r = self.rooms[*n].clone();
-                                self.room_row(&mut row, &r);
-                            }
-                            y += h;
-                        }
-                        ui.add_space(skipped);
-                    }).content_size.y
-                }).inner;
-                ui.ctx().data_mut(|d| d.insert_temp(key, measured));
-                if !last {
-                    let (grip, drag) = ui.allocate_exact_size(Vec2::new(ui.available_width(), GRIP), Sense::drag());
-                    let drag = drag.on_hover_cursor(egui::CursorIcon::ResizeVertical);
-                    if drag.hovered() || drag.dragged() { ui.painter().hline(grip.x_range(), grip.center().y, Stroke::new(2.0, c(BORDER))); }
-                    if drag.dragged() { self.layout.sections.insert((*label).to_owned(), (h + drag.drag_delta().y).clamp(56.0, content.max(56.0))); }
+                // A section shows its first ten rooms or so: as much of it as its height, which the strip
+                // under it drags (remembered), up to all of it. The list as a whole scrolls.
+                let content: f32 = 4.0 + list.iter().map(|(_, h)| h).sum::<f32>();
+                let ten: f32 = 4.0 + list.iter().take(10).map(|(_, h)| h).sum::<f32>();
+                let least = content.min(4.0 + ROW);
+                let h = self.layout.sections.get(*label).copied().unwrap_or(ten).clamp(least, content);
+                let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), h), Sense::hover());
+                let mut sec = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+                sec.set_clip_rect(rect.expand2(Vec2::new(8.0, 0.0)).intersect(ui.clip_rect()));
+                let mut y = rect.top() + 4.0;
+                for (n, rh) in list {
+                    if y >= rect.bottom() { break; }
+                    let at = Rect::from_min_size(pos2(rect.left(), y), Vec2::new(rect.width(), *rh));
+                    // (Only the rows in view are laid out.)
+                    if sec.is_rect_visible(at) {
+                        let mut row = sec.new_child(egui::UiBuilder::new().max_rect(at));
+                        row.spacing_mut().item_spacing.y = gap;
+                        let r = self.rooms[*n].clone();
+                        self.room_row(&mut row, &r);
+                    }
+                    y += rh;
                 }
+                let (grip, drag) = ui.allocate_exact_size(Vec2::new(ui.available_width(), GRIP), Sense::drag());
+                let drag = drag.on_hover_cursor(egui::CursorIcon::ResizeVertical);
+                if drag.hovered() || drag.dragged() { ui.painter().hline(grip.x_range(), grip.center().y, Stroke::new(2.0, c(BORDER))); }
+                if drag.dragged() { self.layout.sections.insert((*label).to_owned(), (h + drag.drag_delta().y).clamp(least, content)); }
             }
+            });
         }).response.rect.width();
         self.layout.left = Some(left);
     }
