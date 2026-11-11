@@ -298,7 +298,7 @@ impl Maser {
                         ui.label(bold(&m.name).size(16.0));
                         ui.label(RichText::new(&m.id).size(12.0).color(c(TEXT_SECONDARY)));
                         // Their standing with us: verified or not, and the devices they have not verified themselves.
-                        if let Some(t) = self.trust_of(&m.id) { ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+                        if let Some(t) = self.trust_of(&m.id) {
                             let mut line = |m: &mut Maser, ui: &mut egui::Ui, icon: &'static str, colour: u32, text: String| {
                                 let galley = ui.painter().layout_no_wrap(text, FontId::proportional(13.0), c(colour));
                                 let (rect, _) = ui.allocate_exact_size(Vec2::new(20.0 + galley.size().x, 20.0), Sense::hover());
@@ -306,16 +306,23 @@ impl Maser {
                                 egui::Image::from_texture((tex, Vec2::splat(48.0))).tint(c(colour)).paint_at(ui, Rect::from_min_size(rect.min + Vec2::new(0.0, 2.0), Vec2::splat(16.0)));
                                 ui.painter().galley(pos2(rect.left() + 20.0, rect.center().y - galley.size().y / 2.0), galley, Color32::PLACEHOLDER);
                             };
-                            if t.verified || !t.unverified.is_empty() || !t.signed.is_empty() { ui.add_space(8.0); }
-                            if t.verified { line(self, ui, "verified", ACCENT, "Verified".into()); }
-                            for (devices, icon, colour, kind) in [(&t.unverified, "error", CRITICAL, "unverified"), (&t.signed, "verified", ACCENT, "verified")] {
-                                if devices.is_empty() { continue }
-                                line(self, ui, icon, colour, format!("{} {kind} device{}", devices.len(), if devices.len() == 1 { "" } else { "s" }));
-                                for (id, name) in devices {
-                                    ui.add(Label::new(RichText::new(if name.is_empty() { id.clone() } else { format!("{name} ({id})") }).size(12.0).color(c(TEXT_SECONDARY))).wrap());
-                                }
+                            if t.verified { ui.add_space(8.0); line(self, ui, "verified", ACCENT, "Verified".into()); }
+                            // The devices: lines that start together, the block of them centred (as wide as its widest line).
+                            let groups = [(&t.unverified, "error", CRITICAL, "unverified"), (&t.signed, "verified", ACCENT, "verified")].map(|(devices, icon, colour, kind)| {
+                                let names: Vec<String> = devices.iter().map(|(id, name)| if name.is_empty() { id.clone() } else { format!("{name} ({id})") }).collect();
+                                (format!("{} {kind} device{}", names.len(), if names.len() == 1 { "" } else { "s" }), names, icon, colour)
+                            });
+                            let width = groups.iter().filter(|g| !g.1.is_empty()).flat_map(|g| g.1.iter().map(|n| (n, 12.0, 0.0)).chain([(&g.0, 13.0, 20.0)]))
+                                .map(|(text, size, pad)| pad + ui.painter().layout_no_wrap(text.clone(), FontId::proportional(size), Color32::PLACEHOLDER).size().x).fold(0.0, f32::max).min(ui.available_width());
+                            if width > 0.0 {
+                                ui.add_space(12.0);
+                                ui.allocate_ui_with_layout(Vec2::new(width, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| for (head, names, icon, colour) in groups {
+                                    if names.is_empty() { continue }
+                                    line(self, ui, icon, colour, head);
+                                    for n in names { ui.add(Label::new(RichText::new(n).size(12.0).color(c(TEXT_SECONDARY))).wrap()); }
+                                });
                             }
-                        }); }
+                        }
                         let (Some(room), Some(user)) = (room, user) else { return };
                         if let Some(p) = &power {
                             ui.add_space(8.0);
