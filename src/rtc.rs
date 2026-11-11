@@ -1307,10 +1307,13 @@ impl Drop for Video {
     fn drop(&mut self) { self.stop.store(true, Ordering::Relaxed); }
 }
 
-/// A moving test card (colour bands and a sweeping bar) for `MASER_TONE` runs.
+/// A moving test card (colour bands and a sweeping bar) for `MASER_TONE` runs; `MASER_TONE=noise`
+/// adds grain, so that it costs the encoder, the uplink and the decoder what a camera's picture does.
 fn test_card(n: u64) -> I420Buffer {
     let (w, h) = (VIDEO_W as usize, VIDEO_H as usize);
     let mut rgb = vec![0u8; w * h * 3];
+    let noise = std::env::var("MASER_TONE").is_ok_and(|v| v == "noise");
+    let mut seed = n.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
     let bar = (n as usize * 8) % w;
     for y in 0..h {
         for x in 0..w {
@@ -1321,6 +1324,10 @@ fn test_card(n: u64) -> I420Buffer {
             let o = (y * w + x) * 3;
             let (r, g, b) = if on_bar { (255, 255, 255) } else if dark { (r / 4, g / 4, b / 4) } else { (r, g, b) };
             rgb[o] = r; rgb[o + 1] = g; rgb[o + 2] = b;
+            if noise {
+                seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17;
+                for c in &mut rgb[o..o + 3] { *c = c.saturating_add((seed & 63) as u8).saturating_sub(32); }
+            }
         }
     }
     rgb_to_i420(&rgb, w as u32, h as u32)
@@ -1379,12 +1386,33 @@ struct Audio {
 #[derive(Default)]
 struct Jitter {
     buf: VecDeque<i16>,
-    /// Playing; starts once 40 ms is buffered, stops on underrun.
+    /// Playing; starts once `depth` is buffered, stops on underrun.
     live: bool,
+    /// Samples buffered before it starts playing: PRIME, more while the peer's sound arrives in bursts (`deepen`).
+    depth: usize,
+    /// Frames since the depth last grew.
+    calm: u32,
+    /// Times it ran dry while playing (MASER_TRACE reports them).
+    dry: u32,
 }
 
 /// Samples buffered before a peer starts playing (120 ms: payloads are 40 ms, and arrive with jitter).
 const PRIME: usize = 6 * OPUS_FRAME_SAMPLES;
+
+/// The depth after a frame that came `wait` samples of time after the one before. A wait the
+/// buffer could not cover (but not a pause: the peer muted, or stopped talking) deepens it to
+/// cover that and a payload more, up to half a second: latency instead of a gap in every burst.
+/// 5 s without one and it eases back by a frame.
+fn deepen(j: &mut Jitter, wait: usize) {
+    j.depth = j.depth.max(PRIME);
+    if wait > j.depth && wait < 48_000 {
+        j.depth = (wait + 2 * OPUS_FRAME_SAMPLES).min(24_000);
+        j.calm = 0;
+    } else {
+        j.calm += 1;
+        if j.calm >= 250 { j.calm = 0; j.depth = (j.depth - OPUS_FRAME_SAMPLES).max(PRIME); }
+    }
+}
 
 impl Audio {
     fn start(mic: Arc<dyn LocalTrackHandle>, device: Option<String>) -> Result<Audio, String> {
@@ -1406,6 +1434,9 @@ impl Audio {
                 Ok(streams) => {
                     let _ = ready_tx.send(Ok(()));
                     while !stop2.load(Ordering::Relaxed) { std::thread::park_timeout(Duration::from_millis(200)); }
+                    // Paused first: cpal's stream on a device that is not the default holds a handle
+                    // to itself (its disconnect listener), so dropping it alone leaves the microphone open.
+                    for s in &streams { let _ = cpal::traits::StreamTrait::pause(s); }
                     drop(streams);
                 }
                 Err(e) => { let _ = ready_tx.send(Err(e)); }
@@ -1418,13 +1449,23 @@ impl Audio {
     fn play(&self, member_id: String, mut frames: FrameStream<'static, AudioFrame>) {
         let queues = self.queues.clone();
         let id = member_id.clone();
+        let trace = std::env::var_os("MASER_TRACE").is_some();
         let task = tokio::spawn(async move {
+            let (mut n, mut last, mut gap) = (0u32, std::time::Instant::now(), 0.0f32);
             while let Some(f) = frames.next().await {
                 let mut q = queues.lock().unwrap();
                 let j = q.entry(id.clone()).or_default();
+                let wait = last.elapsed().as_secs_f32();
+                last = std::time::Instant::now();
+                deepen(j, (wait * 48_000.0) as usize);
+                if trace {
+                    gap = gap.max(wait * 1e3);
+                    n += 1;
+                    if n % 50 == 0 { eprintln!("rtc: t {:.3} audio {id}: 50 frames, longest wait {gap:.0} ms, {} ms queued (starts at {}), ran dry {} times", crate::t(), j.buf.len() / 48, j.depth / 48, j.dry); gap = 0.0; j.dry = 0; }
+                }
                 j.buf.extend(mono(&f));
-                // A second behind is latency nobody wants: skip ahead.
-                if j.buf.len() > 48_000 { let n = j.buf.len() - PRIME; j.buf.drain(..n); }
+                // A second more than it needs is latency nobody wants: skip ahead.
+                if j.buf.len() > j.depth + 48_000 { let n = j.buf.len() - j.depth; j.buf.drain(..n); }
             }
             queues.lock().unwrap().remove(&id);
         });
@@ -1557,11 +1598,11 @@ pub(crate) mod devices {
     fn mix(queues: &mut HashMap<String, Jitter>) -> i16 {
         let mut sum = 0i32;
         for j in queues.values_mut() {
-            if !j.live && j.buf.len() >= PRIME { j.live = true; }
+            if !j.live && j.buf.len() >= j.depth.max(PRIME) { j.live = true; }
             if j.live {
                 match j.buf.pop_front() {
                     Some(s) => sum += s as i32,
-                    None => j.live = false,
+                    None => { j.live = false; j.dry += 1; }
                 }
             }
         }
@@ -1600,6 +1641,23 @@ pub(crate) mod devices {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn jitter_deepens_for_bursts_only() {
+        let mut j = Jitter::default();
+        deepen(&mut j, 960);
+        assert_eq!(j.depth, PRIME);
+        // 200 ms between frames: more than it holds, so it holds that and a payload from now on.
+        deepen(&mut j, 9_600);
+        assert_eq!(j.depth, 9_600 + 1_920);
+        // A pause is not jitter; and calm eases it back, a frame per 5 s, no further than where it began.
+        deepen(&mut j, 96_000);
+        assert_eq!(j.depth, 11_520);
+        for _ in 0..250 { deepen(&mut j, 960); }
+        assert_eq!(j.depth, 11_520 - 960);
+        for _ in 0..250 * 20 { deepen(&mut j, 960); }
+        assert_eq!(j.depth, PRIME);
+    }
 
     #[test]
     fn resampler_keeps_time() {
