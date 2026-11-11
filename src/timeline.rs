@@ -31,8 +31,13 @@ pub(crate) const BODY: f32 = 15.0;
 pub(crate) const LINE: f32 = 22.0;
 pub(crate) const LINE_PAD: (f32, f32) = (1.0, 3.0);
 /// Kept clear at the right of message text: where the read receipts go (three faces and a count).
-// ponytail: the thread panel is too narrow for that and keeps one face's worth: a longer pile can sit over the end of a full last line there.
 pub(crate) const RECEIPTS: f32 = 80.0;
+
+/// The same in the (narrow) thread panel: only what this message's own pile takes, so text
+/// reflows as readers arrive rather than every message giving up the full margin.
+fn thread_margin(readers: usize) -> f32 {
+    match readers { 0 => 24.0, 1..=4 => 18.0 + 12.0 * readers as f32, _ => RECEIPTS }
+}
 
 /// `y`: centre of the line of the row it goes beside; shown while the pointer is on the row's tile.
 pub(crate) fn stamp(ui: &egui::Ui, row: Rect, indent: f32, y: f32, ts: u64, always: bool) {
@@ -230,7 +235,7 @@ impl Maser {
                         ui.add_space(gap - ui.spacing().item_spacing.x);
                     }
                     ui.vertical(|ui| {
-                        ui.set_max_width(ui.available_width() - if self.in_thread { 24.0 } else { RECEIPTS });
+                        ui.set_max_width(ui.available_width() - if self.in_thread { thread_margin(i.receipts.len()) } else { RECEIPTS });
                         if !grouped {
                             ui.add_space(4.0);
                             if !*emote { ui.label(bold(&i.sender).size(BODY).line_height(Some(20.0)).color(c(decorative(&i.sender_id).1))); ui.add_space(5.0); }
