@@ -384,14 +384,25 @@ impl Maser {
                             let h = egui::ScrollArea::vertical().id_salt("files").auto_shrink(false).stick_to_bottom(true).show(ui, |ui| {
                                 ui.add_space((view - was).max(0.0));
                                 let top = ui.cursor().top();
-                                for (m, who, ts) in &files {
-                                    // An image or video as its thumbnail, anything else as its card; then its caption, name and size, and who sent it when.
+                                for (m, who, ts, id) in &files {
+                                    // Who sent it (to their profile) and when (to it in the room); then the image or video as its
+                                    // thumbnail, anything else as its card; then its caption, name and size.
+                                    if let Some(u) = &who.avatar && !self.images.contains_key(u.as_str()) { self.send(Cmd::Avatar(u.clone())); }
+                                    ui.horizontal(|ui| {
+                                        self.member_avatar(ui, who, 32.0);
+                                        ui.vertical(|ui| {
+                                            ui.add(Label::new(bold(&who.name).size(13.0).color(c(decorative(&who.id).1))).truncate().selectable(false));
+                                            let when = ui.add(Label::new(RichText::new(dated(*ts)).size(11.0).color(c(TEXT_SECONDARY))).truncate().selectable(false).sense(Sense::click())).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Show in the room");
+                                            if when.hovered() { ui.painter().hline(when.rect.x_range(), when.rect.bottom() - 1.0, Stroke::new(1.0, c(TEXT_SECONDARY))); }
+                                            if when.clicked() { self.goto = Some(Goto { id: id.clone(), pages: 0, settle: 3 }); }
+                                        });
+                                    });
+                                    ui.add_space(4.0);
                                     if m.file { self.file_card(ui, m); } else { self.media(ui, m); }
                                     if let Some(cap) = &m.caption { ui.add(Label::new(plain_job(cap, 13.0, ui.visuals().text_color())).wrap()); }
                                     let size = if m.size > 0 { format!(" ({})", crate::media::human_size(m.size)) } else { String::new() };
                                     ui.add(Label::new(plain_job(&format!("{}{size}", m.name), 12.0, ui.visuals().text_color())).truncate());
-                                    ui.label(RichText::new(format!("{who}, {}", brief(*ts))).size(11.0).color(c(TEXT_SECONDARY)));
-                                    ui.add_space(12.0);
+                                    ui.add_space(16.0);
                                 }
                                 ui.cursor().top() - top
                             }).inner;

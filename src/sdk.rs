@@ -671,10 +671,10 @@ pub(crate) fn attachment(m: &matrix_sdk::ruma::events::room::message::MessageTyp
     }
 }
 
-/// A room's attachments, oldest first: (the attachment, who sent it, when).
+/// A room's attachments, oldest first: (the attachment, who sent it, when, its event).
 // ponytail: the newest 1000 events at most (decrypted here; a server's URL filter cannot see into
 // encrypted rooms), stopping at 60 files; page further back on demand if rooms need their whole history.
-pub(crate) async fn list_files(room: Room, tx: UnboundedSender<(String, Arc<Image>)>) -> Vec<(Media, String, u64)> {
+pub(crate) async fn list_files(room: Room, tx: UnboundedSender<(String, Arc<Image>)>) -> Vec<(Media, Member, u64, String)> {
     use matrix_sdk::ruma::events::{AnySyncMessageLikeEvent, AnySyncTimelineEvent, SyncMessageLikeEvent};
     let (mut out, mut from, mut thumbs) = (vec![], None::<String>, vec![]);
     for _ in 0..10 {
@@ -684,8 +684,9 @@ pub(crate) async fn list_files(room: Room, tx: UnboundedSender<(String, Arc<Imag
         for ev in &page.chunk {
             let Ok(AnySyncTimelineEvent::MessageLike(AnySyncMessageLikeEvent::RoomMessage(SyncMessageLikeEvent::Original(m)))) = ev.raw().deserialize() else { continue };
             let Some(media) = attachment(&m.content.msgtype, &mut thumbs) else { continue };
-            let who = match room.get_member_no_sync(&m.sender).await { Ok(Some(p)) => p.name().to_owned(), _ => m.sender.localpart().to_owned() };
-            out.push((media, who, m.origin_server_ts.0.into()));
+            let (name, avatar) = match room.get_member_no_sync(&m.sender).await { Ok(Some(p)) => (p.name().to_owned(), p.avatar_url().map(|u| u.to_owned())), _ => (m.sender.localpart().to_owned(), None) };
+            let who = Member { id: m.sender.to_string(), name, avatar, resolved: true };
+            out.push((media, who, m.origin_server_ts.0.into(), m.event_id.to_string()));
         }
         from = page.end;
         if from.is_none() || out.len() >= 60 { break; }
