@@ -189,7 +189,10 @@ impl Maser {
             _ => true,
         };
         let (mut close, mut submit, mut join) = (false, false, None);
-        let resp = egui::Modal::new(egui::Id::unique("dialog")).show(ctx, |ui| {
+        // Hung from a fixed top (not centred): it grows downwards as results come in, and nothing in it moves.
+        let id = egui::Id::unique("dialog");
+        let top = (ctx.content_rect().height() * 0.15).max(24.0);
+        let resp = egui::Modal::new(id).area(egui::Modal::default_area(id).anchor(egui::Align2::CENTER_TOP, Vec2::new(0.0, top))).show(ctx, |ui| {
             ui.set_width(420.0);
             ui.label(bold(title).size(18.0));
             ui.add_space(8.0);
