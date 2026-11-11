@@ -76,7 +76,7 @@ impl Maser {
     }
 
     pub(crate) fn call(&mut self, id: OwnedRoomId) {
-        self.call = Some(rtc::CallState { status: "Joining…".into(), ..Default::default() });
+        (self.call, self.call_room) = (Some(rtc::CallState { status: "Joining…".into(), ..Default::default() }), Some(id.clone()));
         self.rings.retain(|r| r.room != id);
         self.send(Cmd::Devices(self.layout.mic.clone(), self.layout.cam.clone()));
         self.send(Cmd::Call(id));
@@ -127,6 +127,7 @@ impl Maser {
     /// The call strip under the room header: status, who is in, video tiles, mute and hang up.
     pub(crate) fn call_bar(&mut self, ui: &mut egui::Ui) {
         let Some(call) = self.call.clone() else { self.call_frames.clear(); self.call_tex.clear(); self.call_tile_h.clear(); return };
+        if self.call_room != self.selected { return; } // it belongs to the room it is in
         // Resizable at its bottom edge; the tiles fill whatever height it has.
         let panel = egui::Panel::top("call").resizable(true).default_size(320.0).min_size(60.0).frame(egui::Frame::NONE.inner_margin(8).fill(c(0x26282d))).show_separator_line(false).show(ui, |ui| {
             ui.horizontal(|ui| {
@@ -134,9 +135,9 @@ impl Maser {
                 if !call.participants.is_empty() { ui.label(RichText::new(call.participants.join(", ")).color(c(TEXT_SECONDARY))); }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if call.ended {
-                        if self.icon_button(ui, "close").clicked() { self.call = None; }
+                        if self.icon_button(ui, "close").clicked() { (self.call, self.call_room) = (None, None); }
                     } else {
-                        if ui.button("Hang up").clicked() { self.send(Cmd::Hangup); self.call = None; }
+                        if ui.button("Hang up").clicked() { self.send(Cmd::Hangup); (self.call, self.call_room) = (None, None); }
                         // Which microphone and camera: remembered, and switched under the call.
                         let (mics, cams) = self.call_devices.clone();
                         for (what, list, cam) in [("Camera", cams, true), ("Microphone", mics, false)] {
