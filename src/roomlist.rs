@@ -43,13 +43,15 @@ impl Maser {
                 }
                 // A section shows its first ten rooms or so: as much of it as its height, which the strip
                 // under it drags (remembered), up to all of it. The list as a whole scrolls.
-                let content: f32 = 4.0 + list.iter().map(|(_, h)| h).sum::<f32>();
-                let ten: f32 = 4.0 + list.iter().take(10).map(|(_, h)| h).sum::<f32>();
-                let least = content.min(4.0 + ROW);
+                // (Less the space under its last row: the strip and the next section's title are space enough.)
+                let tall = |rows: usize| (4.0 + list.iter().take(rows).map(|(_, h)| h).sum::<f32>() - (ROW - 40.0)).max(0.0);
+                let (content, ten) = (tall(list.len()), tall(10));
+                let least = content.min(tall(1));
                 let h = self.layout.sections.get(*label).copied().unwrap_or(ten).clamp(least, content);
                 let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), h), Sense::hover());
                 let mut sec = ui.new_child(egui::UiBuilder::new().max_rect(rect));
-                sec.set_clip_rect(rect.expand2(Vec2::new(8.0, 0.0)).intersect(ui.clip_rect()));
+                // (Clipped a little under itself: a row's highlight reaches 4 px past it.)
+                sec.set_clip_rect(Rect::from_min_max(rect.min - Vec2::new(8.0, 0.0), rect.max + Vec2::new(8.0, 4.0)).intersect(ui.clip_rect()));
                 let mut y = rect.top() + 4.0;
                 for (n, rh) in list {
                     if y >= rect.bottom() { break; }
