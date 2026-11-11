@@ -1,6 +1,8 @@
 //! In-timeline video. On macOS an AVPlayer decodes the file and plays its sound, and frames
-//! are pulled from an AVPlayerItemVideoOutput into an egui texture; elsewhere there is no
-//! player (`Player::open` is None) and videos open in the OS one.
+//! are pulled from an AVPlayerItemVideoOutput into an egui texture. Elsewhere a thread of ours
+//! plays what a `Source` decodes: Media Foundation on Windows, FFmpeg where it is bundled (the
+//! `ffmpeg` feature: Linux, see cross.sh). With neither there is no player (`Player::open` is
+//! None) and videos open in the OS one.
 
 use super::*;
 
@@ -13,7 +15,7 @@ pub(crate) struct Playing {
     muted: bool,
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", not(feature = "ffmpeg")))]
 mod imp {
     use objc2::{Encode, Encoding, RefEncode, class, msg_send, msg_send_id, rc::{Allocated, Retained}, runtime::AnyObject};
     use std::ffi::c_void;
@@ -113,7 +115,7 @@ mod imp {
     impl Drop for Player { fn drop(&mut self) { self.pause(); } }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows, feature = "ffmpeg")))]
 mod imp {
     pub(crate) struct Player;
     impl Player {
@@ -127,6 +129,359 @@ mod imp {
         pub(crate) fn step(&self, _: isize) {}
         pub(crate) fn position(&self) -> f64 { 0.0 }
         pub(crate) fn duration(&self) -> f64 { 0.0 }
+    }
+}
+
+/// The player over a `Source`: one thread reads the file's samples in order and holds each
+/// until the clock (wall time while playing) reaches it, when a picture becomes the frame to
+/// show and sound goes to the speaker's queue.
+// ponytail: the clock is not the sound card's, so sound trails or leads the picture by up to
+// the queue's slack (~0.1 s); slave the clock to the samples played if lip sync matters.
+#[cfg(any(windows, feature = "ffmpeg"))]
+mod imp {
+    use std::{collections::VecDeque, sync::{Arc, Mutex, mpsc}, time::{Duration, Instant}};
+
+    /// At (seconds in): a picture, or interleaved sound (rate, channels, samples).
+    pub(super) enum Sample { Video(f64, egui::ColorImage), Audio(f64, u32, usize, Vec<f32>) }
+
+    pub(super) trait Source: Sized {
+        fn open(path: &std::path::Path) -> Option<Self>;
+        /// Seconds; 0 if unknown.
+        fn duration(&self) -> f64;
+        /// The next sample in file order, decoded; None at the end.
+        fn read(&mut self) -> Option<Sample>;
+        /// To the keyframe at or before `secs` (the player skips on from there to `secs`).
+        fn seek(&mut self, secs: f64);
+    }
+
+    /// How far ahead of the clock sound is queued.
+    const LEAD: f64 = 0.1;
+
+    #[derive(Default)]
+    struct Shared { frame: Option<egui::ColorImage>, muted: bool, quit: bool, base: f64, since: Option<Instant>, dur: f64, seek: Option<f64>, steps: isize, pcm: VecDeque<f32> }
+    impl Shared { fn pos(&self) -> f64 { self.base + self.since.map_or(0.0, |s| s.elapsed().as_secs_f64()) } }
+
+    pub(crate) struct Player(Arc<Mutex<Shared>>);
+
+    impl Player {
+        /// A paused player on a local file (None if it cannot be decoded).
+        pub(crate) fn open(path: &std::path::Path) -> Option<Player> {
+            let shared = Arc::<Mutex<Shared>>::default();
+            let (tx, rx) = mpsc::channel();
+            let (s, path) = (shared.clone(), path.to_owned());
+            std::thread::spawn(move || run::<super::source::Src>(&path, s, tx));
+            rx.recv().ok()?.then_some(Player(shared))
+        }
+        /// The frame for now, if it is a new one.
+        pub(crate) fn frame(&self) -> Option<egui::ColorImage> { self.0.lock().unwrap().frame.take() }
+        pub(crate) fn play(&self) { let mut s = self.0.lock().unwrap(); if s.since.is_none() { s.since = Some(Instant::now()); } }
+        pub(crate) fn pause(&self) { let mut s = self.0.lock().unwrap(); s.base = s.pos(); s.since = None; }
+        pub(crate) fn playing(&self) -> bool { self.0.lock().unwrap().since.is_some() }
+        pub(crate) fn set_muted(&self, muted: bool) { self.0.lock().unwrap().muted = muted; }
+        pub(crate) fn seek(&self, secs: f64) { let mut s = self.0.lock().unwrap(); s.seek = Some(secs); s.base = secs; if s.since.is_some() { s.since = Some(Instant::now()); } }
+        /// Forward (or back) by whole frames.
+        pub(crate) fn step(&self, frames: isize) { self.0.lock().unwrap().steps += frames; }
+        pub(crate) fn position(&self) -> f64 { let s = self.0.lock().unwrap(); if s.dur > 0.0 { s.pos().min(s.dur) } else { s.pos() } }
+        pub(crate) fn duration(&self) -> f64 { self.0.lock().unwrap().dur }
+    }
+
+    impl Drop for Player { fn drop(&mut self) { self.0.lock().unwrap().quit = true; } }
+
+    fn run<S: Source>(path: &std::path::Path, shared: Arc<Mutex<Shared>>, ready: mpsc::Sender<bool>) {
+        let Some(mut src) = S::open(path) else { let _ = ready.send(false); return };
+        shared.lock().unwrap().dur = src.duration();
+        let _ = ready.send(true);
+        let speaker = speaker(shared.clone());
+        let nap = |secs: f64| std::thread::sleep(Duration::from_secs_f64(secs.clamp(0.001, 0.01)));
+        let mut held: Option<Sample> = None; // read, but not due yet
+        let mut from: Option<f64> = None; // after a seek: what comes before this is skipped
+        let mut show = 1usize; // pictures to show at once, playing or not: the first, a seek's, steps
+        let (mut last, mut gap) = (0.0f64, 1.0 / 30.0); // the last picture shown, and the time between two
+        loop {
+            let (playing, pos, seek) = {
+                let mut s = shared.lock().unwrap();
+                if s.quit { return }
+                // Back a frame is a seek to it; forward is a picture more to show.
+                if s.steps < 0 { let to = (last + s.steps as f64 * gap).max(0.0); s.seek = Some(to); s.base = to; } else { show += s.steps as usize; }
+                s.steps = 0;
+                let seek = s.seek.take();
+                if seek.is_some() { s.pcm.clear(); }
+                (s.since.is_some(), s.pos(), seek)
+            };
+            if let Some(to) = seek { src.seek(to); held = None; from = Some(to); show = show.max(1); }
+            if !playing && show == 0 { nap(0.01); continue }
+            let Some(sample) = held.take().or_else(|| src.read()) else {
+                // The end: stop there.
+                let mut s = shared.lock().unwrap();
+                if s.since.take().is_some() { s.base = s.dur.max(last); }
+                show = 0;
+                drop(s); nap(0.01); continue
+            };
+            match sample {
+                Sample::Video(at, img) => {
+                    if from.is_some_and(|to| at + gap / 2.0 < to) { continue }
+                    from = None;
+                    if show == 0 && at > pos { held = Some(Sample::Video(at, img)); nap(at - pos); continue }
+                    if at > last && at - last < 1.0 { gap = at - last; }
+                    last = at;
+                    let mut s = shared.lock().unwrap();
+                    s.frame = Some(img);
+                    if show > 0 { show -= 1; if s.since.is_none() { s.base = at; } }
+                }
+                Sample::Audio(at, rate, ch, pcm) => {
+                    if !playing || from.is_some_and(|to| at < to) { continue }
+                    if at > pos + LEAD { held = Some(Sample::Audio(at, rate, ch, pcm)); nap(at - pos - LEAD); continue }
+                    if let Some((_, to_rate, to_ch)) = &speaker { let pcm = fit(&pcm, rate, ch, *to_rate, *to_ch); shared.lock().unwrap().pcm.extend(pcm); }
+                }
+            }
+        }
+    }
+
+    /// The default speaker, playing the queue while the clock runs: the stream, its rate and channels.
+    fn speaker(shared: Arc<Mutex<Shared>>) -> Option<(cpal::Stream, u32, usize)> {
+        use cpal::traits::{DeviceTrait, HostTrait};
+        let dev = cpal::default_host().default_output_device()?;
+        let cfg = dev.default_output_config().ok()?;
+        let (rate, ch) = (cfg.sample_rate().0, cfg.channels() as usize);
+        let stream = crate::rtc::devices::speaker(&dev, cfg, move |out: &mut [f32]| {
+            let mut s = shared.lock().unwrap();
+            let (live, vol) = (s.since.is_some(), if s.muted { 0.0 } else { 1.0 });
+            for o in out { *o = if live { s.pcm.pop_front().unwrap_or(0.0) * vol } else { 0.0 }; }
+        }).ok()?;
+        Some((stream, rate, ch))
+    }
+
+    /// Interleaved sound at another rate and channel count (mono goes to every channel; of more, the first are kept).
+    // ponytail: linear, each chunk on its own (nothing carried across its edges): fine for a
+    // clip's sound, use a real resampler if the edges are ever heard.
+    pub(super) fn fit(pcm: &[f32], rate: u32, ch: usize, to_rate: u32, to_ch: usize) -> Vec<f32> {
+        let (ch, rate) = (ch.max(1), rate.max(1));
+        let n = pcm.len() / ch;
+        if n == 0 { return Vec::new() }
+        let m = (n as u64 * to_rate as u64 / rate as u64) as usize;
+        let mut out = Vec::with_capacity(m * to_ch);
+        for i in 0..m {
+            let x = i as f64 * rate as f64 / to_rate as f64;
+            let (a, f) = ((x as usize).min(n - 1), x.fract() as f32);
+            let b = (a + 1).min(n - 1);
+            for c in 0..to_ch { let c = c.min(ch - 1); out.push(pcm[a * ch + c] * (1.0 - f) + pcm[b * ch + c] * f); }
+        }
+        out
+    }
+
+    #[test]
+    fn fit_resamples_and_maps_channels() {
+        // Same rate, mono to stereo: each sample twice.
+        assert_eq!(fit(&[0.0, 1.0], 48_000, 1, 48_000, 2), [0.0, 0.0, 1.0, 1.0]);
+        // Twice the rate: the samples between are halfway; stereo to mono keeps the left.
+        assert_eq!(fit(&[0.0, 9.0, 1.0, 9.0], 24_000, 2, 48_000, 1), [0.0, 0.5, 1.0, 1.0]);
+        assert!(fit(&[], 48_000, 2, 44_100, 2).is_empty());
+    }
+}
+
+/// FFmpeg (static, see cross.sh): demux, decode, swscale to RGBA, swresample to stereo floats.
+#[cfg(feature = "ffmpeg")]
+mod source {
+    use rusty_ffmpeg::ffi;
+    use std::ptr::{null, null_mut};
+    use super::imp::{Sample, Source};
+
+    pub(super) struct Src {
+        fmt: *mut ffi::AVFormatContext,
+        /// Video, then audio: stream index (-1 for none), decoder, seconds per timestamp unit.
+        dec: [(i32, *mut ffi::AVCodecContext, f64); 2],
+        sws: *mut ffi::SwsContext,
+        swr: *mut ffi::SwrContext,
+        pkt: *mut ffi::AVPacket,
+        frame: *mut ffi::AVFrame,
+        /// The file's first timestamp, in seconds (positions count from it).
+        start: f64,
+        done: bool,
+    }
+
+    impl Src {
+        unsafe fn decoder(&mut self, k: usize, kind: ffi::AVMediaType) -> bool { unsafe {
+            let mut codec: *const ffi::AVCodec = null();
+            let i = ffi::av_find_best_stream(self.fmt, kind, -1, -1, &mut codec, 0);
+            if i < 0 { return false }
+            let st = *(*self.fmt).streams.add(i as usize);
+            let mut ctx = ffi::avcodec_alloc_context3(codec);
+            if ctx.is_null() { return false }
+            (*ctx).thread_count = 0; // as many as there are cores
+            if ffi::avcodec_parameters_to_context(ctx, (*st).codecpar) < 0 || ffi::avcodec_open2(ctx, codec, null_mut()) < 0 { ffi::avcodec_free_context(&mut ctx); return false }
+            self.dec[k] = (i, ctx, (*st).time_base.num as f64 / (*st).time_base.den.max(1) as f64);
+            true
+        } }
+
+        // ponytail: as stored, so a rotated phone video plays sideways (as on macOS).
+        unsafe fn picture(&mut self, at: f64) -> Option<Sample> { unsafe {
+            let f = &*self.frame;
+            let (w, h) = (f.width, f.height);
+            self.sws = ffi::sws_getCachedContext(self.sws, w, h, f.format, w, h, ffi::AV_PIX_FMT_RGBA, ffi::SWS_BILINEAR as i32, null_mut(), null_mut(), null());
+            if self.sws.is_null() || w <= 0 || h <= 0 { return None }
+            // Straight into egui's pixels: opaque RGBA is what a Color32 is.
+            let mut px = vec![egui::Color32::BLACK; (w * h) as usize];
+            let (dst, lines) = ([px.as_mut_ptr().cast::<u8>(), null_mut(), null_mut(), null_mut()], [w * 4, 0, 0, 0]);
+            ffi::sws_scale(self.sws, f.data.as_ptr().cast(), f.linesize.as_ptr(), 0, h, dst.as_ptr(), lines.as_ptr());
+            Some(Sample::Video(at, egui::ColorImage::new([w as usize, h as usize], px)))
+        } }
+
+        unsafe fn sound(&mut self, at: f64) -> Option<Sample> { unsafe {
+            let f = &*self.frame;
+            if self.swr.is_null() {
+                let mut stereo: ffi::AVChannelLayout = std::mem::zeroed();
+                ffi::av_channel_layout_default(&mut stereo, 2);
+                if ffi::swr_alloc_set_opts2(&mut self.swr, &stereo, ffi::AV_SAMPLE_FMT_FLT, f.sample_rate, &f.ch_layout, f.format, f.sample_rate, 0, null_mut()) < 0 || ffi::swr_init(self.swr) < 0 {
+                    ffi::swr_free(&mut self.swr);
+                    return None
+                }
+            }
+            let mut pcm = vec![0f32; f.nb_samples as usize * 2];
+            let mut out = pcm.as_mut_ptr().cast::<u8>();
+            let n = ffi::swr_convert(self.swr, &mut out, f.nb_samples, f.extended_data.cast(), f.nb_samples);
+            if n <= 0 { return None }
+            pcm.truncate(n as usize * 2);
+            Some(Sample::Audio(at, f.sample_rate as u32, 2, pcm))
+        } }
+    }
+
+    impl Source for Src {
+        fn open(path: &std::path::Path) -> Option<Self> { unsafe {
+            let c = std::ffi::CString::new(path.to_str()?).ok()?;
+            // (Dropped on any way out, which frees what there is so far.)
+            let mut s = Src { fmt: null_mut(), dec: [(-1, null_mut(), 0.0); 2], sws: null_mut(), swr: null_mut(), pkt: ffi::av_packet_alloc(), frame: ffi::av_frame_alloc(), start: 0.0, done: false };
+            if ffi::avformat_open_input(&mut s.fmt, c.as_ptr(), null(), null_mut()) < 0 || ffi::avformat_find_stream_info(s.fmt, null_mut()) < 0 { return None }
+            if !s.decoder(0, ffi::AVMEDIA_TYPE_VIDEO) { return None }
+            s.decoder(1, ffi::AVMEDIA_TYPE_AUDIO);
+            if (*s.fmt).start_time != ffi::AV_NOPTS_VALUE { s.start = (*s.fmt).start_time as f64 / ffi::AV_TIME_BASE as f64; }
+            Some(s)
+        } }
+
+        fn duration(&self) -> f64 { let d = unsafe { (*self.fmt).duration }; if d > 0 { d as f64 / ffi::AV_TIME_BASE as f64 } else { 0.0 } }
+
+        fn read(&mut self) -> Option<Sample> { unsafe {
+            loop {
+                // What the decoders have ready, before they are fed more.
+                for k in 0..2 {
+                    let (_, ctx, unit) = self.dec[k];
+                    if ctx.is_null() || ffi::avcodec_receive_frame(ctx, self.frame) != 0 { continue }
+                    let ts = (*self.frame).best_effort_timestamp;
+                    let at = if ts == ffi::AV_NOPTS_VALUE { 0.0 } else { ts as f64 * unit - self.start };
+                    let sample = if k == 0 { self.picture(at) } else { self.sound(at) };
+                    ffi::av_frame_unref(self.frame);
+                    if sample.is_some() { return sample }
+                }
+                if self.done { return None }
+                if ffi::av_read_frame(self.fmt, self.pkt) < 0 {
+                    // The end of the file: an empty packet has the decoders give up what they hold.
+                    self.done = true;
+                    for (_, ctx, _) in self.dec { if !ctx.is_null() { ffi::avcodec_send_packet(ctx, null()); } }
+                    continue
+                }
+                if let Some(&(_, ctx, _)) = self.dec.iter().find(|d| d.0 == (*self.pkt).stream_index) { ffi::avcodec_send_packet(ctx, self.pkt); }
+                ffi::av_packet_unref(self.pkt);
+            }
+        } }
+
+        fn seek(&mut self, secs: f64) { unsafe {
+            ffi::av_seek_frame(self.fmt, -1, ((secs + self.start) * ffi::AV_TIME_BASE as f64) as i64, ffi::AVSEEK_FLAG_BACKWARD as i32);
+            for (_, ctx, _) in self.dec { if !ctx.is_null() { ffi::avcodec_flush_buffers(ctx); } }
+            self.done = false;
+        } }
+    }
+
+    impl Drop for Src {
+        fn drop(&mut self) { unsafe {
+            for d in &mut self.dec { ffi::avcodec_free_context(&mut d.1); }
+            ffi::avformat_close_input(&mut self.fmt);
+            ffi::sws_freeContext(self.sws);
+            ffi::swr_free(&mut self.swr);
+            ffi::av_packet_free(&mut self.pkt);
+            ffi::av_frame_free(&mut self.frame);
+        } }
+    }
+}
+
+/// Media Foundation's source reader: it decodes, and converts pictures to RGB32 and sound to PCM.
+// ponytail: compiled, never run (no Windows machine here).
+#[cfg(all(windows, not(feature = "ffmpeg")))]
+mod source {
+    use windows::{core::{GUID, HSTRING, PROPVARIANT}, Win32::{Media::MediaFoundation::*, System::Com::{COINIT_MULTITHREADED, CoInitializeEx}}};
+    use super::imp::{Sample, Source};
+
+    const VIDEO: u32 = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
+    const AUDIO: u32 = MF_SOURCE_READER_FIRST_AUDIO_STREAM.0 as u32;
+    /// Media Foundation's clock: 100 ns.
+    const TICK: f64 = 1e-7;
+
+    pub(super) struct Src { reader: IMFSourceReader, dur: f64 }
+
+    impl Src {
+        fn start(path: &std::path::Path) -> windows::core::Result<Src> { unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            MFStartup(MF_VERSION, MFSTARTUP_LITE)?;
+            let mut attrs = None;
+            MFCreateAttributes(&mut attrs, 1)?;
+            let attrs = attrs.ok_or_else(windows::core::Error::empty)?;
+            attrs.SetUINT32(&MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, 1)?; // so it will convert to RGB32
+            let reader = MFCreateSourceReaderFromURL(&HSTRING::from(path), &attrs)?;
+            let want = |stream: u32, major: &GUID, sub: &GUID| -> windows::core::Result<()> {
+                let ty = MFCreateMediaType()?;
+                ty.SetGUID(&MF_MT_MAJOR_TYPE, major)?;
+                ty.SetGUID(&MF_MT_SUBTYPE, sub)?;
+                reader.SetCurrentMediaType(stream, None, &ty)
+            };
+            want(VIDEO, &MFMediaType_Video, &MFVideoFormat_RGB32)?;
+            // Sound is optional: floats if the reader will convert, else 16-bit (`read` takes either).
+            if want(AUDIO, &MFMediaType_Audio, &MFAudioFormat_Float).is_err() { let _ = want(AUDIO, &MFMediaType_Audio, &MFAudioFormat_PCM); }
+            let dur = reader.GetPresentationAttribute(MF_SOURCE_READER_MEDIASOURCE.0 as u32, &MF_PD_DURATION).ok().and_then(|v| u64::try_from(&v).ok()).unwrap_or(0) as f64 * TICK;
+            Ok(Src { reader, dur })
+        } }
+
+        fn next(&mut self) -> windows::core::Result<Option<Sample>> { unsafe {
+            loop {
+                let (mut stream, mut flags, mut ts, mut sample) = (0u32, 0u32, 0i64, None);
+                self.reader.ReadSample(MF_SOURCE_READER_ANY_STREAM.0 as u32, 0, Some(&mut stream), Some(&mut flags), Some(&mut ts), Some(&mut sample))?;
+                if flags & MF_SOURCE_READERF_ENDOFSTREAM.0 as u32 != 0 { return Ok(None) }
+                let Some(sample) = sample else { continue }; // a gap in the stream
+                let at = ts as f64 * TICK;
+                let ty = self.reader.GetCurrentMediaType(stream)?;
+                let major = ty.GetGUID(&MF_MT_MAJOR_TYPE)?;
+                let buf = sample.ConvertToContiguousBuffer()?;
+                let (mut p, mut len) = (std::ptr::null_mut(), 0u32);
+                buf.Lock(&mut p, None, Some(&mut len))?;
+                let bytes = std::slice::from_raw_parts(p, len as usize);
+                let out = if major == MFMediaType_Video {
+                    let size = ty.GetUINT64(&MF_MT_FRAME_SIZE)?;
+                    let (w, h) = ((size >> 32) as usize, size as u32 as usize);
+                    // Rows are `stride` apart, and bottom-up if it is negative; BGRX to RGBA.
+                    let stride = ty.GetUINT32(&MF_MT_DEFAULT_STRIDE).map_or(w as i32 * 4, |s| s as i32);
+                    let pitch = stride.unsigned_abs() as usize;
+                    let mut px = Vec::with_capacity(w * h);
+                    if pitch >= w * 4 && bytes.len() >= pitch * h.saturating_sub(1) + w * 4 {
+                        for y in 0..h {
+                            let row = if stride < 0 { h - 1 - y } else { y } * pitch;
+                            px.extend(bytes[row..row + w * 4].chunks_exact(4).map(|b| egui::Color32::from_rgb(b[2], b[1], b[0])));
+                        }
+                    }
+                    (px.len() == w * h && w > 0).then(|| Sample::Video(at, egui::ColorImage::new([w, h], px)))
+                } else if major == MFMediaType_Audio {
+                    let (rate, ch) = (ty.GetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND)?, ty.GetUINT32(&MF_MT_AUDIO_NUM_CHANNELS)? as usize);
+                    let pcm = if ty.GetGUID(&MF_MT_SUBTYPE)? == MFAudioFormat_Float { bytes.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect() }
+                        else { bytes.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0).collect() };
+                    Some(Sample::Audio(at, rate, ch, pcm))
+                } else { None };
+                buf.Unlock()?;
+                if out.is_some() { return Ok(out) }
+            }
+        } }
+    }
+
+    impl Source for Src {
+        fn open(path: &std::path::Path) -> Option<Self> { Self::start(path).ok() }
+        fn duration(&self) -> f64 { self.dur }
+        fn read(&mut self) -> Option<Sample> { self.next().ok().flatten() }
+        fn seek(&mut self, secs: f64) { let _ = unsafe { self.reader.SetCurrentPosition(&GUID::zeroed(), &PROPVARIANT::from((secs / TICK) as i64)) }; }
     }
 }
 
