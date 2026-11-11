@@ -588,6 +588,22 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                     let unverified = e.get_user_devices(&user).await.map(|d| d.devices().filter(|d| !d.is_cross_signed_by_owner()).map(|d| (d.device_id().to_string(), d.display_name().unwrap_or_default().to_owned())).collect()).unwrap_or_default();
                     ui.send(move |m| { m.trust.insert(user.to_string(), Some(Trust { verified, unverified })); });
                 }
+                // ponytail: asked once per room (and again when the member list reloads), not live as people and devices come and go.
+                Cmd::RoomTrust(room) => if let Some(s) = accounts.get(cur) && let Some(r) = s.client.get_room(&room) {
+                    let (e, ui) = (s.client.encryption(), ui.clone());
+                    tokio::spawn(async move {
+                        if !r.latest_encryption_state().await.is_ok_and(|s| s.is_encrypted()) { return }
+                        let Ok(members) = r.members(matrix_sdk::RoomMemberships::JOIN).await else { return };
+                        let (mut verified, mut unverified) = (true, vec![]);
+                        for m in &members {
+                            verified &= e.get_user_identity(m.user_id()).await.ok().flatten().is_some_and(|i| i.is_verified());
+                            if let Ok(d) = e.get_user_devices(m.user_id()).await {
+                                unverified.extend(d.devices().filter(|d| !d.is_cross_signed_by_owner()).map(|d| (d.device_id().to_string(), m.user_id().to_string())));
+                            }
+                        }
+                        ui.send(move |m| { m.trust.insert(room.to_string(), Some(Trust { verified, unverified })); });
+                    });
+                },
                 Cmd::Power(room, user) => if let Some(s) = accounts.get(cur) && let Some(r) = s.client.get_room(&room) && let Some(me) = s.client.user_id().map(|u| u.to_owned()) {
                     let ui = ui.clone();
                     tokio::spawn(async move {

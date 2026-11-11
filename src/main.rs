@@ -501,6 +501,8 @@ enum Cmd {
     Power(OwnedRoomId, OwnedUserId),
     /// Whether we have verified someone, and which of their devices they have not.
     Trust(OwnedUserId),
+    /// The same for a whole room, kept under the room's id: verified when everyone in it is.
+    RoomTrust(OwnedRoomId),
     /// Open the account's page at its account service (MAS).
     Manage(OwnedUserId),
     /// Recovery key: restores the cross-signing secrets (so this device signs itself) and key backup.
