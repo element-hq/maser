@@ -307,8 +307,9 @@ struct Item {
     kind: Kind,
     /// (key, count, includes me)
     reactions: Vec<(String, usize, bool)>,
-    /// The replied-to event: (its id, sender, body, HTML body); body "…" while the SDK fetches it.
-    reply: Option<(String, String, String, Option<String>)>,
+    /// The replied-to event: (its id, sender, body, HTML body, its image or video where that has
+    /// a thumbnail); body "…" while the SDK fetches it.
+    reply: Option<(String, String, String, Option<String>, Option<Media>)>,
     ts: u64,
     own: bool,
     local: bool,
@@ -344,8 +345,8 @@ struct SearchHit { room: OwnedRoomId, room_name: String, id: String, hit: Said, 
 enum Compose {
     #[default]
     New,
-    /// A reply to this event, quoted above the composer: (event id, sender, body).
-    Reply(String, String, String),
+    /// A reply to this event, quoted above the composer: (event id, sender, body, its image or video).
+    Reply(String, String, String, Option<Media>),
 }
 
 /// A permalink being followed: scroll to this event once it is in the timeline, paginating

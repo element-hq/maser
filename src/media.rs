@@ -182,6 +182,23 @@ impl Maser {
     }
 
     /// Thumbnail (or blurhash, or grey) fitted into 800x600 and the column; click opens the viewer.
+    /// An image or video in small (`h` high, at most three times as wide), for where it is quoted:
+    /// its thumbnail, or a blank until that loads.
+    pub(crate) fn thumb(&mut self, ui: &mut egui::Ui, m: &Media, h: f32) {
+        let tex = self.tex(ui.ctx(), &format!("t:{}", m.key));
+        let aspect = match tex { Some((_, s)) if s.y > 0.0 => s.x / s.y, _ if m.w > 0 && m.h > 0 => m.w as f32 / m.h as f32, _ => 4.0 / 3.0 };
+        let (rect, _) = ui.allocate_exact_size(Vec2::new((h * aspect).clamp(h / 3.0, h * 3.0), h), Sense::hover());
+        match tex {
+            // (Cropped to the box where the clamp bit.)
+            Some((t, s)) => {
+                let k = (rect.width() / s.x).max(rect.height() / s.y);
+                let (u, v) = (rect.width() / (s.x * k), rect.height() / (s.y * k));
+                egui::Image::from_texture((t, rect.size())).uv(Rect::from_min_max(pos2(0.5 - u / 2.0, 0.5 - v / 2.0), pos2(0.5 + u / 2.0, 0.5 + v / 2.0))).corner_radius(4).paint_at(ui, rect);
+            }
+            None => { ui.painter().rect_filled(rect, 4.0, veil(16)); }
+        }
+    }
+
     pub(crate) fn media(&mut self, ui: &mut egui::Ui, m: &Media) {
         let (w, h) = if m.w > 0 && m.h > 0 { (m.w as f32, m.h as f32) } else { (800.0, 600.0) };
         let s = (800.0 / w).min(600.0 / h).min(ui.available_width() / w).min(1.0);
