@@ -15,8 +15,9 @@ matrix-sdk-ui = { path = "../matrix-rust-sdk/crates/matrix-sdk-ui", default-feat
 # System libsqlite3 (macOS ships one): the `bundled` feature would compile sqlite in.
 matrix-sdk-sqlite = { path = "../matrix-rust-sdk/crates/matrix-sdk-sqlite", default-features = false, features = ["state-store", "crypto-store", "event-cache-store", "media-store"] }
 # eframe with the GL backend (wgpu is far larger); accesskit for screen readers; system_fonts
-# so emoji fall back to the platform colour emoji font; color_fonts renders them.
-eframe = { version = "0.37", default-features = false, features = ["glow", "default_fonts", "accesskit", "clipboard", "links", "system_fonts"] }
+# for monospace, other scripts and the platform colour emoji font (color_fonts renders them).
+# No default_fonts: Inter is bundled instead (assets/fonts).
+eframe = { version = "0.37", default-features = false, features = ["glow", "accesskit", "clipboard", "links", "system_fonts"] }
 egui = "0.37"
 epaint = { version = "0.37", features = ["color_fonts"] }
 # reqwest is built with `rustls-no-provider`; ring is much smaller than the default aws-lc-rs.
@@ -56,9 +57,9 @@ cpal = "0.15"
 log = "0.4"
 # VP8 via the system libvpx (`brew install libvpx`); `generate` runs bindgen (no pregenerated bindings for 1.17).
 env-libvpx-sys = { version = "5", features = ["generate"] }
-# Camera capture (AVFoundation on macOS).
-nokhwa = { version = "0.10", default-features = false, features = ["input-avfoundation"] }
-# Native file picker for attachments (defaults pull xdg-portal/wayland; macOS needs neither).
+# Camera capture (the backend is picked per platform below).
+nokhwa = { version = "0.10", default-features = false }
+# Native file picker for attachments (Linux adds the portal backend below).
 rfd = { version = "0.18", default-features = false }
 # Attachment MIME from the extension (already in the graph via egui_extras).
 mime_guess2 = "2"
@@ -66,9 +67,22 @@ mime = "0.3"
 
 # Device location for sharing (CoreLocation; already in the graph via rfd's notification path).
 [target.'cfg(target_os = "macos")'.dependencies]
+nokhwa = { version = "0.10", default-features = false, features = ["input-avfoundation"] }
 objc2 = "0.5"
 objc2-foundation = { version = "0.2", default-features = false, features = ["NSArray", "NSObject"] }
 objc2-core-location = { version = "0.2", default-features = false, features = ["CLLocationManager", "CLLocationManagerDelegate", "CLLocation"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+eframe = { version = "0.37", default-features = false, features = ["x11", "wayland"] }
+nokhwa = { version = "0.10", default-features = false, features = ["input-v4l"] }
+rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
+# Device location from GeoClue over D-Bus (zbus is already in the graph via accesskit).
+zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"] }
+
+[target.'cfg(windows)'.dependencies]
+nokhwa = { version = "0.10", default-features = false, features = ["input-msmf"] }
+# Device location from Windows.Devices.Geolocation (this `windows` is already in the graph via cpal).
+windows = { version = "0.54", features = ["Devices_Geolocation", "Foundation"] }
 
 # Mirror the SDK workspace's patches so the dependency graph resolves identically.
 [patch."https://github.com/ruma/ruma"]

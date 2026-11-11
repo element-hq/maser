@@ -1091,6 +1091,16 @@ const VIDEO_W: u32 = 1280;
 const VIDEO_H: u32 = 720;
 const VIDEO_FPS: u32 = 30;
 
+/// MSYS2's libvpx imports `_setjmp`, which zig's UCRT import library (cross.sh) lacks: it is
+/// the CRT's `__intrinsic_setjmp` under another name, so the import slot is filled in here.
+#[cfg(all(windows, target_env = "gnu"))]
+mod setjmp {
+    unsafe extern "C" { fn __intrinsic_setjmp(); }
+    #[unsafe(no_mangle)]
+    #[used]
+    static __imp__setjmp: unsafe extern "C" fn() = __intrinsic_setjmp;
+}
+
 /// VP8 over the system libvpx: realtime settings, one layer.
 mod vp8 {
     use std::ffi::c_int;
