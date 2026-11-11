@@ -173,9 +173,9 @@ struct Member {
 }
 
 /// Someone's standing with us: their identity verified by ours, and their devices that they
-/// have not signed themselves (id, name).
+/// have not signed themselves (id, name), then those they have.
 #[derive(Clone, Default)]
-struct Trust { verified: bool, unverified: Vec<(String, String)> }
+struct Trust { verified: bool, unverified: Vec<(String, String)>, signed: Vec<(String, String)> }
 
 #[derive(Clone)]
 /// Image: its key and (where the event says) its size, which the thumbnail is shown at until the original is here.

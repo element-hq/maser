@@ -586,8 +586,9 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                 Cmd::Trust(user) => if let Some(s) = accounts.get(cur) {
                     let e = s.client.encryption();
                     let verified = e.get_user_identity(&user).await.ok().flatten().is_some_and(|i| i.is_verified());
-                    let unverified = e.get_user_devices(&user).await.map(|d| d.devices().filter(|d| !d.is_cross_signed_by_owner()).map(|d| (d.device_id().to_string(), d.display_name().unwrap_or_default().to_owned())).collect()).unwrap_or_default();
-                    ui.send(move |m| { m.trust.insert(user.to_string(), Some(Trust { verified, unverified })); });
+                    let (signed, unverified) = e.get_user_devices(&user).await.map(|d| d.devices().map(|d| (d.is_cross_signed_by_owner(), (d.device_id().to_string(), d.display_name().unwrap_or_default().to_owned()))).partition::<Vec<_>, _>(|d| d.0)).unwrap_or_default();
+                    let [signed, unverified] = [signed, unverified].map(|v| v.into_iter().map(|d| d.1).collect());
+                    ui.send(move |m| { m.trust.insert(user.to_string(), Some(Trust { verified, unverified, signed })); });
                 }
                 // ponytail: asked once per room (and again when the member list reloads), not live as people and devices come and go.
                 Cmd::RoomTrust(room) => if let Some(s) = accounts.get(cur) && let Some(r) = s.client.get_room(&room) {
@@ -602,7 +603,7 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                                 unverified.extend(d.devices().filter(|d| !d.is_cross_signed_by_owner()).map(|d| (d.device_id().to_string(), m.user_id().to_string())));
                             }
                         }
-                        ui.send(move |m| { m.trust.insert(room.to_string(), Some(Trust { verified, unverified })); });
+                        ui.send(move |m| { m.trust.insert(room.to_string(), Some(Trust { verified, unverified, signed: vec![] })); });
                     });
                 },
                 Cmd::Power(room, user) => if let Some(s) = accounts.get(cur) && let Some(r) = s.client.get_room(&room) && let Some(me) = s.client.user_id().map(|u| u.to_owned()) {
