@@ -121,6 +121,7 @@ impl Maser {
         if self.logging_out.is_some() { return; } // being asked about, from here
         if self.verified == Some(true) && matches!(self.verify, Verify::Idle | Verify::Done) {
             self.verify = Verify::Idle;
+            self.recovery_key.clear(); // used: not there for the next account's
             // On to the next account left unverified: none gets by.
             match self.unverified.iter().next().cloned() { Some(u) => (self.verify_as, self.verified) = (Some(u), Some(false)), None => return }
         }
