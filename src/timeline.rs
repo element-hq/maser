@@ -238,11 +238,13 @@ impl Maser {
                         ui.add_space(LINE_PAD.0);
                         // What it replies to: who said it, over up to three lines of it (formatted as it
                         // was), behind a bar. A click anywhere on it goes to that message.
-                        if let Some((to, who, what, to_html)) = &i.reply {
+                        if let Some((to, who, what, to_html, to_media)) = &i.reply {
                             let quote = ui.horizontal_top(|ui| {
                                 ui.add_space(10.0);
                                 ui.vertical(|ui| {
                                     if !who.is_empty() { ui.add(Label::new(bold(who).size(12.0).color(c(TEXT_SECONDARY))).truncate().selectable(false)); }
+                                    // (An image or video: its thumbnail in small, not its caption or name.)
+                                    if let Some(m) = to_media { self.thumb(ui, m, 48.0); return; }
                                     let text = match to_html { Some(h) => rich(h, "", 13.0, c(TEXT_SECONDARY)), None => Text::plain(what, 13.0, c(TEXT_SECONDARY)) }.leading(18.0);
                                     egui::ScrollArea::vertical().id_salt(("quote", &i.id)).max_height(54.0).scroll_source(egui::scroll_area::ScrollSource::NONE).scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(ui, |ui| text.show(ui, false, Sense::hover()));
                                 });

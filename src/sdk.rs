@@ -425,10 +425,13 @@ impl Sdk {
                         let what = ev.content.as_message().map(|m| strip_reply_fallback(m.body())).unwrap_or_else(|| if ev.content.is_redacted() { "Message removed".to_owned() } else { "…".to_owned() });
                         let html = ev.content.as_message().and_then(|m| match m.msgtype() { MessageType::Text(t) => t.formatted.as_ref(), MessageType::Notice(t) => t.formatted.as_ref(), MessageType::Emote(t) => t.formatted.as_ref(), _ => None })
                             .filter(|f| f.format == MessageFormat::Html).map(|f| f.body.clone());
-                        (r.event_id.to_string(), who, what, html)
+                        // An image or video is quoted as its thumbnail, where it has one (queued here as the timeline's are).
+                        let had = thumbs.len();
+                        let media = ev.content.as_message().and_then(|m| attachment(m.msgtype(), &mut thumbs)).filter(|m| !m.file && thumbs.len() > had);
+                        (r.event_id.to_string(), who, what, html, media)
                     }
                     // fetch_details_for_event takes the *reply* item's id, not the parent's
-                    _ => { to_fetch.extend(e.event_id().map(|id| id.to_owned())); (r.event_id.to_string(), String::new(), "…".to_owned(), None) }
+                    _ => { to_fetch.extend(e.event_id().map(|id| id.to_owned())); (r.event_id.to_string(), String::new(), "…".to_owned(), None, None) }
                 }),
                 kind,
                 reactions: e.reactions().iter().map(|(k, by)| (k.clone(), by.len(), me.as_ref().is_some_and(|m| by.contains_key(m)))).collect(),

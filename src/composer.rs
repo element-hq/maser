@@ -8,7 +8,7 @@ impl Maser {
         self.cancel_compose();
         let Kind::Msg { body, media, .. } = &i.kind else { return };
         let what = if body.is_empty() { media.as_ref().map(|m| m.name.clone()).unwrap_or_default() } else { body.clone() };
-        self.compose = Compose::Reply(i.id.clone(), i.sender.clone(), what);
+        self.compose = Compose::Reply(i.id.clone(), i.sender.clone(), what, media.clone().filter(|m| !m.file));
         self.focus_composer = true;
     }
 
@@ -280,13 +280,17 @@ impl Maser {
             // What the message is attached to, above the input.
             let context = match &self.compose {
                 Compose::New => None,
-                Compose::Reply(_, who, what) => Some((format!("Replying to {who}"), what.clone())),
+                Compose::Reply(_, who, what, media) => Some((format!("Replying to {who}"), what.clone(), media.clone())),
             };
-            if let Some((title, quote)) = context {
+            if let Some((title, quote, media)) = context {
                 let row = ui.horizontal(|ui| {
                     ui.add_space(10.0);
                     ui.add(Label::new(bold(title).size(12.0).color(c(TEXT_SECONDARY))).selectable(false));
-                    ui.add(Label::new(plain_job(quote.lines().next().unwrap_or(""), 12.0, c(TEXT_SECONDARY))).truncate().selectable(false));
+                    // An image or video as its thumbnail (once that is here: it is, for one on screen), else its first line.
+                    match media.filter(|m| self.tex(ui.ctx(), &format!("t:{}", m.key)).is_some()) {
+                        Some(m) => self.thumb(ui, &m, 32.0),
+                        None => { ui.add(Label::new(plain_job(quote.lines().next().unwrap_or(""), 12.0, c(TEXT_SECONDARY))).truncate().selectable(false)); }
+                    }
                 }).response.rect;
                 ui.painter().rect_filled(Rect::from_min_size(row.left_top(), Vec2::new(2.0, row.height())), 1.0, c(ACCENT));
                 ui.add_space(4.0);
