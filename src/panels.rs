@@ -298,7 +298,7 @@ impl Maser {
                         ui.label(bold(&m.name).size(16.0));
                         ui.label(RichText::new(&m.id).size(12.0).color(c(TEXT_SECONDARY)));
                         // Their standing with us: verified or not, and the devices they have not verified themselves.
-                        if let Some(t) = self.trust_of(&m.id) {
+                        if let Some(t) = self.trust_of(&m.id) { ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
                             let mut line = |m: &mut Maser, ui: &mut egui::Ui, icon: &'static str, colour: u32, text: String| {
                                 let galley = ui.painter().layout_no_wrap(text, FontId::proportional(13.0), c(colour));
                                 let (rect, _) = ui.allocate_exact_size(Vec2::new(20.0 + galley.size().x, 20.0), Sense::hover());
@@ -315,7 +315,7 @@ impl Maser {
                                     ui.add(Label::new(RichText::new(if name.is_empty() { id.clone() } else { format!("{name} ({id})") }).size(12.0).color(c(TEXT_SECONDARY))).wrap());
                                 }
                             }
-                        }
+                        }); }
                         let (Some(room), Some(user)) = (room, user) else { return };
                         if let Some(p) = &power {
                             ui.add_space(8.0);
