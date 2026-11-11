@@ -410,7 +410,14 @@ impl Maser {
         let icon = self.icon(ui.ctx(), name);
         // On a disc of the background, so it reads over whatever it overlaps.
         ui.painter().circle_filled(at, size / 2.0 + 1.0, ui.visuals().panel_fill);
-        egui::Image::from_texture((icon, Vec2::splat(48.0))).tint(c(colour)).paint_at(ui, Rect::from_center_size(at, Vec2::splat(size)));
+        let rect = Rect::from_center_size(at, Vec2::splat(size));
+        egui::Image::from_texture((icon, Vec2::splat(48.0))).tint(c(colour)).paint_at(ui, rect);
+        let (room, n) = (id.starts_with('!'), t.unverified.len());
+        ui.interact(rect, ui.id().with(("trust", id)), Sense::hover()).on_hover_text(match (room, n) {
+            (true, 0) => "Everyone in this room is verified".to_owned(),
+            (false, 0) => "Verified".to_owned(),
+            _ => format!("{n} unverified device{}{}", if n == 1 { "" } else { "s" }, if room { " in this room" } else { "" }),
+        });
     }
 }
 
