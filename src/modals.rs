@@ -114,10 +114,16 @@ impl Maser {
         } else if !close { self.search = Some(s); }
     }
 
-    /// First launch of an unverified device: recovery key or emoji comparison with another device.
+    /// An unverified device: recovery key or emoji comparison with another device. There is no
+    /// putting it off: the only other way out is to log out.
     /// Also hosts an incoming request from another device, whatever the state.
     pub(crate) fn verify_modal(&mut self, ctx: &egui::Context) {
-        if self.verified == Some(true) && matches!(self.verify, Verify::Idle | Verify::Done) { self.verify = Verify::Idle; return; }
+        if self.logging_out.is_some() { return; } // being asked about, from here
+        if self.verified == Some(true) && matches!(self.verify, Verify::Idle | Verify::Done) {
+            self.verify = Verify::Idle;
+            // On to the next account left unverified: none gets by.
+            match self.unverified.iter().next().cloned() { Some(u) => (self.verify_as, self.verified) = (Some(u), Some(false)), None => return }
+        }
         if self.verify == Verify::Idle && (self.verified != Some(false) || self.verify_later) { return; }
         if std::env::var_os("MASER_TRACE").is_some() && ctx.current_pass_index() == 0 { eprintln!("modal: t {:.3} {}", t(), match &self.verify { Verify::Idle => "idle", Verify::Busy(_) => "busy", Verify::Emoji(_) => "emoji", Verify::Done => "done", Verify::Failed(_) => "failed" }); }
         let mut send = None;
@@ -144,9 +150,9 @@ impl Maser {
                             send = Some(Cmd::Verify);
                         }
                         ui.add_space(12.0);
-                        if ui.button("Not now").clicked() { self.verify_later = true; }
+                        if ui.button(RichText::new("Log out").color(c(CRITICAL))).clicked() { self.logging_out = self.verify_as.clone(); }
                     }
-                    Verify::Busy(what) => { ui.spinner(); ui.add_space(8.0); ui.label(what); ui.add_space(12.0); if ui.button("Not now").clicked() { self.verify_later = true; self.verify = Verify::Idle; send = Some(Cmd::VerifyCancel); } }
+                    Verify::Busy(what) => { ui.spinner(); ui.add_space(8.0); ui.label(what); ui.add_space(12.0); if ui.button("Cancel").clicked() { self.verify = Verify::Idle; send = Some(Cmd::VerifyCancel); } }
                     Verify::Emoji(emoji) => {
                         ui.label(RichText::new("Confirm that the same emoji show on your other device, in the same order.").color(c(TEXT_SECONDARY)));
                         ui.add_space(12.0);
@@ -169,12 +175,12 @@ impl Maser {
                             if ui.button("They don't match").clicked() { self.verify = Verify::Idle; send = Some(Cmd::Sas(false)); }
                         });
                     }
-                    Verify::Done => { ui.label("Verified."); ui.add_space(12.0); if ui.button("Close").clicked() { self.verify = Verify::Idle; self.verify_later = true; } }
+                    Verify::Done => { ui.label("Verified."); ui.add_space(12.0); if ui.button("Close").clicked() { self.verify = Verify::Idle; } }
                     Verify::Failed(e) => {
                         ui.label(RichText::new(e).color(Color32::LIGHT_RED));
                         ui.add_space(12.0);
                         let again = self.verified != Some(true);
-                        if ui.button(if again { "Try again" } else { "Close" }).clicked() { self.verify = Verify::Idle; self.verify_later = !again; }
+                        if ui.button(if again { "Try again" } else { "Close" }).clicked() { self.verify = Verify::Idle; }
                     }
                 }
                 ui.add_space(8.0);

@@ -694,7 +694,12 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                         wipe(&s.dir);
                         announce(&accounts, &ui);
                         tick.reset_immediately();
-                        ui.send(move |m| if m.acting.as_ref() == Some(&u) { (m.acting, m.selected) = (None, None); m.items.clear(); });
+                        ui.send(move |m| {
+                            // Its verify modal goes with it.
+                            m.unverified.remove(&u);
+                            if m.verify_as.as_ref() == Some(&u) { (m.verify_as, m.verified, m.verify) = (None, None, Verify::Idle); }
+                            if m.acting.as_ref() == Some(&u) { (m.acting, m.selected) = (None, None); m.items.clear(); }
+                        });
                         continue;
                     }
                     let _ = std::fs::remove_dir_all(data_dir());

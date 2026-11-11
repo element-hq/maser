@@ -110,7 +110,8 @@ device) or "Verify with another device" (`UserIdentity::request_verification()` 
 other devices, emoji SAS; an incoming request from another device opens the same modal via a
 to-device event handler). The side that did not send the request starts SAS once it is ready;
 a SAS in `Started` state is accepted (the SAS object's `we_started` is about the request, not
-the SAS). "Not now" cancels the request in flight: the SDK cancels both when a new request meets
+the SAS). Verification is not optional: the modal has no "Not now", only "Log out" (and with
+several accounts it moves on to the next one left unverified). "Cancel" cancels the request in flight: the SDK cancels both when a new request meets
 a lingering one. Needs the `verification` + `backups` SDK features and the `m.key.verification.*`
 events in the allowlist. Not covered: an account with no cross-signing identity yet (the
 "verify with another device" path says so), setting up recovery, QR codes. Hook steps:

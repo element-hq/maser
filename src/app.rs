@@ -441,7 +441,7 @@ impl eframe::App for Maser {
                     None if k == "threadback" => if self.thread.is_some() { self.close_thread(Panel::Threads); },
                     None if k == "threadclose" => self.close_thread(Panel::None),
                     None if k == "back" || k == "forward" => self.step(if k == "back" { -1 } else { 1 }),
-                    None if k == "later" => self.verify_later = true, // the verify modal's "Not now"
+                    None if k == "later" => self.verify_later = true, // test-only: gets past the verify modal (there is no button for it)
                     Some(("dialogas", n)) => self.dialog_as = n.parse().ok().and_then(|n: usize| self.accounts.get(n)).map(|a| a.user.clone()),
                     Some(("collapse", label)) => self.toggle_section(&label.replace('_', " ")),
                     Some(("find", q)) => self.dialog_find(&q.replace('_', " ")),

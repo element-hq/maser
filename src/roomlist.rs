@@ -203,11 +203,6 @@ impl Maser {
             if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() { self.set_account(&a.user, Some(s), None); }
         });
         ui.separator();
-        // Verification put off or failed: another go at it.
-        if self.unverified.contains(&a.user) && ui.button("Verify this session").clicked() {
-            (self.verify_as, self.verified, self.verify, self.verify_later) = (Some(a.user.clone()), Some(false), Verify::Idle, false);
-            ui.close();
-        }
         if a.oidc && ui.button("Manage account").clicked() { self.send(Cmd::Manage(a.user.clone())); ui.close(); }
         // (Asked about first, in a modal: it loses this device's keys.)
         if ui.button(RichText::new("Log out").color(c(CRITICAL))).clicked() { self.logging_out = Some(a.user.clone()); ui.close(); }
