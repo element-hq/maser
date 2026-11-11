@@ -668,29 +668,19 @@ fn rich_blocks() {
 pub(crate) fn bold_family() -> egui::FontFamily { egui::FontFamily::Name("bold".into()) }
 pub(crate) fn bold(text: impl Into<String>) -> RichText { RichText::new(text).family(bold_family()) }
 
-/// Inter from the installed fonts (Regular into the proportional family, Bold as "bold").
-/// ponytail: no embedding (Regular + Bold is ~690 KB of binary); falls back to egui's Ubuntu
-/// Light, with "bold" then aliasing the proportional chain.
+/// Inter, bundled (Regular as the proportional family, Bold as "bold"; ~690 KB of binary), in
+/// place of egui's own fonts: the `default_fonts` feature is off, and monospace, other scripts
+/// and emoji all come from the system font provider.
 pub(crate) fn install_fonts(ctx: &egui::Context) {
-    use egui::epaint::text::{FontInsert, FontPriority, InsertFontFamily, FontData};
-    let home = std::env::home_dir().unwrap_or_default().to_string_lossy().into_owned();
-    let dirs = [format!("{home}/Library/Fonts"), "/Library/Fonts".into(), format!("{home}/.local/share/fonts"), "/usr/share/fonts/truetype/inter".into(), "/usr/share/fonts/TTF".into(),
-        format!("{home}/AppData/Local/Microsoft/Windows/Fonts"), "C:/Windows/Fonts".into()];
-    let find = |names: &[&str]| dirs.iter().flat_map(|d| names.iter().map(move |n| format!("{d}/{n}"))).find_map(|p| std::fs::read(p).ok());
-    let mut defs = egui::FontDefinitions::default();
-    let bold = find(&["Inter_700Bold.ttf", "Inter-Bold.ttf", "Inter-Bold.otf"]);
-    let mut bold_chain = defs.families[&egui::FontFamily::Proportional].clone();
-    if let Some(data) = find(&["Inter_400Regular.ttf", "Inter-Regular.ttf", "Inter-Regular.otf"]) {
-        defs.font_data.insert("Inter".into(), std::sync::Arc::new(FontData::from_owned(data)));
-        defs.families.get_mut(&egui::FontFamily::Proportional).unwrap().insert(0, "Inter".into());
-        bold_chain.insert(0, "Inter".into());
-    }
-    defs.families.insert(bold_family(), bold_chain);
-    // No configured fonts: eframe's system font provider then discovers the platform colour
-    // emoji font (memory-mapped) for every cluster routed here.
+    use egui::{FontData, FontFamily};
+    let mut defs = egui::FontDefinitions::empty();
+    defs.font_data.insert("Inter".into(), std::sync::Arc::new(FontData::from_static(include_bytes!("../assets/fonts/Inter-Regular.ttf"))));
+    defs.font_data.insert("Inter-Bold".into(), std::sync::Arc::new(FontData::from_static(include_bytes!("../assets/fonts/Inter-Bold.ttf"))));
+    defs.families.insert(FontFamily::Proportional, vec!["Inter".into()]);
+    defs.families.insert(bold_family(), vec!["Inter-Bold".into(), "Inter".into()]);
+    // No configured fonts: eframe's system font provider then discovers the platform's
+    // monospace font, and its colour emoji font (memory-mapped) for every cluster routed there.
+    defs.families.insert(FontFamily::Monospace, Vec::new());
     defs.families.insert(emoji_family(), Vec::new());
     ctx.set_fonts(defs);
-    if let Some(data) = bold {
-        ctx.add_font(FontInsert::new("Inter-Bold", FontData::from_owned(data), vec![InsertFontFamily { family: bold_family(), priority: FontPriority::Highest }]));
-    }
 }
