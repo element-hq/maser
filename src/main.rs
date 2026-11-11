@@ -216,7 +216,7 @@ struct View {
     draft: String,
     draft_pills: Vec<(String, String)>,
     compose: Compose,
-    edit: Option<(String, String, bool)>,
+    edit: Option<(String, String, bool, Vec<(String, String)>)>,
     focus_composer: bool,
     menu: Option<(String, egui::Pos2)>,
     removing: Option<String>,
@@ -653,7 +653,7 @@ struct Maser {
     compose: Compose,
     /// A sent message being rewritten where it stands in the timeline: (its id, the new text,
     /// whether its box still wants the keyboard).
-    edit: Option<(String, String, bool)>,
+    edit: Option<(String, String, bool, Vec<(String, String)>)>,
     /// Give the composer keyboard focus on the next frame (a reply was just started, an edit ended).
     focus_composer: bool,
     /// The message menu: (item id, where it was opened).

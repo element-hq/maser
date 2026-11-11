@@ -14,7 +14,7 @@ impl Maser {
 
     /// Rewrite a sent message where it stands: its text in a box in the timeline, in its place.
     pub(crate) fn start_edit(&mut self, i: &Item) {
-        if let Some(text) = edit_text(i) { self.edit = Some((i.id.clone(), text, true)); }
+        if let Some((text, pills)) = edit_text(i) { self.edit = Some((i.id.clone(), text, true, pills)); }
     }
 
     /// From the message being edited (or, with none, the composer) to our previous (-1) or next
@@ -24,19 +24,20 @@ impl Maser {
         let ours: Vec<&Item> = self.items.iter().filter(|i| edit_text(i).is_some()).collect();
         let at = self.edit.as_ref().and_then(|(id, ..)| ours.iter().position(|i| i.id == *id)).unwrap_or(ours.len()) as isize;
         match usize::try_from(at + by).ok().map(|n| ours.get(n)) {
-            Some(Some(i)) => self.edit = Some((i.id.clone(), edit_text(i).unwrap_or_default(), true)),
+            Some(Some(i)) => { let (text, pills) = edit_text(i).unwrap_or_default(); self.edit = Some((i.id.clone(), text, true, pills)); }
             Some(None) => { self.edit = None; self.focus_composer = true; }
             None => {} // nothing older: stay
         }
     }
 
-    /// The box a message being edited is in the timeline, where its text was. Enter sends the
-    /// new version, Esc gives up (both back to the composer); Up off its first line and Down
-    /// off its last go to the message before and after.
-    // ponytail: plain text, no mention completion or pills here; share the composer's input if edits need them.
+    /// The box a message being edited is in the timeline, where its text was: the composer's
+    /// input (mentions completed, pills). Enter sends the new version, Esc gives up (both back to
+    /// the composer); Up off its first line and Down off its last go to the message before and after.
     pub(crate) fn edit_box(&mut self, ui: &mut egui::Ui) {
-        let Some((id, mut text, focus)) = self.edit.take() else { return };
+        let Some((id, mut text, focus, mut pills)) = self.edit.take() else { return };
         let input = egui::Id::unique(("edit input", self.in_thread));
+        // (First: with its list up, the arrows, Enter and Esc are the list's.)
+        let m = self.mention_keys(ui, input, &mut text, &mut pills, true);
         let (first, last): (bool, bool) = ui.ctx().data(|d| d.get_temp(input)).unwrap_or((true, true));
         let none = egui::Modifiers::NONE;
         let (up, down, enter, esc) = if ui.memory(|m| m.has_focus(input)) && !focus {
@@ -45,13 +46,9 @@ impl Maser {
         // The text goes exactly where the message's was (same font, line height and width), so
         // nothing moves as editing starts or walks on; the box is painted around it, over the margins.
         let bg = ui.painter().add(egui::Shape::Noop);
-        let colour = ui.visuals().text_color();
-        let mut layouter = |ui: &egui::Ui, t: &dyn egui::TextBuffer, wrap: f32| {
-            let mut job = LayoutJob::simple(t.as_str().to_owned(), FontId::proportional(BODY), colour, wrap);
-            for s in &mut job.sections { s.format.line_height = Some(crate::timeline::LINE); }
-            ui.fonts_mut(|f| f.layout_job(job))
-        };
-        let out = TextEdit::multiline(&mut text).id(input).desired_rows(1).frame(egui::Frame::NONE).margin(egui::Margin::ZERO).desired_width(ui.available_width()).layouter(&mut layouter).show(ui);
+        let fmt = TextFormat { font_id: FontId::proportional(BODY), color: ui.visuals().text_color(), line_height: Some(crate::timeline::LINE), ..Default::default() };
+        let width = ui.available_width();
+        let out = self.mention_field(ui, input, &mut text, &mut pills, &m, fmt, true, |t| t.frame(egui::Frame::NONE).margin(egui::Margin::ZERO).desired_width(width));
         let around = out.response.rect.expand2(Vec2::new(8.0, 3.0));
         ui.painter().set(bg, egui::Shape::Vec(vec![egui::Shape::rect_filled(around, 6.0, ui.visuals().extreme_bg_color), egui::Shape::rect_stroke(around, 6.0, ui.visuals().selection.stroke, egui::StrokeKind::Inside)]));
         let end = egui::text::CCursor::new(text.chars().count());
@@ -66,9 +63,9 @@ impl Maser {
         let row = |c| out.galley.layout_from_cursor(c).row;
         let at = out.cursor_range.map_or(end, |r| r.primary);
         ui.ctx().data_mut(|d| d.insert_temp(input, if focus { (true, true) } else { (row(at) == 0, row(at) == row(end)) }));
-        self.edit = Some((id.clone(), text.clone(), false));
+        self.edit = Some((id.clone(), text.clone(), false, pills.clone()));
         if esc || enter {
-            if enter && !text.trim().is_empty() && let Some(room) = self.selected.clone() { self.send(Cmd::Edit(room, id, text)); }
+            if enter && !text.trim().is_empty() && let Some(room) = self.selected.clone() { self.send(Cmd::Edit(room, id, pill_expand(&text, &pills))); }
             self.edit = None;
             self.focus_composer = true;
         } else if up { self.edit_step(-1); } else if down { self.edit_step(1); }
@@ -113,18 +110,164 @@ impl Maser {
         out
     }
 
-    /// Put a picked mention in the draft as a pill, in place of what was typed of it.
-    fn pick_mention(&mut self, ctx: &egui::Context, input: egui::Id, start: usize, cursor: usize, (m, url): &(Member, String)) {
+    /// Put a picked mention in the text as a pill, in place of what was typed of it.
+    fn pick_mention(ctx: &egui::Context, input: egui::Id, text: &mut String, pills: &mut Vec<(String, String)>, start: usize, cursor: usize, (m, url): &(Member, String)) {
         let label = format!("{PILL_MARK}{}{PILL_MARK}", m.name);
-        self.draft.replace_range(start..cursor, &format!("{label} "));
-        let at = self.draft[..start + label.len() + 1].chars().count();
-        self.draft_pills.push((label, url.clone()));
+        text.replace_range(start..cursor, &format!("{label} "));
+        let at = text[..start + label.len() + 1].chars().count();
+        pills.push((label, url.clone()));
         if let Some(mut s) = TextEdit::load_state(ctx, input) {
             s.cursor.set_char_range(Some(egui::text::CCursorRange::one(egui::text::CCursor::new(at))));
             s.store(ctx, input);
         }
-        self.focus_composer = true;
+        ctx.memory_mut(|m| m.request_focus(input)); // (a click on the list took it)
         ctx.request_repaint();
+    }
+
+    /// A message input (the composer's, an edit's), first half: a mention being typed in it
+    /// (@someone, #room) and who or what it could be. Up and Down move through them, Enter
+    /// picks, Esc puts the list away; Tab completes. Takes those keys before the input's owner
+    /// (and then `mention_field`, which shows the input and the list) can.
+    fn mention_keys(&mut self, ui: &mut egui::Ui, input: egui::Id, text: &mut String, pills: &mut Vec<(String, String)>, enabled: bool) -> Mentioning {
+        let focused = ui.memory(|m| m.has_focus(input));
+        // The list is the input's that has the keyboard, or had it last (a click on the list takes it away).
+        let owner = egui::Id::unique("mention owner");
+        if focused { ui.ctx().data_mut(|d| d.insert_temp(owner, input)); }
+        let live = enabled && (focused || (ui.memory(|m| m.focused().is_none()) && ui.ctx().data(|d| d.get_temp::<egui::Id>(owner)) == Some(input)));
+        let cursor = TextEdit::load_state(ui.ctx(), input).filter(|_| live).and_then(|s| s.cursor.char_range()).map(|r| text.char_indices().nth(r.primary.index.into()).map_or(text.len(), |(b, _)| b));
+        let token = cursor.and_then(|cur| mention_at(text, cur).map(|(start, sigil, q)| (start, cur, sigil, q.to_lowercase())));
+        if live && token.as_ref().map(|t| t.0) != self.ac_off { self.ac_off = None; }
+        let cands = match &token { Some((_, _, sigil, q)) if self.ac_off.is_none() => self.candidates(*sigil, q), _ => vec![] };
+        // Tab completes the one picked out, as its pill; Tab again (or Shift-Tab) swaps that pill for the
+        // next match (or the one before), round and round, for as long as the cursor stays just after it.
+        let cyc = input.with("mention cycle");
+        let cycle = ui.ctx().data(|d| d.get_temp::<(usize, String, Vec<(Member, String)>, usize)>(cyc))
+            .filter(|(at, put, ..)| text.get(*at..at + put.len()) == Some(put.as_str()) && cursor == Some(at + put.len()));
+        // (Tab is the input's while either is on offer, not the key that moves focus on.)
+        let tabbing = focused && (!cands.is_empty() || cycle.is_some());
+        let (back, tab) = if tabbing { ui.input_mut(|i| (i.consume_key(egui::Modifiers::SHIFT, egui::Key::Tab), i.consume_key(egui::Modifiers::NONE, egui::Key::Tab))) } else { (false, false) };
+        let put = |m: &Member| format!("{PILL_MARK}{}{PILL_MARK} ", m.name);
+        if (tab || back) && !cands.is_empty() && let Some((start, cur, ..)) = &token {
+            let n = self.ac_sel.min(cands.len() - 1);
+            Self::pick_mention(ui.ctx(), input, text, pills, *start, *cur, &cands[n]);
+            ui.ctx().data_mut(|d| d.insert_temp(cyc, (*start, put(&cands[n].0), cands.clone(), n)));
+        } else if (tab || back) && let Some((at, was, list, n)) = cycle {
+            let n = (n + if back { list.len() - 1 } else { 1 }) % list.len();
+            text.replace_range(at..at + was.len(), "");
+            Self::pick_mention(ui.ctx(), input, text, pills, at, at, &list[n]);
+            ui.ctx().data_mut(|d| d.insert_temp(cyc, (at, put(&list[n].0), list, n)));
+        }
+        let cands = if tab || back { vec![] } else { cands };
+        if !cands.is_empty() && focused {
+            let n = cands.len();
+            self.ac_sel = self.ac_sel.min(n - 1);
+            let mut pick = None;
+            ui.input_mut(|i| {
+                let none = egui::Modifiers::NONE;
+                if i.consume_key(none, egui::Key::ArrowDown) { self.ac_sel = (self.ac_sel + 1) % n; }
+                if i.consume_key(none, egui::Key::ArrowUp) { self.ac_sel = (self.ac_sel + n - 1) % n; }
+                if i.consume_key(none, egui::Key::Enter) { pick = Some(self.ac_sel); }
+                if i.consume_key(none, egui::Key::Escape) { self.ac_off = token.as_ref().map(|t| t.0); }
+            });
+            if let (Some(n), Some((start, cur, ..))) = (pick, &token) { Self::pick_mention(ui.ctx(), input, text, pills, *start, *cur, &cands[n]); return Mentioning { token: None, cands: vec![], focused, tabbing }; }
+        }
+        Mentioning { token: token.map(|t| (t.0, t.1)), cands, focused, tabbing }
+    }
+
+    /// A message input, second half: the input itself (as `build` dresses it), its pills kept
+    /// whole and painted, Matrix links pasted into it made pills, and the mention list over it.
+    /// `esc`: Esc is the owner's to act on (else it only puts the list away, and egui takes the focus).
+    #[allow(clippy::too_many_arguments)]
+    fn mention_field(&mut self, ui: &mut egui::Ui, input: egui::Id, text: &mut String, pills: &mut Vec<(String, String)>, m: &Mentioning, fmt: TextFormat, esc: bool, build: impl FnOnce(TextEdit<'_>) -> TextEdit<'_>) -> egui::text_edit::TextEditOutput {
+        // Pills (a mention picked, a Matrix link pasted) are their label in the text, with room
+        // ahead of it for the avatar; the pill itself is painted over that afterwards.
+        let pasted = ui.input(|i| i.events.iter().find_map(|e| if let egui::Event::Paste(s) = e { Some(s.clone()) } else { None })).filter(|_| m.focused);
+        pills.retain(|(l, _)| text.contains(l.as_str()));
+        let labels = pills.clone();
+        let mut layouter = |ui: &egui::Ui, text: &dyn egui::TextBuffer, wrap: f32| {
+            let mut job = LayoutJob::default();
+            job.wrap.max_width = wrap;
+            let mut rest = text.as_str();
+            while let Some((i, label)) = labels.iter().filter_map(|(l, _)| rest.find(l.as_str()).map(|i| (i, l))).min_by_key(|x| x.0) {
+                job.append(&rest[..i], 0.0, fmt.clone());
+                job.append("", PILL_LEAD, fmt.clone());
+                job.append(label, 0.0, fmt.clone());
+                rest = &rest[i + label.len()..];
+            }
+            job.append(rest, 0.0, fmt.clone());
+            ui.fonts_mut(|f| f.layout_job(job))
+        };
+        let before = text.clone();
+        // (The keys egui would otherwise move or drop the focus on, while they mean something here.)
+        let keys = egui::EventFilter { horizontal_arrows: true, vertical_arrows: true, tab: m.tabbing, escape: esc || !m.cands.is_empty() };
+        let out = build(TextEdit::multiline(text).id(input).desired_rows(1)).event_filter(keys).layouter(&mut layouter).show(ui);
+        let edit = out.response.response.clone();
+        // A pill is one thing: an edit that takes part of it takes it all, and the cursor steps over it.
+        {
+            let mut st = out.state.clone();
+            let mut moved = None;
+            if let Some((fixed, at)) = pill_whole(&before, text, pills) { *text = fixed; moved = Some((at, at)); }
+            let spans: Vec<(usize, usize)> = pills.iter().flat_map(|(l, _)| text.match_indices(l.as_str()).map(|(i, _)| (text[..i].chars().count(), text[..i + l.len()].chars().count()))).collect();
+            let was_id = input.with("cursor");
+            let was: usize = ui.ctx().data(|d| d.get_temp(was_id)).unwrap_or(0);
+            // Into a pill from one side comes out of the other; a click inside lands on the nearer edge.
+            let snap = |i: usize| spans.iter().find(|(a, b)| *a < i && i < *b).map_or(i, |&(a, b)| if was <= a { b } else if was >= b { a } else if i - a < b - i { a } else { b });
+            if let Some(r) = st.cursor.char_range() {
+                let now: (usize, usize) = (r.primary.index.into(), r.secondary.index.into());
+                let (p, q) = moved.unwrap_or(now);
+                let to = (snap(p), snap(q));
+                if moved.is_some() || to != now {
+                    st.cursor.set_char_range(Some(egui::text::CCursorRange::two(egui::text::CCursor::new(to.1), egui::text::CCursor::new(to.0))));
+                    st.store(ui.ctx(), input);
+                    ui.ctx().request_repaint();
+                }
+                ui.ctx().data_mut(|d| d.insert_temp(was_id, to.0));
+            }
+        }
+        if let Some(p) = pasted && let (new, Some(end)) = pill_paste(text, &p) {
+            pills.extend(new);
+            // The cursor was after the link: now after its pill.
+            let mut state = out.state.clone();
+            state.cursor.set_char_range(Some(egui::text::CCursorRange::one(egui::text::CCursor::new(text[..end].chars().count()))));
+            state.store(ui.ctx(), input);
+            ui.ctx().request_repaint();
+        } else {
+            let at = |byte: usize| out.galley.pos_from_cursor(egui::text::CCursor::new(text[..byte].chars().count())).translate(out.galley_pos.to_vec2());
+            let painter = ui.painter().with_clip_rect(out.text_clip_rect);
+            let hover = edit.hover_pos();
+            let mut over = None;
+            for (label, url) in pills.iter() {
+                for (i, _) in text.match_indices(label.as_str()) {
+                    let (a, b) = (at(i), at(i + label.len()));
+                    paint_pill(&painter, a, b, url, label.trim_matches(PILL_MARK), &fmt);
+                    if hover.is_some_and(|p| Rect::from_min_max(pos2(a.left() - PILL_LEAD, a.top()), b.right_bottom()).contains(p)) { over = Some(url.clone()); }
+                }
+            }
+            // Hovering a pill says where it goes.
+            if let Some(url) = over { edit.clone().on_hover_text_at_pointer(url); }
+        }
+        // The mention list, growing up from the input's top edge.
+        if !m.cands.is_empty() {
+            let mut clicked = None;
+            egui::Area::new(input.with("mentions")).order(egui::Order::Foreground).pivot(egui::Align2::LEFT_BOTTOM).fixed_pos(edit.rect.left_top() - Vec2::new(0.0, 6.0)).show(ui.ctx(), |ui| {
+                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    ui.set_width(edit.rect.width().min(360.0));
+                    for (n, (c_, _)) in m.cands.iter().enumerate() {
+                        let bg = ui.painter().add(egui::Shape::Noop);
+                        let row = ui.scope_builder(egui::UiBuilder::new().sense(Sense::click()), |ui| ui.horizontal(|ui| {
+                            ui.set_width(ui.available_width());
+                            self.avatar(ui, c_.avatar.as_ref(), &c_.id, &c_.name, 24.0);
+                            ui.add(Label::new(RichText::new(&c_.name)).selectable(false));
+                            ui.add(Label::new(RichText::new(&c_.id).size(11.0).color(c(TEXT_SECONDARY))).truncate().selectable(false));
+                        })).response;
+                        if n == self.ac_sel || row.hovered() { ui.painter().set(bg, egui::Shape::rect_filled(row.rect.expand(2.0), 4.0, if n == self.ac_sel { c(SELECTED) } else { veil(8) })); }
+                        if row.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() { clicked = Some(n); }
+                    }
+                });
+            });
+            if let (Some(n), Some((start, cur))) = (clicked, m.token) { Self::pick_mention(ui.ctx(), input, text, pills, start, cur, &m.cands[n]); }
+        }
+        out
     }
 
     pub(crate) fn composer(&mut self, ui: &mut egui::Ui) {
@@ -164,48 +307,11 @@ impl Maser {
                         }
                     });
                 });
-                // A mention being typed (@someone, #room): who or what it could be, listed over the input.
-                // Up and Down move through them, Enter picks, Esc puts the list away.
+                // The input, as an edit's is: mentions completed over it, pills in it (the list's keys go first).
                 let input = egui::Id::unique(("composer input", self.in_thread));
-                let focused = ui.memory(|m| m.has_focus(input));
-                let cursor = TextEdit::load_state(ui.ctx(), input).and_then(|s| s.cursor.char_range()).map(|r| self.draft.char_indices().nth(r.primary.index.into()).map_or(self.draft.len(), |(b, _)| b));
-                let token = cursor.filter(|_| enabled).and_then(|cur| mention_at(&self.draft, cur).map(|(start, sigil, q)| (start, cur, sigil, q.to_lowercase())));
-                if token.as_ref().map(|t| t.0) != self.ac_off { self.ac_off = None; }
-                let cands = match &token { Some((_, _, sigil, q)) if self.ac_off.is_none() => self.candidates(*sigil, q), _ => vec![] };
-                let mut pick = None;
-                // Tab completes the one picked out, as its pill; Tab again (or Shift-Tab) swaps that pill for the
-                // next match (or the one before), round and round, for as long as the cursor stays just after it.
-                let cyc = egui::Id::unique(("mention cycle", self.in_thread));
-                let cycle = ui.ctx().data(|d| d.get_temp::<(usize, String, Vec<(Member, String)>, usize)>(cyc))
-                    .filter(|(at, put, ..)| self.draft.get(*at..at + put.len()) == Some(put.as_str()) && cursor == Some(at + put.len()));
-                // (Tab is the composer's while either is on offer, not the key that moves focus on.)
-                if focused && (!cands.is_empty() || cycle.is_some()) { ui.memory_mut(|m| m.set_focus_lock_filter(input, egui::EventFilter { tab: true, ..Default::default() })); }
-                let (back, tab) = if focused && (!cands.is_empty() || cycle.is_some()) { ui.input_mut(|i| (i.consume_key(egui::Modifiers::SHIFT, egui::Key::Tab), i.consume_key(egui::Modifiers::NONE, egui::Key::Tab))) } else { (false, false) };
-                let put = |m: &Member| format!("{PILL_MARK}{}{PILL_MARK} ", m.name);
-                if (tab || back) && !cands.is_empty() && let Some((start, cur, ..)) = &token {
-                    let n = self.ac_sel.min(cands.len() - 1);
-                    self.pick_mention(ui.ctx(), input, *start, *cur, &cands[n]);
-                    ui.ctx().data_mut(|d| d.insert_temp(cyc, (*start, put(&cands[n].0), cands.clone(), n)));
-                } else if (tab || back) && let Some((at, was, list, n)) = cycle {
-                    let n = (n + if back { list.len() - 1 } else { 1 }) % list.len();
-                    self.draft.replace_range(at..at + was.len(), "");
-                    self.pick_mention(ui.ctx(), input, at, at, &list[n]);
-                    ui.ctx().data_mut(|d| d.insert_temp(cyc, (at, put(&list[n].0), list, n)));
-                }
-                let cands = if tab || back { vec![] } else { cands };
-                if !cands.is_empty() && focused {
-                    let n = cands.len();
-                    self.ac_sel = self.ac_sel.min(n - 1);
-                    ui.input_mut(|i| {
-                        let none = egui::Modifiers::NONE;
-                        if i.consume_key(none, egui::Key::ArrowDown) { self.ac_sel = (self.ac_sel + 1) % n; }
-                        if i.consume_key(none, egui::Key::ArrowUp) { self.ac_sel = (self.ac_sel + n - 1) % n; }
-                        if i.consume_key(none, egui::Key::Enter) { pick = Some(self.ac_sel); }
-                        if i.consume_key(none, egui::Key::Escape) { self.ac_off = token.as_ref().map(|t| t.0); }
-                    });
-                }
-                if let (Some(n), Some((start, cur, ..))) = (pick.take(), &token) { self.pick_mention(ui.ctx(), input, *start, *cur, &cands[n]); }
-                // A reply or edit is abandoned here (or with Esc), not by sending.
+                let (mut draft, mut pills) = (std::mem::take(&mut self.draft), std::mem::take(&mut self.draft_pills));
+                let m = self.mention_keys(ui, input, &mut draft, &mut pills, enabled);
+                // A reply is abandoned here (or with Esc), not by sending.
                 let esc = self.lightbox.is_none() && self.menu.is_none() && self.history.is_none() && self.switcher.is_none() && ui.input(|i| i.key_pressed(egui::Key::Escape));
                 if self.compose != Compose::New && (self.icon_button(ui, "close").on_hover_text("Cancel").clicked() || esc) {
                     self.cancel_compose();
@@ -217,99 +323,17 @@ impl Maser {
                 let me = self.acting.clone().filter(|_| enabled && self.accounts.len() > 1).and_then(|u| self.accounts.iter().find(|a| a.user == u).cloned());
                 // Enter sends; Shift-Enter is a line break (what Enter is to a multiline edit).
                 // ponytail: the input grows with its lines without limit; scroll it past a dozen if essays get pasted.
-                let send = enabled && ui.memory(|m| m.has_focus(input)) && ui.input_mut(|i| !i.modifiers.shift && i.consume_key(i.modifiers, egui::Key::Enter));
-                // Pills (a mention picked, a Matrix link pasted) are their label in the text, with room
-                // ahead of it for the avatar; the pill itself is painted over that afterwards.
-                let pasted = ui.input(|i| i.events.iter().find_map(|e| if let egui::Event::Paste(s) = e { Some(s.clone()) } else { None })).filter(|_| focused);
-                self.draft_pills.retain(|(l, _)| self.draft.contains(l.as_str()));
-                let pills = self.draft_pills.clone();
+                let send = enabled && m.focused && ui.input_mut(|i| !i.modifiers.shift && i.consume_key(i.modifiers, egui::Key::Enter));
                 let fmt = TextFormat { font_id: FontId::proportional(BODY), color: ui.visuals().override_text_color.unwrap_or_else(|| ui.visuals().widgets.inactive.text_color()), ..Default::default() };
-                let mut layouter = |ui: &egui::Ui, text: &dyn egui::TextBuffer, wrap: f32| {
-                    let mut job = LayoutJob::default();
-                    job.wrap.max_width = wrap;
-                    let mut rest = text.as_str();
-                    while let Some((i, label)) = pills.iter().filter_map(|(l, _)| rest.find(l.as_str()).map(|i| (i, l))).min_by_key(|x| x.0) {
-                        job.append(&rest[..i], 0.0, fmt.clone());
-                        job.append("", PILL_LEAD, fmt.clone());
-                        job.append(label, 0.0, fmt.clone());
-                        rest = &rest[i + label.len()..];
-                    }
-                    job.append(rest, 0.0, fmt.clone());
-                    ui.fonts_mut(|f| f.layout_job(job))
-                };
                 // Up off the top of the input: into the timeline, editing our last message.
                 let top: bool = ui.ctx().data(|d| d.get_temp(input)).unwrap_or(true);
-                if focused && cands.is_empty() && top && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp)) { self.edit_step(-1); }
-                let before = self.draft.clone();
-                let out = TextEdit::multiline(&mut self.draft).id(input).desired_rows(1).font(FontId::proportional(BODY)).margin(egui::Margin::symmetric(8, 6)).hint_text(hint).desired_width(ui.available_width() - indent - AVATAR - gap + inset).interactive(enabled).layouter(&mut layouter).show(ui);
+                if m.focused && m.cands.is_empty() && top && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp)) { self.edit_step(-1); }
+                let width = ui.available_width() - indent - AVATAR - gap + inset;
+                let out = self.mention_field(ui, input, &mut draft, &mut pills, &m, fmt, false, |t| t.font(FontId::proportional(BODY)).margin(egui::Margin::symmetric(8, 6)).hint_text(hint).desired_width(width).interactive(enabled));
+                (self.draft, self.draft_pills) = (draft, pills);
                 let on_top = out.cursor_range.is_none_or(|r| out.galley.layout_from_cursor(r.primary).row == 0);
                 ui.ctx().data_mut(|d| d.insert_temp(input, on_top));
-                let mut edit = out.response.response;
-                // A pill is one thing: an edit that takes part of it takes it all, and the cursor steps over it.
-                {
-                    let mut st = out.state.clone();
-                    let mut moved = None;
-                    if let Some((fixed, at)) = pill_whole(&before, &self.draft, &pills) { self.draft = fixed; moved = Some((at, at)); }
-                    let spans: Vec<(usize, usize)> = pills.iter().flat_map(|(l, _)| self.draft.match_indices(l.as_str()).map(|(i, _)| (self.draft[..i].chars().count(), self.draft[..i + l.len()].chars().count()))).collect();
-                    let was_id = input.with("cursor");
-                    let was: usize = ui.ctx().data(|d| d.get_temp(was_id)).unwrap_or(0);
-                    // Into a pill from one side comes out of the other; a click inside lands on the nearer edge.
-                    let snap = |i: usize| spans.iter().find(|(a, b)| *a < i && i < *b).map_or(i, |&(a, b)| if was <= a { b } else if was >= b { a } else if i - a < b - i { a } else { b });
-                    if let Some(r) = st.cursor.char_range() {
-                        let now: (usize, usize) = (r.primary.index.into(), r.secondary.index.into());
-                        let (p, q) = moved.unwrap_or(now);
-                        let to = (snap(p), snap(q));
-                        if moved.is_some() || to != now {
-                            st.cursor.set_char_range(Some(egui::text::CCursorRange::two(egui::text::CCursor::new(to.1), egui::text::CCursor::new(to.0))));
-                            st.store(ui.ctx(), input);
-                            ui.ctx().request_repaint();
-                        }
-                        ui.ctx().data_mut(|d| d.insert_temp(was_id, to.0));
-                    }
-                }
-                if let Some(p) = pasted && let (new, Some(end)) = pill_paste(&mut self.draft, &p) {
-                    self.draft_pills.extend(new);
-                    // The cursor was after the link: now after its pill.
-                    let mut state = out.state;
-                    state.cursor.set_char_range(Some(egui::text::CCursorRange::one(egui::text::CCursor::new(self.draft[..end].chars().count()))));
-                    state.store(ui.ctx(), input);
-                    ui.ctx().request_repaint();
-                } else {
-                    let at = |byte: usize| out.galley.pos_from_cursor(egui::text::CCursor::new(self.draft[..byte].chars().count())).translate(out.galley_pos.to_vec2());
-                    let painter = ui.painter().with_clip_rect(out.text_clip_rect);
-                    let hover = edit.hover_pos();
-                    let mut over = None;
-                    for (label, url) in &self.draft_pills {
-                        for (i, _) in self.draft.match_indices(label.as_str()) {
-                            let (a, b) = (at(i), at(i + label.len()));
-                            paint_pill(&painter, a, b, url, label.trim_matches(PILL_MARK), &fmt);
-                            if hover.is_some_and(|p| Rect::from_min_max(pos2(a.left() - PILL_LEAD, a.top()), b.right_bottom()).contains(p)) { over = Some(url.clone()); }
-                        }
-                    }
-                    // Hovering a pill says where it goes.
-                    if let Some(url) = over { edit = edit.on_hover_text_at_pointer(url); }
-                }
-                // The mention list, growing up from the input's top edge.
-                if !cands.is_empty() {
-                    let mut clicked = None;
-                    egui::Area::new(egui::Id::unique(("mentions", self.in_thread))).order(egui::Order::Foreground).pivot(egui::Align2::LEFT_BOTTOM).fixed_pos(edit.rect.left_top() - Vec2::new(0.0, 6.0)).show(ui.ctx(), |ui| {
-                        egui::Frame::popup(ui.style()).show(ui, |ui| {
-                            ui.set_width(edit.rect.width().min(360.0));
-                            for (n, (m, _)) in cands.iter().enumerate() {
-                                let bg = ui.painter().add(egui::Shape::Noop);
-                                let row = ui.scope_builder(egui::UiBuilder::new().sense(Sense::click()), |ui| ui.horizontal(|ui| {
-                                    ui.set_width(ui.available_width());
-                                    self.avatar(ui, m.avatar.as_ref(), &m.id, &m.name, 24.0);
-                                    ui.add(Label::new(RichText::new(&m.name)).selectable(false));
-                                    ui.add(Label::new(RichText::new(&m.id).size(11.0).color(c(TEXT_SECONDARY))).truncate().selectable(false));
-                                })).response;
-                                if n == self.ac_sel || row.hovered() { ui.painter().set(bg, egui::Shape::rect_filled(row.rect.expand(2.0), 4.0, if n == self.ac_sel { c(SELECTED) } else { veil(8) })); }
-                                if row.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() { clicked = Some(n); }
-                            }
-                        });
-                    });
-                    if let (Some(n), Some((start, cur, ..))) = (clicked, &token) { self.pick_mention(ui.ctx(), input, *start, *cur, &cands[n]); }
-                }
+                let edit = out.response.response;
                 if let Some(a) = me {
                     let who = self.selected.as_ref().and_then(|id| self.rooms.iter().find(|r| &r.id == id)).map(|r| r.who.clone()).filter(|w| !w.is_empty()).unwrap_or_else(|| vec![a.user.clone()]);
                     // The account talking left the list (toggled off, logged out): another of the room's takes over.
@@ -334,9 +358,42 @@ impl Maser {
     }
 }
 
-/// What editing a message starts from (an emote as the command that makes one); `None` for what cannot be edited as text.
-fn edit_text(i: &Item) -> Option<String> {
-    match &i.kind { Kind::Msg { body, emote, media: None, loc: None, removed: false, .. } if i.editable => Some(if *emote { format!("/me {body}") } else { body.clone() }), _ => None }
+
+/// A mention being typed in an input, from `Maser::mention_keys` to `Maser::mention_field`:
+/// its span in the text (bytes), what it could be, and whether the input has the keyboard
+/// (and Tab, while there is something to complete).
+struct Mentioning { token: Option<(usize, usize)>, cands: Vec<(Member, String)>, focused: bool, tabbing: bool }
+
+/// What editing a message starts from (an emote as the command that makes one) and its pills
+/// (the mentions its HTML has); `None` for what cannot be edited as text.
+// ponytail: a mention is found again by its label in the body; one sent under other words stays plain text (and is sent so).
+fn edit_text(i: &Item) -> Option<(String, Vec<(String, String)>)> {
+    let Kind::Msg { body, html, emote, media: None, loc: None, removed: false } = &i.kind else { return None };
+    if !i.editable { return None; }
+    Some(edit_pills(if *emote { format!("/me {body}") } else { body.clone() }, html.as_deref()))
+}
+
+/// A message's plain text with the mentions its HTML has as pills: (the text, the pills).
+fn edit_pills(mut text: String, html: Option<&str>) -> (String, Vec<(String, String)>) {
+    let (mut pills, mut from) = (vec![], 0);
+    for (name, url) in html.map(|h| rich(h, "", BODY, Color32::WHITE).inline(BODY).mentions()).unwrap_or_default() {
+        let Some(at) = text[from..].find(&name).map(|n| from + n) else { continue };
+        let label = format!("{PILL_MARK}{name}{PILL_MARK}");
+        text.replace_range(at..at + name.len(), &label);
+        from = at + label.len();
+        if !pills.contains(&(label.clone(), url.clone())) { pills.push((label, url)); }
+    }
+    (text, pills)
+}
+
+#[test]
+fn edit_pills_keeps_mentions() {
+    assert_eq!(edit_pills("hi".to_owned(), None), ("hi".to_owned(), vec![]));
+    let url = "https://matrix.to/#/@zed:hs";
+    let pill = format!("{PILL_MARK}Zed{PILL_MARK}");
+    assert_eq!(edit_pills("ask Zed now".to_owned(), Some(&format!("ask <a href=\"{url}\">Zed</a> now"))), (format!("ask {pill} now"), vec![(pill.clone(), url.to_owned())]));
+    // And as it is sent again: the mention it was.
+    assert_eq!(pill_expand(&format!("ask {pill} now"), &[(pill, url.to_owned())]), format!("ask [Zed]({url}) now"));
 }
 
 /// What an edit (`before` to `after`) should have been, had it treated pills (their labels in the

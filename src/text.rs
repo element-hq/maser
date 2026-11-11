@@ -252,6 +252,11 @@ impl Text {
         t
     }
 
+    /// Its pills in order (blocks after the first aside: `inline` first for all): (label, link).
+    pub(crate) fn mentions(&self) -> Vec<(String, String)> {
+        self.pills.iter().filter_map(|(r, p)| Some((p.label.clone(), self.links.iter().find(|(l, _)| l.start < r.end && r.start < l.end)?.1.clone()))).collect()
+    }
+
     /// Fixed line height (CSS `line-height`), so rows keep their pitch whatever font a glyph falls back to.
     pub(crate) fn leading(mut self, h: f32) -> Text {
         for s in &mut self.job.sections { s.format.line_height = Some(h); }
