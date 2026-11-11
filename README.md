@@ -237,9 +237,9 @@ acts as one "current" account, which the view sets (`Cmd::As`) to the identity t
 the open room. Their avatars sit at the top of the rail: clicking one shows who it is, a
 toggle (off: greyed, its rooms and spaces left out; it still syncs), a colour swatch,
 Manage (the MAS account page, OAuth accounts only), Log out (click twice) and "Add another
-account" (the login form in a modal). A toggled-on account has its colour as a line left
-of its avatar; with more than one account every room row has the line of the account(s)
-in it (split between them), and the composer shows who is talking, with a menu to switch
+account" (the login form in a modal). A toggled-on account has its colour as a 2 px ring around
+its avatar; with more than one account every room avatar has the ring of the account(s)
+in it (split between them like a pie), and the composer shows who is talking, with a menu to switch
 when several of ours are in the room. The DM, create-room and directory dialogs get a
 dropdown for which account acts. The verify modal names the account it is for. Colours and
 toggles persist in `~/.maser/layout`. Hooks: `account:<n>` (open its menu), `acctoggle:<n>`,

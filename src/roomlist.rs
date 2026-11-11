@@ -140,7 +140,7 @@ impl Maser {
     }
 
     /// Our accounts, at the top of the rail: a click of either button opens that account's menu.
-    /// One that is off is greyed out; while several are on, each has its colour as a line to its left.
+    /// One that is off is greyed out; while several are on, each has its colour as a ring around it.
     fn account_rail(&mut self, ui: &mut egui::Ui, rail: &mut Vec<(String, u8, Rect, bool, bool)>) {
         let mut accounts: Vec<(usize, Account)> = self.accounts.clone().into_iter().enumerate().collect();
         accounts.sort_by_key(|(_, a)| self.rail_rank(a.user.as_str()));
@@ -149,7 +149,7 @@ impl Maser {
             let resp = self.avatar(ui, a.avatar.as_ref(), a.user.as_str(), &a.name, 36.0).on_hover_cursor(egui::CursorIcon::PointingHand).interact(Sense::drag());
             rail.push((a.user.to_string(), 0, resp.rect, resp.dragged(), resp.drag_stopped()));
             if resp.secondary_clicked() { egui::Popup::open_id(ui.ctx(), egui::Popup::default_response_id(&resp)); }
-            if on { self.account_line(ui, Rect::from_min_size(pos2(ui.ctx().content_rect().left(), resp.rect.top()), Vec2::new(3.0, 36.0)), std::slice::from_ref(&a.user)); }
+            if on { self.account_ring(ui, resp.rect, std::slice::from_ref(&a.user)); }
             else { ui.painter().circle_filled(resp.rect.center(), 18.5, c(BG_CANVAS).gamma_multiply(0.7)); }
             let open = egui::Id::unique("account open");
             if ui.ctx().data(|d| d.get_temp::<usize>(open)) == Some(n) {
@@ -378,7 +378,9 @@ impl Maser {
                     ui.painter().circle_filled(pos2(b.right() - 9.0, b.center().y), 4.0, c(TEXT_SECONDARY));
                 }
                 ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), 40.0), Layout::left_to_right(Align::Center), |ui| {
-                    self.avatar(ui, r.avatar.as_ref(), r.id.as_str(), &r.name, 40.0);
+                    let avatar = self.avatar(ui, r.avatar.as_ref(), r.id.as_str(), &r.name, 40.0).rect;
+                    // With several accounts, whose room this is: their colours around its avatar.
+                    self.account_ring(ui, avatar, &r.who);
                     ui.vertical(|ui| {
                         ui.set_max_width(ui.available_width());
                         ui.add(Label::new(bold(&r.name)).truncate().selectable(false));
@@ -398,8 +400,6 @@ impl Maser {
             let colour = if sel { c(SELECTED) } else { veil(8) };
             ui.painter().set(bg, egui::Shape::rect_filled(resp.rect.expand2(Vec2::new(4.0, 4.0)), 8.0, colour));
         }
-        // With several accounts, whose room this is: their colours down its left edge.
-        if self.accounts.len() > 1 { self.account_line(ui, Rect::from_min_size(resp.rect.left_top() - Vec2::new(8.0, 0.0), Vec2::new(3.0, resp.rect.height())), &r.who); }
         let invite = r.section == Section::Invite;
         // An invitation is answered from its menu; any other room opens.
         if secondary || (invite && clicked) { self.room_menu = ui.ctx().pointer_latest_pos().map(|p| (r.id.clone(), p)); ui.ctx().request_discard("menu"); }
