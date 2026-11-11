@@ -412,6 +412,12 @@ const SECTIONS: [(Section, &str); 5] = [(Section::Fav, "Favourites"), (Section::
 #[derive(Clone, PartialEq)]
 struct Space { id: OwnedRoomId, name: String, avatar: Option<OwnedMxcUri>, children: Vec<OwnedRoomId>, who: Vec<OwnedUserId> }
 
+/// When something happened, in full: the date, year and time.
+fn dated(ts: u64) -> String {
+    use chrono::TimeZone;
+    chrono::Local.timestamp_millis_opt(ts as i64).single().map(|t| t.format("%-d %b %Y, %H:%M").to_string()).unwrap_or_default()
+}
+
 /// When something happened, briefly, for the room list: the time today, the weekday within the
 /// last week, else the date.
 fn brief(ts: u64) -> String {
@@ -735,7 +741,7 @@ struct Maser {
     in_thread: bool,
     threads: Option<Vec<ThreadRow>>,
     /// The open room's attachments, oldest first (`None` while they are fetched): (it, who sent it, when).
-    files: Option<Vec<(Media, String, u64)>>,
+    files: Option<Vec<(Media, Member, u64, String)>>,
     pending_open: Option<OwnedRoomId>,
     /// While the thread's view is in place: the thread's root, and (asked for from there) the
     /// event to go to in the room once its view is back.
