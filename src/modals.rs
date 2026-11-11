@@ -3,13 +3,13 @@
 use super::*;
 
 impl Maser {
-    /// Fast switcher: filters rooms by name and canonical alias; arrows move, Enter opens, Esc closes.
+    /// Fast switcher: filters rooms by name, canonical alias and (DMs) the other's id; arrows move, Enter opens, Esc closes.
     pub(crate) fn switcher(&mut self, ctx: &egui::Context) {
         let Some((mut q, mut sel)) = self.switcher.take() else { return };
         let ql = q.to_lowercase();
         let mut hits: Vec<(OwnedRoomId, String, Option<String>, Option<OwnedMxcUri>)> = self.rooms.iter()
-            .filter(|r| r.section != Section::Invite).filter(|r| ql.is_empty() || r.name.to_lowercase().contains(&ql) || r.alias.as_ref().is_some_and(|a| a.to_lowercase().contains(&ql)))
-            .map(|r| (r.id.clone(), r.name.clone(), r.alias.clone(), r.avatar.clone())).collect();
+            .filter(|r| r.section != Section::Invite).filter(|r| ql.is_empty() || r.name.to_lowercase().contains(&ql) || [&r.alias, &r.dm].into_iter().flatten().any(|a| a.to_lowercase().contains(&ql)))
+            .map(|r| (r.id.clone(), r.name.clone(), r.alias.clone().or(r.dm.clone()), r.avatar.clone())).collect();
         // Spaces too (after the rooms): picking one narrows the room list to it.
         hits.extend(self.spaces.iter().filter(|s| !ql.is_empty() && s.name.to_lowercase().contains(&ql)).map(|s| (s.id.clone(), s.name.clone(), Some("Space".to_owned()), s.avatar.clone())));
         // ponytail: the first 50 only (every row is laid out each frame); type more to narrow it.

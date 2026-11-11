@@ -71,6 +71,8 @@ struct RoomSummary {
     name: String,
     avatar: Option<OwnedMxcUri>,
     alias: Option<String>,
+    /// Who a DM is with (their id).
+    dm: Option<String>,
     unread: u64,
     preview: Option<String>,
     /// The previewed message as formatted text, where it has that: what goes before it ("who: ") and its HTML.

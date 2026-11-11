@@ -232,6 +232,7 @@ impl Sdk {
                 name: r.cached_display_name().map(|n| n.to_string()).unwrap_or_else(|| r.room_id().to_string()),
                 avatar: r.avatar_url(),
                 alias: r.canonical_alias().map(|a| a.to_string()),
+                dm: r.direct_targets().iter().next().map(|u| u.to_string()),
                 unread: r.num_unread_messages(),
                 preview,
                 rich,
