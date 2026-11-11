@@ -698,7 +698,7 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                         ui.send(move |m| {
                             // Its verify modal goes with it.
                             m.unverified.remove(&u);
-                            if m.verify_as.as_ref() == Some(&u) { (m.verify_as, m.verified, m.verify) = (None, None, Verify::Idle); }
+                            if m.verify_as.as_ref() == Some(&u) { (m.verify_as, m.verified, m.verify) = (None, None, Verify::Idle); m.recovery_key.clear(); }
                             if m.acting.as_ref() == Some(&u) { (m.acting, m.selected) = (None, None); m.items.clear(); }
                         });
                         continue;
