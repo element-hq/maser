@@ -372,7 +372,9 @@ impl Text {
         if !self.pills.is_empty() {
             // ponytail: a pill that wraps across rows gets no background (its text still links).
             let at = |byte: usize| galley.pos_from_cursor(egui::text::CCursor::new(galley.text()[..byte].chars().count()));
-            let shapes = self.pills.iter().filter_map(|(r, p)| {
+            // Cut short, the row ends in an ellipsis: a pill wholly past it is not drawn (it would land on the ellipsis).
+            let shown = if galley.elided { galley.rows.last().map_or(0, |r| r.glyphs.len().saturating_sub(1)) } else { usize::MAX };
+            let shapes = self.pills.iter().filter(|(r, _)| galley.text()[..r.start].chars().count() < shown).filter_map(|(r, p)| {
                 let off = resp.rect.min.to_vec2();
                 let (a, b) = (at(r.start).translate(off), at(r.end).translate(off));
                 let tex = KNOWN.with_borrow_mut(|k| p.avatar.as_ref().and_then(|u| k.tex.get(u).copied().or_else(|| { k.wants.push(Want::Avatar(u.clone())); None })));
