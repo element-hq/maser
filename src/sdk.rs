@@ -87,7 +87,7 @@ impl Sdk {
             // One modal for every account: it stays with an unverified one until that is dealt with.
             let me = me.clone();
             ui2.send(move |m| {
-                // Each account's own state, for its menu (which offers another go at one left unverified).
+                // Each account's own state: the modal moves on to the next one left unverified.
                 if let Some(u) = &me { if v == Some(false) { m.unverified.insert(u.clone()); } else { m.unverified.remove(u); } }
                 if v == Some(false) { m.verified = v; m.verify_as = me; } else if m.verify_as.is_none() || m.verify_as == me { m.verified = v; }
             });
