@@ -176,12 +176,11 @@ impl Maser {
     }
 
     /// Open the viewer on an original, fetching it if needed.
-    pub(crate) fn open_lightbox(&mut self, key: &str, source: MediaSource) {
-        self.lightbox = Some(Lightbox::Image(key.to_owned()));
+    pub(crate) fn open_lightbox(&mut self, key: &str, source: MediaSource, (w, h): (u32, u32)) {
+        self.lightbox = Some(Lightbox::Image(key.to_owned(), w, h));
         if !self.images.contains_key(&format!("f:{key}")) { self.send(Cmd::Fetch(key.to_owned(), source)); }
     }
 
-    /// Thumbnail (or blurhash, or grey) fitted into 800x600 and the column; click opens the viewer.
     /// An image or video in small (`h` high, at most three times as wide), for where it is quoted:
     /// its thumbnail, or a blank until that loads.
     pub(crate) fn thumb(&mut self, ui: &mut egui::Ui, m: &Media, h: f32) {
@@ -199,6 +198,7 @@ impl Maser {
         }
     }
 
+    /// Thumbnail (or blurhash, or grey) fitted into 800x600 and the column; click opens the viewer.
     pub(crate) fn media(&mut self, ui: &mut egui::Ui, m: &Media) {
         let (w, h) = if m.w > 0 && m.h > 0 { (m.w as f32, m.h as f32) } else { (800.0, 600.0) };
         let s = (800.0 / w).min(600.0 / h).min(ui.available_width() / w).min(1.0);
@@ -230,7 +230,7 @@ impl Maser {
             egui::Image::from_texture((play, Vec2::splat(48.0))).paint_at(ui, Rect::from_center_size(rect.center(), Vec2::splat(28.0)));
         }
         if resp.clicked() {
-            if m.video { self.play_video(m, false); } else { self.open_lightbox(&m.key, m.source.clone()); }
+            if m.video { self.play_video(m, false); } else { self.open_lightbox(&m.key, m.source.clone(), (m.w, m.h)); }
         }
     }
 
@@ -298,7 +298,13 @@ impl Maser {
         // Image: the original if loaded, else the thumbnail plus a spinner. Map: a pannable map
         // that follows the point, so a live share keeps moving while it is open.
         let (full, tex, loc) = match &lb {
-            Lightbox::Image(key) => { let full = self.tex(ctx, &format!("f:{key}")); (full, full.or_else(|| self.tex(ctx, &format!("t:{key}"))), None) }
+            Lightbox::Image(key, w, h) => {
+                let full = self.tex(ctx, &format!("f:{key}"));
+                // Until the original is here, the thumbnail at the original's size (as fetched: 4096 at most),
+                // so nothing changes size when it arrives. (A size the event does not give: the thumbnail's own.)
+                let size = (*w > 0 && *h > 0).then(|| Vec2::new(*w as f32, *h as f32)).map(|s| s * (4096.0 / s.x).min(4096.0 / s.y).min(1.0));
+                (full, full.or_else(|| self.tex(ctx, &format!("t:{key}")).map(|(t, own)| (t, size.unwrap_or(own)))), None)
+            }
             Lightbox::Map(id) => (None, None, self.items.iter().find(|i| i.id == *id).and_then(|i| if let Kind::Msg { loc, .. } = &i.kind { loc.clone() } else { None })),
             Lightbox::Pick(lat, lon) => (None, None, Some(Loc { lat: *lat, lon: *lon, live: None })),
         };
@@ -332,7 +338,7 @@ impl Maser {
                         self.lightbox = None;
                     }
                 }
-            } else if matches!(lb, Lightbox::Image(_)) && full.is_none() { ui.put(egui::Rect::from_center_size(inner.center(), Vec2::splat(32.0)), egui::Spinner::new()); }
+            } else if matches!(lb, Lightbox::Image(..)) && full.is_none() { ui.put(egui::Rect::from_center_size(inner.center(), Vec2::splat(32.0)), egui::Spinner::new()); }
             resp.clicked()
         }).inner;
         if clicked || ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) { self.lightbox = None; }

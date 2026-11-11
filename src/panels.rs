@@ -288,7 +288,7 @@ impl Maser {
                         // The avatar fills the panel (less three grid units a side), up to 256 px.
                         let size = (ui.available_width() - 48.0).clamp(64.0, 256.0);
                         if self.big_avatar(ui, m.avatar.as_ref(), &m.id, &m.name, size).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && let Some(u) = &m.avatar {
-                            self.open_lightbox(u.as_str(), MediaSource::Plain(u.clone()));
+                            self.open_lightbox(u.as_str(), MediaSource::Plain(u.clone()), (0, 0));
                         }
                         ui.add_space(8.0);
                         ui.label(bold(&m.name).size(16.0));

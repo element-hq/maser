@@ -173,8 +173,9 @@ struct Member {
 }
 
 #[derive(Clone)]
+/// Image: its key and (where the event says) its size, which the thumbnail is shown at until the original is here.
 /// Pick: a map whose centre is the location to share, started at (lat, lon).
-enum Lightbox { Image(String), Map(String), Pick(f64, f64) }
+enum Lightbox { Image(String, u32, u32), Map(String), Pick(f64, f64) }
 
 /// The right panel.
 #[derive(Clone, PartialEq)]
