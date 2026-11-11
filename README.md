@@ -181,8 +181,8 @@ accesskit, system fonts) instead of blenderui. What it buys: selectable text
 everywhere, native draggable scrollbars, resizable side panels, colour emoji via
 the platform font, screen-reader support via accesskit, and
 `ScrollArea::show_rows` for the member list. Fonts: Inter Regular/Bold are
-loaded from the installed fonts (`~/Library/Fonts`, `/Library/Fonts`, the usual
-Linux dirs) if present, else egui's Ubuntu Light; nothing is embedded. What it costs: ~1.5 MB more binary (see RESULTS.md) and a heavier
+bundled (`assets/fonts`, ~690 KB) in place of egui's own (Ubuntu Light, Hack and its emoji fonts,
+~1.4 MB); monospace, other scripts and emoji come from the system's fonts. What it costs: ~1.5 MB more binary (see RESULTS.md) and a heavier
 dependency graph (winit, glutin, glow, accesskit). Smoke test:
 `MASER_OPEN="room name" [MASER_PANEL=members] maser --screenshot out.png --wait 8`
 (captures the real window; there is no headless mode).
@@ -336,8 +336,7 @@ message each applies to), `cancel`, `goto:<matrix URI>`, `dialog:dm|create|invit
 `find:<text>`, `choose`, `roomname:`/`roomtopic:`/`roomavatar:<value>`, `public`, `encrypt`,
 `submit`, `quit`.
 
-Gaps on this branch: without Inter installed `<b>` falls back to the regular
-face; emoji-presentation sequences (`❤\uFE0F`) are routed to an "emoji" family
+Gaps on this branch: emoji-presentation sequences (`❤\uFE0F`) are routed to an "emoji" family
 by hand (`append`) because egui ignores the variation selector and would use
 Inter's text glyph, and the platform emoji font can't go first since Apple
 Color Emoji also claims space, digits, # and *; bare `❤` without the selector
