@@ -306,11 +306,12 @@ impl Maser {
                                 egui::Image::from_texture((tex, Vec2::splat(48.0))).tint(c(colour)).paint_at(ui, Rect::from_min_size(rect.min + Vec2::new(0.0, 2.0), Vec2::splat(16.0)));
                                 ui.painter().galley(pos2(rect.left() + 20.0, rect.center().y - galley.size().y / 2.0), galley, Color32::PLACEHOLDER);
                             };
-                            if t.verified || !t.unverified.is_empty() { ui.add_space(8.0); }
+                            if t.verified || !t.unverified.is_empty() || !t.signed.is_empty() { ui.add_space(8.0); }
                             if t.verified { line(self, ui, "verified", ACCENT, "Verified".into()); }
-                            if !t.unverified.is_empty() {
-                                line(self, ui, "error", CRITICAL, match t.unverified.len() { 1 => "1 unverified device".into(), n => format!("{n} unverified devices") });
-                                for (id, name) in &t.unverified {
+                            for (devices, icon, colour, kind) in [(&t.unverified, "error", CRITICAL, "unverified"), (&t.signed, "verified", ACCENT, "verified")] {
+                                if devices.is_empty() { continue }
+                                line(self, ui, icon, colour, format!("{} {kind} device{}", devices.len(), if devices.len() == 1 { "" } else { "s" }));
+                                for (id, name) in devices {
                                     ui.add(Label::new(RichText::new(if name.is_empty() { id.clone() } else { format!("{name} ({id})") }).size(12.0).color(c(TEXT_SECONDARY))).wrap());
                                 }
                             }
