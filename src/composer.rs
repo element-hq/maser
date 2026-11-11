@@ -344,8 +344,8 @@ impl Maser {
                     if !who.contains(&a.user) { self.act_as(who[0].clone()); }
                     ui.add_space(gap - ui.spacing().item_spacing.x - inset);
                     let resp = self.avatar(ui, a.avatar.as_ref(), a.user.as_str(), &a.name, AVATAR).on_hover_text(format!("Talking as {}", a.user));
-                    // The line and avatar are who is talking; with more of our accounts in the room, the avatar picks another.
-                    self.account_line(ui, Rect::from_min_size(pos2(ui.clip_rect().left(), resp.rect.top()), Vec2::new(3.0, AVATAR)), std::slice::from_ref(&a.user)); // against the panel's edge
+                    // The avatar and its ring are who is talking; with more of our accounts in the room, the avatar picks another.
+                    self.account_ring(ui, resp.rect, std::slice::from_ref(&a.user));
                     if who.len() > 1 {
                         egui::Popup::menu(&resp.on_hover_cursor(egui::CursorIcon::PointingHand)).show(|ui| for u in &who {
                             if ui.selectable_label(*u == a.user, format!("Talk as {u}")).clicked() { self.act_as(u.clone()); ui.close(); }

@@ -119,18 +119,19 @@ impl Maser {
         self.send(Cmd::Off(self.layout.accounts.iter().filter(|(_, a)| !a.1).filter_map(|(u, _)| u.parse().ok()).collect()));
     }
 
-    /// (While several accounts are on:) an account's colour as a chunky line, rounded on its right (it sits against a left
-    /// edge, which may be in a scroll area's margin: hence the wider clip); several accounts
-    /// share it top to bottom.
-    pub(crate) fn account_line(&self, ui: &egui::Ui, rect: Rect, who: &[OwnedUserId]) {
+    /// (While several accounts are on:) an account's colour as a 2 px ring around an avatar,
+    /// a hair off its edge; several accounts share the ring like a pie, clockwise from the top.
+    pub(crate) fn account_ring(&self, ui: &egui::Ui, avatar: Rect, who: &[OwnedUserId]) {
         // With one account's rooms showing there is nothing to tell apart.
-        if self.accounts.iter().filter(|a| self.account_on(&a.user)).count() < 2 { return; }
-        let p = ui.painter().with_clip_rect(ui.clip_rect().union(Rect::from_min_max(pos2(rect.left(), ui.clip_rect().top()), ui.clip_rect().left_bottom())));
-        let h = rect.height() / who.len().max(1) as f32;
+        if who.is_empty() || self.accounts.iter().filter(|a| self.account_on(&a.user)).count() < 2 { return; }
+        // (A row's avatar sits at its scroll area's edge, the ring just past it.)
+        let p = ui.painter().with_clip_rect(ui.clip_rect().expand(4.0));
+        let (centre, radius) = (avatar.center(), avatar.width() / 2.0 + 2.0);
+        if let [u] = who { p.circle_stroke(centre, radius, Stroke::new(2.0, self.account_colour(u))); return; }
+        let arc = std::f32::consts::TAU / who.len() as f32;
         for (n, u) in who.iter().enumerate() {
-            let r = Rect::from_min_size(rect.left_top() + Vec2::new(0.0, n as f32 * h), Vec2::new(rect.width(), h));
-            let (top, bottom) = (if n == 0 { 2 } else { 0 }, if n + 1 == who.len() { 2 } else { 0 });
-            p.rect_filled(r, egui::CornerRadius { nw: 0, ne: top, sw: 0, se: bottom }, self.account_colour(u));
+            let points = (0..=32).map(|i| centre + radius * Vec2::angled(n as f32 * arc + i as f32 / 32.0 * arc - std::f32::consts::FRAC_PI_2)).collect();
+            p.add(egui::Shape::line(points, Stroke::new(2.0, self.account_colour(u))));
         }
     }
 
