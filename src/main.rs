@@ -172,6 +172,11 @@ struct Member {
     resolved: bool,
 }
 
+/// Someone's standing with us: their identity verified by ours, and their devices that they
+/// have not signed themselves (id, name).
+#[derive(Clone, Default)]
+struct Trust { verified: bool, unverified: Vec<(String, String)> }
+
 #[derive(Clone)]
 /// Image: its key and (where the event says) its size, which the thumbnail is shown at until the original is here.
 /// Pick: a map whose centre is the location to share, started at (lat, lon).
@@ -494,6 +499,8 @@ enum Cmd {
     Typing(OwnedRoomId, bool),
     /// A member's power level in a room, and ours over them.
     Power(OwnedRoomId, OwnedUserId),
+    /// Whether we have verified someone, and which of their devices they have not.
+    Trust(OwnedUserId),
     /// Open the account's page at its account service (MAS).
     Manage(OwnedUserId),
     /// Recovery key: restores the cross-signing secrets (so this device signs itself) and key backup.
@@ -694,6 +701,8 @@ struct Maser {
     can_redact: bool,
     /// The open room's power levels: those set per user (by id), and everyone else's.
     powers: (HashMap<String, i64>, i64),
+    /// What the acting account's crypto knows of people, by user id (None: asked, not yet told).
+    trust: HashMap<String, Option<Trust>>,
     /// Decoded images (avatars, thumbnails, originals, blurhashes) by cache key; uploaded as textures on first use.
     images: HashMap<String, Arc<Image>>,
     textures: HashMap<String, egui::TextureHandle>,
