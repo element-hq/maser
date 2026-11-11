@@ -3944,6 +3944,7 @@ dependencies = [
 name = "maser"
 version = "0.1.0"
 dependencies = [
+ "arboard",
  "async-trait",
  "blurhash",
  "chrono",
