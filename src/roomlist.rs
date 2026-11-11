@@ -27,7 +27,20 @@ impl Maser {
                 egui::Image::from_texture((chevron, Vec2::splat(48.0))).tint(c(TEXT_SECONDARY)).paint_at(ui, Rect::from_center_size(pos2(rect.left() + 8.0, rect.center().y), Vec2::splat(16.0)));
                 ui.painter().text(pos2(rect.left() + 20.0, rect.center().y), egui::Align2::LEFT_CENTER, label, FontId::proportional(12.0), c(TEXT_SECONDARY));
                 if head.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() { self.toggle_section(label); }
-                if !open[n] { continue; }
+                if !open[n] {
+                    // Collapsed, it still says what waits in it: how many invitations, or rooms not read
+                    // (green where any has missed notifications, as a room's own count is).
+                    let waiting = |r: &RoomSummary| r.section == Section::Invite || r.unread > 0 || r.notifs > 0 || r.marked;
+                    let (count, loud) = list.iter().map(|(i, _)| &self.rooms[*i]).filter(|r| waiting(r)).fold((0, false), |(k, loud), r| (k + 1, loud || r.notifs > 0 || r.section == Section::Invite));
+                    if count > 0 {
+                        let text = ui.painter().layout_no_wrap(count.to_string(), FontId::proportional(11.0), if loud { Color32::WHITE } else { ui.visuals().text_color() });
+                        let b = Rect::from_center_size(pos2(0.0, rect.center().y), Vec2::new((text.size().x + 10.0).max(18.0), 18.0));
+                        let b = b.translate(Vec2::new(rect.right() - 8.0 - b.right(), 0.0));
+                        ui.painter().rect_filled(b, 9.0, if loud { c(ACCENT) } else { veil(24) });
+                        ui.painter().galley(b.center() - text.size() / 2.0, text, Color32::PLACEHOLDER);
+                    }
+                    continue;
+                }
                 // A section shows its first ten rooms or so: as much of it as its height, which the strip
                 // under it drags (remembered), up to all of it. The list as a whole scrolls.
                 let content: f32 = 4.0 + list.iter().map(|(_, h)| h).sum::<f32>();
@@ -54,7 +67,17 @@ impl Maser {
                 let drag = drag.on_hover_cursor(egui::CursorIcon::ResizeVertical);
                 // The line between it and the next section shows only while pointed at or dragged, across the panel's margins.
                 if drag.hovered() || drag.dragged() { ui.painter().with_clip_rect(ui.clip_rect().expand2(Vec2::new(8.0, 0.0))).hline((grip.left() - 8.0)..=(grip.right() + 8.0), grip.center().y, Stroke::new(1.0, c(BORDER))); }
-                if drag.dragged() { self.layout.sections.insert((*label).to_owned(), (h + drag.drag_delta().y).clamp(least, content)); }
+                if drag.dragged() {
+                    // Dragged past the bottom (or top) of the list, it keeps going for as long as it is held
+                    // there, faster the further past, the list scrolling to keep the strip where it is.
+                    let (view, at) = (ui.clip_rect(), ui.ctx().pointer_latest_pos().map_or(grip.center().y, |p| p.y));
+                    let past = (at - (view.bottom() - 16.0)).max(0.0) + (at - (view.top() + 16.0)).min(0.0);
+                    let run = (past * 15.0).clamp(-2000.0, 2000.0) * ui.input(|i| i.stable_dt).min(0.1);
+                    let to = (h + drag.drag_delta().y).clamp(least, content);
+                    let ran = (to + run).clamp(least, content);
+                    self.layout.sections.insert((*label).to_owned(), ran);
+                    if ran != to { ui.scroll_with_delta(Vec2::new(0.0, to - ran)); ui.ctx().request_repaint(); }
+                }
             }
             });
         }).response.rect.width();

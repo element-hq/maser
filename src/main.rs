@@ -408,7 +408,7 @@ fn clock(ts: u64) -> String {
 enum Section { Fav, Invite, Dm, Room, Low }
 
 /// The room list's sections, in order, with their labels (which also key their saved layout).
-const SECTIONS: [(Section, &str); 5] = [(Section::Fav, "Favourites"), (Section::Invite, "Invites"), (Section::Dm, "People"), (Section::Room, "Rooms"), (Section::Low, "Low priority")];
+const SECTIONS: [(Section, &str); 5] = [(Section::Invite, "Invites"), (Section::Fav, "Favourites"), (Section::Dm, "People"), (Section::Room, "Rooms"), (Section::Low, "Low priority")];
 
 /// A joined space, what it lists as children (rooms and spaces) and which of our accounts are in it.
 #[derive(Clone, PartialEq)]
