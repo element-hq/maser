@@ -8,7 +8,7 @@ impl Maser {
     }
 
     pub(crate) fn password_login(&mut self) {
-        self.status = "Logging in…".into();
+        (self.status, self.logging_in) = ("Logging in…".into(), true);
         self.send(Cmd::Login { hs: self.hs(), user: self.user.clone(), pass: self.pass.clone() });
     }
 
@@ -79,13 +79,16 @@ impl Maser {
             if !oidc {
                 ui.add(TextEdit::singleline(&mut self.user).margin(egui::Margin::symmetric(8, 6)).hint_text("Username").desired_width(f32::INFINITY));
                 let pw = ui.add(TextEdit::singleline(&mut self.pass).margin(egui::Margin::symmetric(8, 6)).hint_text("Password").password(true).desired_width(f32::INFINITY));
-                if (pw.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))) || ui.button("Log in").clicked() { self.password_login(); }
+                let enter = pw.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                if !self.logging_in && (enter || ui.button("Log in").clicked()) { self.password_login(); }
             }
             // Browser (OAuth) login only where the server reported it: elsewhere it can only fail.
-            if oidc && ui.button("Log in").clicked() {
-                self.status = "Continue in your browser…".into();
+            if oidc && !self.logging_in && ui.button("Log in").clicked() {
+                (self.status, self.logging_in) = ("Continue in your browser…".into(), true);
                 self.send(Cmd::Oidc { hs: self.hs() });
             }
+            // A server that does not answer (or a browser tab closed) need not be waited out.
+            if self.logging_in && ui.button("Cancel").clicked() { LOGIN_CANCEL.notify_waiters(); }
             ui.add_space(8.0);
             ui.small(&self.status);
         }
