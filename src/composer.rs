@@ -181,7 +181,21 @@ impl Maser {
     fn mention_field(&mut self, ui: &mut egui::Ui, input: egui::Id, text: &mut String, pills: &mut Vec<(String, String)>, m: &Mentioning, fmt: TextFormat, esc: bool, build: impl FnOnce(TextEdit<'_>) -> TextEdit<'_>) -> egui::text_edit::TextEditOutput {
         // Pills (a mention picked, a Matrix link pasted) are their label in the text, with room
         // ahead of it for the avatar; the pill itself is painted over that afterwards.
-        let pasted = ui.input(|i| i.events.iter().find_map(|e| if let egui::Event::Paste(s) = e { Some(s.clone()) } else { None })).filter(|_| m.focused);
+        let mut pasted = ui.input(|i| i.events.iter().find_map(|e| if let egui::Event::Paste(s) = e { Some(s.clone()) } else { None })).filter(|_| m.focused);
+        // A copied file, or an image (which egui hands over when the clipboard has no text), is
+        // an attachment: previewed as one picked with the button is, and not typed in as its name.
+        if m.focused && self.uploading.is_none() && let Some(room) = self.selected.clone() {
+            let image = ui.input(|i| i.events.iter().find_map(|e| if let egui::Event::PasteImage(img) = e { Some(img.clone()) } else { None }));
+            let file = match image {
+                Some(img) => save_pasted(&img),
+                None => pasted.as_ref().and_then(|_| arboard::Clipboard::new().ok()?.get().file_list().ok()?.into_iter().next()),
+            };
+            if let Some(path) = file {
+                ui.input_mut(|i| i.events.retain(|e| !matches!(e, egui::Event::Paste(_))));
+                pasted = None;
+                self.upload(room, path);
+            }
+        }
         pills.retain(|(l, _)| text.contains(l.as_str()));
         let labels = pills.clone();
         let mut layouter = |ui: &egui::Ui, text: &dyn egui::TextBuffer, wrap: f32| {

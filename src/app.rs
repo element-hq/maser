@@ -435,6 +435,8 @@ impl eframe::App for Maser {
                         self.drop_at(ctx, path.into(), Some(pos2(x.parse().unwrap_or(0.0), y.parse().unwrap_or(300.0))));
                     },
                     None if k == "send" => self.send_draft(),
+                    // pasteimage: as pasting a (generated) image with no text on the clipboard.
+                    None if k == "pasteimage" => ctx.input_mut(|i| i.events.push(egui::Event::PasteImage(Arc::new(egui::ColorImage::filled([320, 200], Color32::from_rgb(40, 120, 200)))))),
                     Some(("paste", text)) => ctx.input_mut(|i| i.events.push(egui::Event::Paste(text.replace('_', " ")))),
                     None if k == "threadback" => if self.thread.is_some() { self.close_thread(Panel::Threads); },
                     None if k == "threadclose" => self.close_thread(Panel::None),

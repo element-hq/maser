@@ -99,6 +99,16 @@ pub(crate) fn credit(p: &egui::Painter, rect: Rect) {
     p.galley(r.min + Vec2::new(3.0, 1.0), galley, Color32::PLACEHOLDER);
 }
 
+/// A pasted image as a PNG in the temp dir (a folder to itself, so that it has a plain name).
+pub(crate) fn save_pasted(img: &egui::ColorImage) -> Option<std::path::PathBuf> {
+    static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let dir = std::env::temp_dir().join("maser").join(format!("paste-{}-{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+    std::fs::create_dir_all(&dir).ok()?;
+    let path = dir.join("image.png");
+    image::RgbaImage::from_raw(img.width() as u32, img.height() as u32, img.as_raw().to_vec())?.save(&path).ok()?;
+    Some(path)
+}
+
 impl Maser {
     /// Preview a file before sending: decodes images for the thumbnail (synchronously; local files).
     pub(crate) fn upload(&mut self, _id: OwnedRoomId, path: std::path::PathBuf) {

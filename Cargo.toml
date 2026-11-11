@@ -61,6 +61,8 @@ env-libvpx-sys = { version = "5", features = ["generate"] }
 nokhwa = { version = "0.10", default-features = false }
 # Native file picker for attachments (Linux adds the portal backend below).
 rfd = { version = "0.18", default-features = false }
+# Copied files, for pasting them as attachments (egui's own clipboard is this, but only hands over text and images).
+arboard = { version = "3.7", default-features = false }
 # Attachment MIME from the extension (already in the graph via egui_extras).
 mime_guess2 = "2"
 mime = "0.3"
