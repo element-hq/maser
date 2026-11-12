@@ -218,6 +218,8 @@ impl Maser {
             let was = std::mem::replace(&mut self.panel_was, self.panel.clone());
             if self.panel == Panel::None { self.panel_stack.clear(); }
             else if !self.panel_back && !matches!(was, Panel::None | Panel::Thread) { self.panel_stack.push(was); }
+            // However the member list was reached (Back, in a room whose members were never asked for), it is loaded.
+            if self.panel == Panel::Members && self.members.is_empty() && let Some(room) = self.selected.clone() { self.send(Cmd::Members(room)); }
         }
         self.panel_back = false;
         if self.panel == Panel::None { return; }

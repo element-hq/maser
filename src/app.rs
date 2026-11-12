@@ -280,6 +280,7 @@ impl Maser {
         self.topic_open = false;
         self.members.clear();
         self.member_filter.clear();
+        self.panel_stack.clear(); // Back does not lead to another room's views
         self.shown = WINDOW;
         // The right panel as this room last had it (a room new to us keeps it open on the member list, or shut).
         let saved = self.layout.rooms.get(id.as_str()).cloned();
