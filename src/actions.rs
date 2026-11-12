@@ -20,8 +20,9 @@ impl Maser {
             .kind(egui::PopupKind::Menu).layout(Layout::top_down_justified(Align::Min)).style(egui::containers::menu::menu_style).open_bool(&mut open)
             .show(|ui| {
                 ui.horizontal(|ui| {
-                    for key in QUICK_REACTIONS {
-                        if ui.button(Text::plain(key, 18.0, ui.visuals().text_color()).job).clicked() { self.send(Cmd::React(room.clone(), id.clone(), key.to_owned())); }
+                    for key in crate::emoji::quick(&self.recent, QUICK_REACTIONS.len()) {
+                        let picked = if key.starts_with("mxc://") { self.emoji_cell(ui, &key, 26.0) } else { ui.button(Text::plain(&key, 18.0, ui.visuals().text_color()).job).clicked() };
+                        if picked { self.used_emoji(&key); self.send(Cmd::React(room.clone(), id.clone(), key)); }
                     }
                     // Any other: the picker, where this menu was.
                     if ui.button(RichText::new("…").size(18.0)).on_hover_text("More emoji").clicked() { self.emoji = Some((Some(id.clone()), pos)); }

@@ -315,7 +315,9 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                     // The custom emoji this account can use here.
                     // ponytail: read as the room opens; packs changed (or another account taken up) while it is open show on the next open.
                     let (packs, id2) = (emotes(&s.client, &id).await, id.clone());
-                    ui.send(move |m| if m.selected.as_ref() == Some(&id2) { m.emotes = packs; });
+                    // (And the emoji it has used lately: read here too, so what Element used since shows.)
+                    let recent = s.client.account().account_data_raw("io.element.recent_emoji".into()).await.ok().flatten().and_then(|r| serde_json::from_str::<serde_json::Value>(r.json().get()).ok()).map(|v| crate::emoji::recent_parse(&v));
+                    ui.send(move |m| if m.selected.as_ref() == Some(&id2) { m.emotes = packs; if let Some(r) = recent { m.recent = r; } });
                     // Who is typing, by name, for as long as the room is open (listening before the
                     // room is subscribed to, whose first response says who is typing now).
                     if let Some(room) = s.client.get_room(&id) {
@@ -622,6 +624,13 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                     });
                 },
                 Cmd::Anim(key, source, max) => if let Some(s) = accounts.get(cur) { fetch_anim(s.client.media(), ui.clone(), key, source, max); },
+                Cmd::Recent(list) => if let Some(s) = accounts.get(cur) {
+                    let account = s.client.account();
+                    tokio::spawn(async move {
+                        let Ok(raw) = serde_json::value::to_raw_value(&serde_json::json!({ "recent_emoji": list })) else { return };
+                        if let Err(e) = account.set_account_data_raw("io.element.recent_emoji".into(), matrix_sdk::ruma::serde::Raw::from_json(raw)).await { eprintln!("maser: recent emoji: {e}"); }
+                    });
+                },
                 Cmd::Emote(uri) => if let Some(s) = accounts.get_mut(cur) { s.fetch_emote(uri); },
                 Cmd::Avatar(uri) => if let Some(s) = accounts.get_mut(cur) { s.fetch_avatar(Some(&uri)); },
                 // ponytail: 4096 cap keeps textures under GPU limits; tile if anyone posts a 10k panorama.

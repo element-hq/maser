@@ -519,6 +519,8 @@ enum Cmd {
     Anim(String, MediaSource, u32),
     /// Fetch a custom emoji's image (keyed `e:<uri>`).
     Emote(OwnedMxcUri),
+    /// Save the emoji used lately (`Maser::recent`) to the account: `io.element.recent_emoji`, which Element keeps too.
+    Recent(Vec<(String, u64)>),
     /// Load the joined member list for the right panel.
     Members(OwnedRoomId),
     /// Fetch one avatar thumbnail (members scrolled into view).
@@ -780,6 +782,8 @@ struct Maser {
     inject: Vec<egui::Event>,
     /// The custom emoji the open room can use (MSC2545 image packs), and what is typed in the picker's search.
     emotes: Packs,
+    /// The emoji used lately, the last first, each with how often: the quick reactions (`emoji::quick`).
+    recent: Vec<(String, u64)>,
     emoji_q: String,
     /// The actions floating over the hovered message: whose they are, where, and the frame they were last drawn in
     /// (the pointer over them is over that message, not the one they overlap).
@@ -887,13 +891,13 @@ struct Maser {
     geo: Option<geo::Geo>,
 }
 
+/// A line for the log (stderr: ~/.maser/maser.log when launched as an app), with the time.
+fn note(what: &str) { eprintln!("{} maser: {what}", chrono::Local::now().format("%F %T")); }
+
 fn data_dir() -> std::path::PathBuf {
     let d = std::env::home_dir().unwrap_or_default().join(".maser");
     let _ = std::fs::create_dir_all(&d);
     d
-/// A line for the log (stderr: ~/.maser/maser.log when launched as an app), with the time.
-fn note(what: &str) { eprintln!("{} maser: {what}", chrono::Local::now().format("%F %T")); }
-
 }
 
 /// Tiny stand-in for anyhow: every error becomes a string for the status line.
@@ -913,10 +917,6 @@ fn main() {
             libc::setrlimit(libc::RLIMIT_NOFILE, &l);
         }
     }
-    rustls::crypto::ring::default_provider().install_default().expect("rustls provider");
-    // `maser --screenshot out.png [--wait secs]`: capture the window after `wait` seconds and exit.
-    let shot = std::env::args().skip_while(|a| a != "--screenshot").nth(1);
-    let wait: f64 = std::env::args().skip_while(|a| a != "--wait").nth(1).and_then(|w| w.parse().ok()).unwrap_or(5.0);
     // Launched as an app (stderr is /dev/null: a device, but no terminal; not a pipe or a file, which whoever ran us reads), what we print goes to ~/.maser/maser.log: sync trouble
     // (`note`), errors, a panic's message. Kept to about a megabyte, with the one before beside it.
     #[cfg(unix)]
@@ -927,6 +927,10 @@ fn main() {
         if let Ok(f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) { unsafe { libc::dup2(f.as_raw_fd(), 2); } }
     }
     note(&format!("started, version {}", update::VERSION));
+    rustls::crypto::ring::default_provider().install_default().expect("rustls provider");
+    // `maser --screenshot out.png [--wait secs]`: capture the window after `wait` seconds and exit.
+    let shot = std::env::args().skip_while(|a| a != "--screenshot").nth(1);
+    let wait: f64 = std::env::args().skip_while(|a| a != "--wait").nth(1).and_then(|w| w.parse().ok()).unwrap_or(5.0);
     let icon = image::load_from_memory(include_bytes!("../assets/icon.png")).ok().map(|icon| {
         let mut rgba = icon.to_rgba8();
         for p in rgba.pixels_mut() { if p.0[0] < 24 && p.0[1] < 24 && p.0[2] < 24 { p.0[3] = 0; } } // black corners -> transparent
