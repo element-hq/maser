@@ -46,19 +46,33 @@ fn bundle() -> Option<std::path::PathBuf> {
     (cfg!(target_os = "macos") && app.extension().is_some_and(|e| e == "app")).then_some(app)
 }
 
-/// Look for a newer release now and every few minutes, offering it (once: not again after "Later").
-/// Released builds run from a bundle only; MASER_UPDATE_URL points a test at another manifest.
-pub(crate) fn watch(ui: UiSender) {
+/// The manifest to poll, if this build updates itself: released builds, run from a bundle
+/// (MASER_UPDATE_URL points a test at another manifest).
+pub(crate) fn source() -> Option<String> {
     let test = std::env::var("MASER_UPDATE_URL").ok();
-    if bundle().is_none() || (option_env!("MASER_VERSION").is_none() && test.is_none()) { return; }
-    let url = test.unwrap_or_else(|| MANIFEST.to_owned());
+    (bundle().is_some() && (option_env!("MASER_VERSION").is_some() || test.is_some())).then(|| test.unwrap_or_else(|| MANIFEST.to_owned()))
+}
+
+/// Settings' "Check for updates": the poll below, now.
+static CHECK: tokio::sync::Notify = tokio::sync::Notify::const_new();
+pub(crate) fn check() { CHECK.notify_one(); }
+
+/// Look for a newer release now, every few minutes and when asked, offering it (once: not again
+/// after "Later", until asked), and saying what was found for the settings to show.
+pub(crate) fn watch(ui: UiSender) {
+    let Some(url) = source() else { return };
     tokio::spawn(async move {
         loop {
             let got = async { matrix_sdk::reqwest::get(&url).await.ok()?.error_for_status().ok()?.bytes().await.ok().and_then(|b| serde_json::from_slice::<Update>(&b).ok()) }.await;
-            if let Some(u) = got.filter(|u| newer(&u.version, VERSION)) {
-                ui.send(move |m| if m.update_skipped.as_deref() != Some(&u.version) && m.update.as_ref().is_none_or(|x| x.state.is_none() && x.version != u.version) { m.update = Some(u); });
-            }
-            tokio::time::sleep(POLL).await;
+            ui.send(move |m| match got {
+                None => m.update_status = "Could not check for updates".into(),
+                Some(u) if !newer(&u.version, VERSION) => m.update_status = "This is the latest version".into(),
+                Some(u) => {
+                    m.update_status = format!("maser {} is available", u.version);
+                    if m.update_skipped.as_deref() != Some(&u.version) && m.update.as_ref().is_none_or(|x| x.state.is_none() && x.version != u.version) { m.update = Some(u); }
+                }
+            });
+            tokio::select! { _ = tokio::time::sleep(POLL) => {}, _ = CHECK.notified() => {} }
         }
     });
 }
