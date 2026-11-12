@@ -736,6 +736,7 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                                 let o = &mut rooms[i];
                                 o.who.extend(r.who);
                                 o.notifs = o.notifs.max(r.notifs);
+                                o.mentions = o.mentions.max(r.mentions);
                                 // Previewed as the account that has seen the most has it (another may lag, or lack the keys).
                                 if r.at > o.at { (o.preview, o.rich, o.at, o.ts) = (r.preview, r.rich, r.at, o.ts.max(r.ts)); }
                             }

@@ -12,42 +12,32 @@ impl Maser {
         self.row_rects.clear();
         let left = egui::Panel::left("rooms").default_size(self.layout.left.unwrap_or(300.0)).min_size(200.0).max_size(max).show(ui, |ui| {
             self.room_list_header(ui);
+            let style = self.layout.list;
+            if style == ListStyle::Filtered { self.filter_pills(ui); }
             let gap = std::mem::replace(&mut ui.spacing_mut().item_spacing.y, 0.0);
             let within = self.space.clone().map(|s| self.space_rooms(&s));
+            // The pill that is on (`PILLS`) leaves in only its rooms.
+            let pill = self.list_filter.filter(|_| style == ListStyle::Filtered);
+            let kept = |r: &RoomSummary| match pill { Some(0) => r.unread > 0 || r.notifs > 0 || r.marked || r.section == Section::Invite, Some(1) => r.dm.is_some(), Some(2) => r.dm.is_none(), Some(_) => r.mentions > 0, None => true };
             // Sections with nothing in them are left out (bar Rooms, so the list is never bare).
             // Rows are (which room, how tall): with thousands of rooms only those in view are laid out.
             let row = |r: &RoomSummary| ROW + if r.threads.is_empty() { 0.0 } else { r.threads.len() as f32 * THREAD_ROW + 8.0 };
-            let groups: Vec<(&str, Vec<(usize, f32)>)> = SECTIONS.iter().map(|(s, label)| (*label, self.rooms.iter().enumerate().filter(|(_, r)| r.section == *s && within.as_ref().is_none_or(|w| w.contains(&r.id))).map(|(n, r)| (n, row(r))).collect::<Vec<_>>()))
+            let groups: Vec<(&str, Vec<(usize, f32)>)> = SECTIONS.iter().map(|(s, label)| (*label, self.rooms.iter().enumerate().filter(|(_, r)| r.section == *s && kept(r) && within.as_ref().is_none_or(|w| w.contains(&r.id))).map(|(n, r)| (n, row(r))).collect::<Vec<_>>()))
                 .filter(|(label, list)| !list.is_empty() || *label == "Rooms").collect();
             let open: Vec<bool> = groups.iter().map(|(l, _)| !self.layout.collapsed.iter().any(|c| c == l)).collect();
+            if style == ListStyle::Scrolling { return self.sections_scrolling(ui, &groups, &open, gap); }
             egui::ScrollArea::vertical().id_salt("room list").auto_shrink(false).show(ui, |ui| {
             for (n, (label, list)) in groups.iter().enumerate() {
-                let (rect, head) = ui.allocate_exact_size(Vec2::new(ui.available_width(), SECTION_LABEL), Sense::click());
-                let chevron = self.icon(ui.ctx(), if open[n] { "chevron-down" } else { "chevron-right" });
-                egui::Image::from_texture((chevron, Vec2::splat(48.0))).tint(c(TEXT_SECONDARY)).paint_at(ui, Rect::from_center_size(pos2(rect.left() + 8.0, rect.center().y), Vec2::splat(16.0)));
-                ui.painter().text(pos2(rect.left() + 20.0, rect.center().y), egui::Align2::LEFT_CENTER, label, FontId::proportional(12.0), c(TEXT_SECONDARY));
-                if head.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() { self.toggle_section(label); }
-                if !open[n] {
-                    // Collapsed, it still says what waits in it: how many invitations, or rooms not read
-                    // (green where any has missed notifications, as a room's own count is).
-                    let waiting = |r: &RoomSummary| r.section == Section::Invite || r.unread > 0 || r.notifs > 0 || r.marked;
-                    let (count, loud) = list.iter().map(|(i, _)| &self.rooms[*i]).filter(|r| waiting(r)).fold((0, false), |(k, loud), r| (k + 1, loud || r.notifs > 0 || r.section == Section::Invite));
-                    if count > 0 {
-                        let text = ui.painter().layout_no_wrap(count.to_string(), FontId::proportional(11.0), if loud { Color32::WHITE } else { ui.visuals().text_color() });
-                        let b = Rect::from_center_size(pos2(0.0, rect.center().y), Vec2::new((text.size().x + 10.0).max(18.0), 18.0));
-                        let b = b.translate(Vec2::new(rect.right() - 8.0 - b.right(), 0.0));
-                        ui.painter().rect_filled(b, 9.0, if loud { c(ACCENT) } else { veil(24) });
-                        ui.painter().galley(b.center() - text.size() / 2.0, text, Color32::PLACEHOLDER);
-                    }
-                    continue;
-                }
+                if !self.section_head(ui, label, list, open[n], false) { continue; }
                 // A section shows its first ten rooms or so: as much of it as its height, which the strip
                 // under it drags (remembered), up to all of it. The list as a whole scrolls.
                 // (Less the space under its last row: the strip and the next section's title are space enough.)
                 let tall = |rows: usize| (4.0 + list.iter().take(rows).map(|(_, h)| h).sum::<f32>() - (ROW - 40.0)).max(0.0);
                 let (content, ten) = (tall(list.len()), tall(10));
                 let least = content.min(tall(1));
-                let h = self.layout.sections.get(*label).copied().unwrap_or(ten).clamp(least, content);
+                // (With the filter pills, sections are whole and not for dragging.)
+                let resizable = style == ListStyle::Resizable;
+                let h = if resizable { self.layout.sections.get(*label).copied().unwrap_or(ten).clamp(least, content) } else { content };
                 let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), h), Sense::hover());
                 let mut sec = ui.new_child(egui::UiBuilder::new().max_rect(rect));
                 // (Clipped a little under itself: a row's highlight reaches 4 px past it.)
@@ -65,7 +55,8 @@ impl Maser {
                     }
                     y += rh;
                 }
-                let (grip, drag) = ui.allocate_exact_size(Vec2::new(ui.available_width(), GRIP), Sense::drag());
+                let (grip, drag) = ui.allocate_exact_size(Vec2::new(ui.available_width(), GRIP), if resizable { Sense::drag() } else { Sense::hover() });
+                if !resizable { continue; }
                 let drag = drag.on_hover_cursor(egui::CursorIcon::ResizeVertical);
                 // The line between it and the next section shows only while pointed at or dragged, across the panel's margins.
                 if drag.hovered() || drag.dragged() { ui.painter().with_clip_rect(ui.clip_rect().expand2(Vec2::new(8.0, 0.0))).hline((grip.left() - 8.0)..=(grip.right() + 8.0), grip.center().y, Stroke::new(1.0, c(BORDER))); }
@@ -84,6 +75,90 @@ impl Maser {
             });
         }).response.rect.width();
         self.layout.left = Some(left);
+    }
+
+    /// The filter pills over the list (`ListStyle::Filtered`): one on at a time, a click on it turns it off.
+    const PILLS: [&str; 4] = ["Unread", "People", "Rooms", "Mentions"];
+    fn filter_pills(&mut self, ui: &mut egui::Ui) {
+        ui.add_space(6.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
+            for (n, label) in Self::PILLS.into_iter().enumerate() {
+                let on = self.list_filter == Some(n);
+                let text = ui.painter().layout_no_wrap(label.to_owned(), FontId::proportional(13.0), c(if on { BG_CANVAS } else { TEXT_PRIMARY }));
+                let (rect, resp) = ui.allocate_exact_size(text.size() + Vec2::new(20.0, 10.0), Sense::click());
+                ui.painter().rect(rect, rect.height() / 2.0, if on { c(TEXT_PRIMARY) } else if resp.hovered() { veil(12) } else { Color32::TRANSPARENT }, Stroke::new(1.0, c(BORDER)), egui::StrokeKind::Inside);
+                ui.painter().galley(rect.center() - text.size() / 2.0, text, Color32::PLACEHOLDER);
+                if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() { self.list_filter = (!on).then_some(n); }
+            }
+        });
+        ui.add_space(2.0);
+    }
+
+    /// A section's title: its chevron and name (a click folds it), with `hairline` a line along its top,
+    /// and while folded the count of what waits in it. Returns whether it is open.
+    fn section_head(&mut self, ui: &mut egui::Ui, label: &str, list: &[(usize, f32)], open: bool, hairline: bool) -> bool {
+        let (rect, head) = ui.allocate_exact_size(Vec2::new(ui.available_width(), SECTION_LABEL), Sense::click());
+        // (Across the panel's margins.)
+        if hairline { ui.painter().with_clip_rect(ui.clip_rect().expand2(Vec2::new(8.0, 0.0))).hline((rect.left() - 8.0)..=(rect.right() + 8.0), rect.top(), Stroke::new(1.0, c(BORDER))); }
+        let chevron = self.icon(ui.ctx(), if open { "chevron-down" } else { "chevron-right" });
+        egui::Image::from_texture((chevron, Vec2::splat(48.0))).tint(c(TEXT_SECONDARY)).paint_at(ui, Rect::from_center_size(pos2(rect.left() + 8.0, rect.center().y), Vec2::splat(16.0)));
+        ui.painter().text(pos2(rect.left() + 20.0, rect.center().y), egui::Align2::LEFT_CENTER, label, FontId::proportional(12.0), c(TEXT_SECONDARY));
+        if head.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() { self.toggle_section(label); }
+        if !open {
+            // Collapsed, it still says what waits in it: how many invitations, or rooms not read
+            // (green where any has missed notifications, as a room's own count is).
+            let waiting = |r: &RoomSummary| r.section == Section::Invite || r.unread > 0 || r.notifs > 0 || r.marked;
+            let (count, loud) = list.iter().map(|(i, _)| &self.rooms[*i]).filter(|r| waiting(r)).fold((0, false), |(k, loud), r| (k + 1, loud || r.notifs > 0 || r.section == Section::Invite));
+            if count > 0 {
+                let text = ui.painter().layout_no_wrap(count.to_string(), FontId::proportional(11.0), if loud { Color32::WHITE } else { ui.visuals().text_color() });
+                let b = Rect::from_center_size(pos2(0.0, rect.center().y), Vec2::new((text.size().x + 10.0).max(18.0), 18.0));
+                let b = b.translate(Vec2::new(rect.right() - 8.0 - b.right(), 0.0));
+                ui.painter().rect_filled(b, 9.0, if loud { c(ACCENT) } else { veil(24) });
+                ui.painter().galley(b.center() - text.size() / 2.0, text, Color32::PLACEHOLDER);
+            }
+        }
+        open
+    }
+
+    /// `ListStyle::Scrolling`: each section scrolls on its own, a hairline along its top. All but the last
+    /// open one have a height (dragged, remembered, never more than their content); the last takes what is left.
+    fn sections_scrolling(&mut self, ui: &mut egui::Ui, groups: &[(&str, Vec<(usize, f32)>)], open: &[bool], gap: f32) {
+        let last_open = open.iter().rposition(|o| *o);
+        for (n, (label, list)) in groups.iter().enumerate() {
+            if !self.section_head(ui, label, list, open[n], n > 0) { continue; }
+            let below: f32 = (n + 1..groups.len()).map(|m| SECTION_LABEL + if open[m] { ROW + GRIP } else { 0.0 }).sum();
+            let room = (ui.available_height() - below).max(ROW);
+            let key = egui::Id::unique(("section content", *label));
+            let content: f32 = ui.ctx().data(|d| d.get_temp(key)).unwrap_or(list.iter().map(|(_, h)| h).sum());
+            let last = last_open == Some(n);
+            let h = if last { room } else { self.layout.sections.get(*label).copied().unwrap_or(content).min(content).min(room) };
+            let measured = ui.allocate_ui(Vec2::new(ui.available_width(), h), |ui| {
+                egui::ScrollArea::vertical().id_salt(*label).auto_shrink(false).show_viewport(ui, |ui, view| {
+                    let (mut y, mut skipped, w) = (4.0, 4.0, ui.available_width());
+                    for (n, h) in list {
+                        // (Only the rows in view are laid out.)
+                        if y + h < view.top() || y > view.bottom() { skipped += h; } else {
+                            ui.add_space(std::mem::take(&mut skipped));
+                            let (rect, _) = ui.allocate_exact_size(Vec2::new(w, *h), Sense::hover());
+                            let mut row = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+                            row.spacing_mut().item_spacing.y = gap;
+                            let r = self.rooms[*n].clone();
+                            self.room_row(&mut row, &r);
+                        }
+                        y += h;
+                    }
+                    ui.add_space(skipped);
+                }).content_size.y
+            }).inner;
+            ui.ctx().data_mut(|d| d.insert_temp(key, measured));
+            if !last {
+                let (grip, drag) = ui.allocate_exact_size(Vec2::new(ui.available_width(), GRIP), Sense::drag());
+                let drag = drag.on_hover_cursor(egui::CursorIcon::ResizeVertical);
+                if drag.hovered() || drag.dragged() { ui.painter().hline(grip.x_range(), grip.center().y, Stroke::new(2.0, c(BORDER))); }
+                if drag.dragged() { self.layout.sections.insert((*label).to_owned(), (h + drag.drag_delta().y).clamp(ROW, content.max(ROW))); }
+            }
+        }
     }
 
     /// The rail at the far left: our accounts, then (when in any spaces) "All chats", the space
@@ -135,12 +210,9 @@ impl Maser {
                     if dropped { let before = before.map(|r| r.0.clone()); self.rail_move(kind, key, before); }
                 }
             }));
-            // At the foot of the rail: light theme or dark.
+            // At the foot of the rail: the app's settings.
             let foot = Rect::from_center_size(pos2(ui.max_rect().center().x, ui.max_rect().bottom() - 26.0), Vec2::splat(32.0));
-            if ui.scope_builder(egui::UiBuilder::new().max_rect(foot), |ui| self.icon_button(ui, "theme")).inner.on_hover_text(if light() { "Dark theme" } else { "Light theme" }).clicked() {
-                self.layout.light = !light();
-                apply_theme(ui.ctx(), self.layout.light);
-            }
+            if ui.scope_builder(egui::UiBuilder::new().max_rect(foot), |ui| self.icon_button(ui, "settings")).inner.on_hover_text("Settings").clicked() { self.settings = true; }
         });
     }
 

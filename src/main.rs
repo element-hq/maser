@@ -86,6 +86,8 @@ struct RoomSummary {
     section: Section,
     /// Missed notifications (the green count; merely unread shows a grey dot).
     notifs: u64,
+    /// Unread messages that mention us.
+    mentions: u64,
     /// Marked as unread by hand.
     marked: bool,
     /// Which of our accounts are in it.
@@ -237,6 +239,12 @@ struct View {
 /// The thread open in the right panel: its root event and its timeline's state.
 struct Thread { root: String, view: View }
 
+/// The room list's layout (app settings). `Resizable`: one scroll, each section as tall as dragged (its
+/// first ten rooms to start with). `Scrolling`: each section scrolls on its own, hairlines between them.
+/// `Filtered`: one scroll with every section whole, under filter pills.
+#[derive(Clone, Copy, PartialEq, Default, Debug, Serialize, Deserialize)]
+enum ListStyle { #[default] Resizable, Scrolling, Filtered }
+
 /// `~/.maser/layout`: window rect, panel widths and the right panel's contents, so a relaunch
 /// draws the same skeleton before the SDK has anything to put in it.
 #[derive(Clone, PartialEq, Default, Debug, Serialize, Deserialize)]
@@ -264,6 +272,9 @@ struct Persisted {
     /// The light theme, not the dark.
     #[serde(default)]
     light: bool,
+    /// How the room list is laid out.
+    #[serde(default)]
+    list: ListStyle,
     /// The microphone and camera calls capture from, by name (none: the system's default).
     #[serde(default)]
     mic: Option<String>,
@@ -722,6 +733,10 @@ struct Maser {
     pad: f32,
     /// Smoke hook: scroll the timeline by this many logical px this frame.
     inject_scroll: Option<f32>,
+    /// The app settings dialog is open.
+    settings: bool,
+    /// The room list's filter pill that is on (`Maser::PILLS`), with `ListStyle::Filtered`.
+    list_filter: Option<usize>,
     /// Smoke hooks' pointer events, for the next frame's input.
     inject: Vec<egui::Event>,
     /// The message menu is the one its actions' react button opens: the quick reactions alone.

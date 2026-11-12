@@ -69,6 +69,29 @@ impl Maser {
         if let Some(path) = rfd::FileDialog::new().set_file_name(name).save_file() { self.send(Cmd::Save(m.source.clone(), path)); }
     }
 
+    /// The app's settings: the theme, and how the room list is laid out.
+    pub(crate) fn settings_modal(&mut self, ctx: &egui::Context) {
+        if !self.settings { return }
+        let mut close = false;
+        let resp = egui::Modal::new(egui::Id::unique("settings")).show(ctx, |ui| {
+            ui.set_width(380.0);
+            ui.label(bold("Settings").size(16.0));
+            ui.add_space(12.0);
+            ui.label(RichText::new("Theme").color(c(TEXT_SECONDARY)));
+            let mut light = self.layout.light;
+            ui.horizontal(|ui| { ui.radio_value(&mut light, false, "Dark"); ui.radio_value(&mut light, true, "Light"); });
+            if light != self.layout.light { self.layout.light = light; apply_theme(ui.ctx(), light); }
+            ui.add_space(12.0);
+            ui.label(RichText::new("Room list").color(c(TEXT_SECONDARY)));
+            for (style, label) in [(ListStyle::Resizable, "One list, with sections that resize"), (ListStyle::Scrolling, "Sections that each scroll, with lines between them"), (ListStyle::Filtered, "One list with whole sections, under filter pills")] {
+                ui.radio_value(&mut self.layout.list, style, label);
+            }
+            ui.add_space(12.0);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| if ui.button("Close").clicked() { close = true; });
+        });
+        if close || resp.should_close() { self.settings = false; }
+    }
+
     /// Removal cannot be undone, so it is confirmed.
     pub(crate) fn remove_modal(&mut self, ctx: &egui::Context) {
         let Some(id) = self.removing.clone() else { return };
