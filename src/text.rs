@@ -9,8 +9,8 @@ pub(crate) struct Text {
     pub(crate) links: Vec<(std::ops::Range<usize>, String)>,
     /// Byte ranges drawn as pills (Matrix links to rooms, users and messages).
     pills: Vec<(std::ops::Range<usize>, Pill)>,
-    /// Custom emoji (MSC2545 inline images): the mark each is painted ahead of, its mxc URI and its size.
-    imgs: Vec<(std::ops::Range<usize>, String, f32)>,
+    /// Custom emoji (MSC2545 inline images): the mark each is painted ahead of, its mxc URI, its size and what it is called.
+    imgs: Vec<(std::ops::Range<usize>, String, f32, String)>,
     /// As a block of formatted text: space above, the indent of its text, the x (and an id) of each
     /// quote bar it sits in, and a list marker hung left of its first line.
     gap: f32,
@@ -309,7 +309,7 @@ impl Text {
             self.job.text.push_str(&b.job.text);
             self.job.sections.extend(b.job.sections.into_iter().map(|mut s| { s.byte_range = s.byte_range.start + off..s.byte_range.end + off; s }));
             self.pills.extend(b.pills.into_iter().map(|(r, p)| (r.start + off..r.end + off, p)));
-            self.imgs.extend(b.imgs.into_iter().map(|(r, u, h)| (r.start + off..r.end + off, u, h)));
+            self.imgs.extend(b.imgs.into_iter().map(|(r, u, h, n)| (r.start + off..r.end + off, u, h, n)));
             self.links.extend(b.links.into_iter().map(|(r, u)| (r.start + off..r.end + off, u)));
         }
         // Whitespace runs (a code block's lines and indents) are one space: `to[i]` is where byte i went.
@@ -323,7 +323,7 @@ impl Text {
         for s in &mut self.job.sections { s.byte_range = egui::text::ByteIndex(to[s.byte_range.start.0])..egui::text::ByteIndex(to[s.byte_range.end.0]); s.format.font_id.size = size; s.format.line_height = None; }
         self.job.sections.retain(|s| s.byte_range.start != s.byte_range.end);
         for (r, _) in &mut self.pills { *r = to[r.start]..to[r.end]; }
-        for (r, _, h) in &mut self.imgs { *r = to[r.start]..to[r.end]; *h = h.min(size * 4.0 / 3.0); }
+        for (r, _, h, _) in &mut self.imgs { *r = to[r.start]..to[r.end]; *h = h.min(size * 4.0 / 3.0); }
         for (r, _) in &mut self.links { *r = to[r.start]..to[r.end]; }
         self
     }
@@ -359,10 +359,10 @@ impl Text {
     }
 
     /// A custom emoji in the line: room for it ahead of an invisible mark, where `block` paints it.
-    fn image(&mut self, uri: &str, f: &TextFormat) {
+    fn image(&mut self, uri: &str, name: &str, f: &TextFormat) {
         let (start, h) = (self.job.text.len(), (f.font_id.size * 4.0 / 3.0).round());
         self.job.append(&PILL_MARK.to_string(), h, f.clone()); // its own section, as a pill's lead is
-        self.imgs.push((start..self.job.text.len(), uri.to_owned(), h));
+        self.imgs.push((start..self.job.text.len(), uri.to_owned(), h, name.to_owned()));
     }
 
     /// A quiet trailing marker that is a link, such as " (edited)" to the edit history.
@@ -417,12 +417,14 @@ impl Text {
         let at = |byte: usize| galley.pos_from_cursor(egui::text::CCursor::new(galley.text()[..byte].chars().count()));
         // Cut short, the row ends in an ellipsis: a pill wholly past it is not drawn (it would land on the ellipsis).
         let shown = if galley.elided { galley.rows.last().map_or(0, |r| r.glyphs.len().saturating_sub(1)) } else { usize::MAX };
-        for (r, uri, h) in self.imgs.iter().filter(|(r, ..)| galley.text()[..r.start].chars().count() < shown) {
+        for (r, uri, h, name) in self.imgs.iter().filter(|(r, ..)| galley.text()[..r.start].chars().count() < shown) {
             let a = at(r.start).translate(resp.rect.min.to_vec2());
             let (key, rect) = (format!("e:{uri}"), Rect::from_center_size(pos2(a.left() - h / 2.0, a.center().y), Vec2::splat(*h)));
             let still = KNOWN.with_borrow_mut(|k| k.tex.get(&key).copied().or_else(|| { k.wants.push(Want::Emote(uri.clone())); None }));
             let anim = anim_frame(ui, &key, Some(&MediaSource::Plain(uri.as_str().into())), 96, rect, false);
             if let Some(t) = anim.or(still.map(|s| s.0)) { ui.painter().image(t, still.map_or(rect, |s| fit(rect, s.1)), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE); }
+            // Pointed at, it says what it is called (as its sender had it).
+            if !name.is_empty() && ui.rect_contains_pointer(rect) { resp.clone().on_hover_text_at_pointer(name); }
         }
         if !self.pills.is_empty() {
             // ponytail: a pill that wraps across rows gets no background (its text still links).
@@ -665,7 +667,7 @@ pub(crate) fn rich(html: &str, lead: &str, size: f32, colour: Color32) -> Text {
                     // An image in the line is a custom emoji (MSC2545; the sanitiser drops the attribute that says so), at the text's size.
                     // ponytail: so is any other inline image; give those their own size if anyone sends them.
                     "img" => return match attr("src").filter(|s| s.starts_with("mxc://")) {
-                        Some(src) => w.cur.image(&src, &f),
+                        Some(src) => w.cur.image(&src, &attr("title").or_else(|| attr("alt")).unwrap_or_default(), &f),
                         None => w.text(&format!("[{}]", attr("alt").or_else(|| attr("title")).unwrap_or_else(|| "image".into())), &f),
                     },
                     _ => {}
