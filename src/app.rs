@@ -7,7 +7,7 @@ impl Maser {
         Maser {
             tx, rx, logged_in: false, restoring: data_dir().join("session.json").exists(),
             restore_room: std::fs::read_to_string(data_dir().join("last_room")).ok().and_then(|s| s.trim().parse().ok()), held: None, layout: Persisted::default(), seen: Persisted::default(), layout_dirty: None, probed: None, verified: None, verify: Verify::Idle, recovery_key: String::new(), verify_later: false, typing: vec![], typing_hole: false, marker: None, marker_done: false, uploading: None, power: None, power_asked: String::new(), trust: HashMap::new(), custom_level: None, moderate: None, verify_as: None, unverified: HashSet::new(), accounts: vec![], acting: None, adding: false, logging_out: None, rail_cache: None, files_asked: None, powers: Default::default(), panel_stack: vec![], panel_was: Panel::None, panel_back: false, hairline: 0.0, hs: std::env::var("MASER_HS").unwrap_or_default(), status: String::new(), user: String::new(), pass: String::new(),
-            rooms: vec![], selected: None, trail: (vec![], 0), items: vec![], draft: String::new(), draft_pills: vec![], drafts: HashMap::new(), compose: Compose::New, edit: None, focus_composer: false, menu: None, removing: None, history: None, search: None, source: None, spaces: vec![], space: None, space_filter: String::new(), space_open: false, room_menu: None, video: None, dialog: None, dialog_as: None, dialog_busy: false, dialog_err: None, goto: None, flash: None, can_redact: false, images: HashMap::new(), textures: HashMap::new(), lightbox: None, downloads: HashMap::new(), tiles: None, map_mem: walkers::MapMemory::default(), inject_scroll: None, pad: 0.0, icons: HashMap::new(), member_filter: String::new(), switcher: None, call: None, call_room: None, logging_in: false, row_rects: vec![], centre: Rect::NOTHING, rings: vec![], call_devices: Default::default(), call_frames: HashMap::new(), call_tex: HashMap::new(), call_tile_h: HashMap::new(), geo: None,
+            rooms: vec![], selected: None, trail: (vec![], 0), items: vec![], draft: String::new(), draft_pills: vec![], drafts: HashMap::new(), compose: Compose::New, edit: None, focus_composer: false, menu: None, removing: None, history: None, search: None, source: None, spaces: vec![], space: None, space_filter: String::new(), space_open: false, room_menu: None, video: None, dialog: None, dialog_as: None, dialog_busy: false, dialog_err: None, goto: None, flash: None, can_redact: false, images: HashMap::new(), textures: HashMap::new(), lightbox: None, downloads: HashMap::new(), menu_react: false, bar: None, inject: vec![], tiles: None, map_mem: walkers::MapMemory::default(), inject_scroll: None, pad: 0.0, icons: HashMap::new(), member_filter: String::new(), switcher: None, call: None, call_room: None, logging_in: false, row_rects: vec![], centre: Rect::NOTHING, rings: vec![], call_devices: Default::default(), call_frames: HashMap::new(), call_tex: HashMap::new(), call_tile_h: HashMap::new(), geo: None,
             topic: None, topic_open: false, panel: Panel::None, thread: None, in_thread: false, to_thread: false, dropped: None, ac_sel: 0, ac_off: None, ac_asked: None, threads: None, files: None, pending_open: None, thread_root: None, pending_goto: None, opened: false, members: vec![], shown: WINDOW, rescroll: 0, last: None, anchor: None,
             set_offset: None, last_off: 0.0, paginating: false, at_start: false, shot: None, shot_n: 0,
         }
@@ -290,6 +290,8 @@ impl Maser {
 }
 
 impl eframe::App for Maser {
+    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) { raw.events.append(&mut self.inject); }
+
     /// Leave a live call before the process goes, so the SFU session is closed and the
     /// membership left now (not at the idle timeout or the dead man's switch).
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
@@ -444,6 +446,10 @@ impl eframe::App for Maser {
                     // focus gives the composer the keyboard; paste:<text> pastes into it (a later step: it must have focus by then).
                     None if k == "focus" => self.focus_composer = true,
                     // type:<text> types into the composer (as paste, needs focus); key:<up|down|enter|esc> presses a key.
+                    // point:<x>,<y> moves the pointer there (points); press clicks where it is.
+                    // (Pointer events count only from a frame's start: they go in with the next one's input.)
+                    Some(("point", xy)) => if let Some((x, y)) = xy.split_once(',') { self.inject.push(egui::Event::PointerMoved(pos2(x.parse().unwrap_or(0.0), y.parse().unwrap_or(0.0)))); ctx.request_repaint(); },
+                    None if k == "press" => if let Some(pos) = ctx.pointer_latest_pos() { self.inject.extend([true, false].map(|pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() })); ctx.request_repaint(); },
                     Some(("type", text)) => ctx.input_mut(|i| i.events.push(egui::Event::Text(text.replace('_', " ")))),
                     Some(("key", name)) => if let Some(key) = match name { "up" => Some(egui::Key::ArrowUp), "down" => Some(egui::Key::ArrowDown), "enter" => Some(egui::Key::Enter), "esc" => Some(egui::Key::Escape), "tab" => Some(egui::Key::Tab), "left" => Some(egui::Key::ArrowLeft), "right" => Some(egui::Key::ArrowRight), "backspace" => Some(egui::Key::Backspace), _ => None } {
                         ctx.input_mut(|i| i.events.push(egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE }));

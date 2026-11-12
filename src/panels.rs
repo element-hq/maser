@@ -20,6 +20,10 @@ impl Maser {
         self.icons.entry(name).or_insert_with(|| {
             let png: &[u8] = match name {
                 "close" => include_bytes!("../assets/icons/close.png"),
+                "react" => include_bytes!("../assets/icons/reaction-add.png"),
+                "reply" => include_bytes!("../assets/icons/reply.png"),
+                "edit" => include_bytes!("../assets/icons/edit.png"),
+                "more" => include_bytes!("../assets/icons/overflow-horizontal.png"),
                 "back" => include_bytes!("../assets/icons/chevron-left.png"),
                 "members" => include_bytes!("../assets/icons/user-profile.png"),
                 "video-call" => include_bytes!("../assets/icons/video-call.png"),

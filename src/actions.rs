@@ -22,6 +22,7 @@ impl Maser {
                 ui.horizontal(|ui| for key in QUICK_REACTIONS {
                     if ui.button(Text::plain(key, 18.0, ui.visuals().text_color()).job).clicked() { self.send(Cmd::React(room.clone(), id.clone(), key.to_owned())); }
                 });
+                if self.menu_react { return; }
                 ui.separator();
                 if ui.button("Reply").clicked() { self.start_reply(&i); }
                 if !self.in_thread && ui.button("Reply in thread").clicked() { self.open_thread(id.clone()); }
