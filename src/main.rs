@@ -235,6 +235,7 @@ struct View {
     menu: Option<(String, egui::Pos2)>,
     removing: Option<String>,
     hairline: f32,
+    read_to: Option<String>,
 }
 
 /// The thread open in the right panel: its root event and its timeline's state.
@@ -485,6 +486,8 @@ enum Cmd {
     Edit(OwnedRoomId, String, String),
     /// Remove a message (timeline item id).
     Redact(OwnedRoomId, String),
+    /// The user, present, has the room's (or in a thread, the thread's) newest message before them: read receipt.
+    Seen(OwnedRoomId),
     /// Take this release: download, verify, swap the bundle, restart.
     Update(update::Update),
     /// Fetch every version of an edited message for the history modal.
@@ -747,6 +750,9 @@ struct Maser {
     inject_scroll: Option<f32>,
     /// The app settings dialog is open.
     settings: bool,
+    /// The newest message a read receipt was asked for (`mark_seen`), and when the user last did anything.
+    read_to: Option<String>,
+    last_input: f64,
     /// A newer release on offer (update.rs), the one that was declined, and the restart once one is in place.
     update: Option<update::Update>,
     update_skipped: Option<String>,
