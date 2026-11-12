@@ -784,6 +784,8 @@ struct Maser {
     /// draft) it was dismissed for, and the room whose members were asked for on its account.
     ac_sel: usize,
     ac_off: Option<usize>,
+    /// Tab was pressed on a bare word starting there: it is completed as a mention of someone (as if it began with @).
+    ac_bare: Option<usize>,
     ac_asked: Option<OwnedRoomId>,
     tiles: Option<walkers::HttpTiles>,
     /// The lightbox map's view; reset to the point when it opens.

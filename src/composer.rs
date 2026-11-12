@@ -110,11 +110,17 @@ impl Maser {
         out
     }
 
+    /// What a picked mention is in the text: its pill's label and a space; someone named first thing is addressed ("Neil: ").
+    fn mention_text(start: usize, (m, url): &(Member, String)) -> String {
+        format!("{PILL_MARK}{}{PILL_MARK}{}", m.name, if start == 0 && url.contains("/#/@") { ": " } else { " " })
+    }
+
     /// Put a picked mention in the text as a pill, in place of what was typed of it.
     fn pick_mention(ctx: &egui::Context, input: egui::Id, text: &mut String, pills: &mut Vec<(String, String)>, start: usize, cursor: usize, (m, url): &(Member, String)) {
         let label = format!("{PILL_MARK}{}{PILL_MARK}", m.name);
-        text.replace_range(start..cursor, &format!("{label} "));
-        let at = text[..start + label.len() + 1].chars().count();
+        let put = Self::mention_text(start, &(m.clone(), url.clone()));
+        text.replace_range(start..cursor, &put);
+        let at = text[..start + put.len()].chars().count();
         pills.push((label, url.clone()));
         if let Some(mut s) = TextEdit::load_state(ctx, input) {
             s.cursor.set_char_range(Some(egui::text::CCursorRange::one(egui::text::CCursor::new(at))));
@@ -126,7 +132,7 @@ impl Maser {
 
     /// A message input (the composer's, an edit's), first half: a mention being typed in it
     /// (@someone, #room) and who or what it could be. Up and Down move through them, Enter
-    /// picks, Esc puts the list away; Tab completes. Takes those keys before the input's owner
+    /// picks, Esc puts the list away; Tab completes (and on a bare word, lists people as if it began with @). Takes those keys before the input's owner
     /// (and then `mention_field`, which shows the input and the list) can.
     fn mention_keys(&mut self, ui: &mut egui::Ui, input: egui::Id, text: &mut String, pills: &mut Vec<(String, String)>, enabled: bool) -> Mentioning {
         let focused = ui.memory(|m| m.has_focus(input));
@@ -136,6 +142,11 @@ impl Maser {
         let live = enabled && (focused || (ui.memory(|m| m.focused().is_none()) && ui.ctx().data(|d| d.get_temp::<egui::Id>(owner)) == Some(input)));
         let cursor = TextEdit::load_state(ui.ctx(), input).filter(|_| live).and_then(|s| s.cursor.char_range()).map(|r| text.char_indices().nth(r.primary.index.into()).map_or(text.len(), |(b, _)| b));
         let token = cursor.and_then(|cur| mention_at(text, cur).map(|(start, sigil, q)| (start, cur, sigil, q.to_lowercase())));
+        // A bare word: Tab on it lists who it could be, as if it began with @ (for as long as the cursor stays in that word).
+        let bare = cursor.and_then(|cur| crate::text::word_at(text, cur).map(|(start, q)| (start, cur, '@', q.to_lowercase()))).filter(|_| token.is_none());
+        if live && bare.as_ref().map(|b| b.0) != self.ac_bare { self.ac_bare = None; }
+        let offer = focused && bare.is_some() && self.ac_bare.is_none();
+        let token = token.or(bare.clone().filter(|_| self.ac_bare.is_some()));
         if live && token.as_ref().map(|t| t.0) != self.ac_off { self.ac_off = None; }
         let cands = match &token { Some((_, _, sigil, q)) if self.ac_off.is_none() => self.candidates(*sigil, q), _ => vec![] };
         // Tab completes the one picked out, as its pill; Tab again (or Shift-Tab) swaps that pill for the
@@ -144,18 +155,22 @@ impl Maser {
         let cycle = ui.ctx().data(|d| d.get_temp::<(usize, String, Vec<(Member, String)>, usize)>(cyc))
             .filter(|(at, put, ..)| text.get(*at..at + put.len()) == Some(put.as_str()) && cursor == Some(at + put.len()));
         // (Tab is the input's while either is on offer, not the key that moves focus on.)
-        let tabbing = focused && (!cands.is_empty() || cycle.is_some());
+        let tabbing = focused && (!cands.is_empty() || cycle.is_some() || offer);
         let (back, tab) = if tabbing { ui.input_mut(|i| (i.consume_key(egui::Modifiers::SHIFT, egui::Key::Tab), i.consume_key(egui::Modifiers::NONE, egui::Key::Tab))) } else { (false, false) };
-        let put = |m: &Member| format!("{PILL_MARK}{}{PILL_MARK} ", m.name);
+        if tab && offer && cycle.is_none() && let Some((start, ..)) = bare {
+            (self.ac_bare, self.ac_sel, self.ac_off) = (Some(start), 0, None);
+            ui.ctx().request_repaint();
+            return Mentioning { token: None, cands: vec![], focused, tabbing };
+        }
         if (tab || back) && !cands.is_empty() && let Some((start, cur, ..)) = &token {
             let n = self.ac_sel.min(cands.len() - 1);
             Self::pick_mention(ui.ctx(), input, text, pills, *start, *cur, &cands[n]);
-            ui.ctx().data_mut(|d| d.insert_temp(cyc, (*start, put(&cands[n].0), cands.clone(), n)));
+            ui.ctx().data_mut(|d| d.insert_temp(cyc, (*start, Self::mention_text(*start, &cands[n]), cands.clone(), n)));
         } else if (tab || back) && let Some((at, was, list, n)) = cycle {
             let n = (n + if back { list.len() - 1 } else { 1 }) % list.len();
             text.replace_range(at..at + was.len(), "");
             Self::pick_mention(ui.ctx(), input, text, pills, at, at, &list[n]);
-            ui.ctx().data_mut(|d| d.insert_temp(cyc, (at, put(&list[n].0), list, n)));
+            ui.ctx().data_mut(|d| d.insert_temp(cyc, (at, Self::mention_text(at, &list[n]), list, n)));
         }
         let cands = if tab || back { vec![] } else { cands };
         if !cands.is_empty() && focused {
@@ -207,6 +222,8 @@ impl Maser {
                 job.append("", PILL_LEAD, fmt.clone());
                 job.append(label, 0.0, fmt.clone());
                 rest = &rest[i + label.len()..];
+                // (The pill's rounded end overhangs its label: what follows it directly, a colon say, clears it.)
+                if rest.starts_with(|c: char| !c.is_whitespace()) { job.append("", 6.0, fmt.clone()); }
             }
             job.append(rest, 0.0, fmt.clone());
             ui.fonts_mut(|f| f.layout_job(job))

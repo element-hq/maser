@@ -137,8 +137,17 @@ pub(crate) fn mention_at(draft: &str, cursor: usize) -> Option<(usize, char, &st
     Some((start, sigil, &before[start + 1..]))
 }
 
+/// The bare word typed up to the cursor, for Tab to complete as someone's name: where it starts and the word.
+pub(crate) fn word_at(draft: &str, cursor: usize) -> Option<(usize, &str)> {
+    let before = draft.get(..cursor)?;
+    let start = before.char_indices().rev().find(|(_, c)| c.is_whitespace() || *c == PILL_MARK).map_or(0, |(i, c)| i + c.len_utf8());
+    (start < cursor && !before[start..].starts_with(['@', '#'])).then(|| (start, &before[start..]))
+}
+
 #[test]
 fn mentions_at() {
+    assert_eq!(word_at("hi ne", 5), Some((3, "ne")));
+    assert_eq!((word_at("hi ", 3), word_at("hi @ne", 6)), (None, None));
     assert_eq!(mention_at("hi @al", 6), Some((3, '@', "al")));
     assert_eq!(mention_at("#", 1), Some((0, '#', "")));
     assert_eq!(mention_at("hi @al there", 12), None);
