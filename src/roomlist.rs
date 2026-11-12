@@ -538,6 +538,8 @@ impl Maser {
                 let (fav, low) = (r.section == Section::Fav, r.section == Section::Low);
                 if ui.button(if fav { "Remove from favourites" } else { "Favourite" }).clicked() { ask(self, RoomCmd::Tag(id.clone(), true, !fav)); }
                 if ui.button(if low { "Not low priority" } else { "Low priority" }).clicked() { ask(self, RoomCmd::Tag(id.clone(), false, !low)); }
+                let dm = r.dm.is_some();
+                if ui.button(if dm { "Move to Rooms" } else { "Move to People" }).clicked() { ask(self, RoomCmd::Direct(id.clone(), !dm)); }
                 // By what the row claims: its dot or count (messages not read, or the flag) means it can be marked read.
                 let unread = r.marked || r.unread > 0 || r.notifs > 0;
                 if ui.button(if unread { "Mark as read" } else { "Mark as unread" }).clicked() { ask(self, RoomCmd::Unread(id.clone(), !unread)); }
