@@ -671,6 +671,9 @@ struct Maser {
     draft: String,
     /// Pills in the draft: (their marked label as it sits in the text, the link).
     draft_pills: Vec<(String, String)>,
+    /// What was being written in the rooms we have left (text, pills), for when we are back.
+    // ponytail: in memory, and the room's composer only; persist (and keep threads' drafts) if losing them on quit bites.
+    drafts: HashMap<OwnedRoomId, (String, Vec<(String, String)>)>,
     compose: Compose,
     /// A sent message being rewritten where it stands in the timeline: (its id, the new text,
     /// whether its box still wants the keyboard).
