@@ -44,7 +44,8 @@ jobs:
           "$(brew --prefix openssl@3)/bin/openssl" pkeyutl -sign -rawin -inkey "$RUNNER_TEMP/update.pem" -in "maser-$MASER_VERSION.zip" | xxd -p -c 256 > sig
           # What changed: the commit subjects since the tag before this one.
           prev=$(git -C maser describe --tags --abbrev=0 "$GITHUB_REF_NAME^" 2>/dev/null || true)
-          git -C maser log --format='- %s' ${prev:+"$prev.."}"$GITHUB_REF_NAME" ${prev:+--} $([ -z "$prev" ] && echo -n -n30) > notes.md
+          if [ -n "$prev" ]; then range="$prev..$GITHUB_REF_NAME"; else range="-n30 $GITHUB_REF_NAME"; fi
+          git -C maser log --format='- %s' $range > notes.md
       - name: Publish (one commit: the newest build and the manifest the app polls)
         env:
           RELEASES_KEY: ${{ secrets.RELEASES_KEY }}
