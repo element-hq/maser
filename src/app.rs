@@ -99,7 +99,7 @@ impl Maser {
 
     pub(crate) fn account_colour(&self, user: &OwnedUserId) -> Color32 {
         let n = self.accounts.iter().position(|a| a.user == *user).unwrap_or(0);
-        c(self.layout.accounts.get(user.as_str()).map_or(SWATCHES[n % SWATCHES.len()], |a| a.0))
+        rgb(self.layout.accounts.get(user.as_str()).map_or(SWATCHES[n % SWATCHES.len()], |a| a.0))
     }
 
     pub(crate) fn account_on(&self, user: &OwnedUserId) -> bool {

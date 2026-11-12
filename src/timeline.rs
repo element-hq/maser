@@ -59,7 +59,7 @@ pub(crate) fn day_pill(ui: &mut egui::Ui, label: &str) -> Rect {
 pub(crate) fn paint_day_pill(p: &egui::Painter, band: Rect, label: &str, alpha: f32) {
     let galley = p.layout_no_wrap(label.to_owned(), FontId::new(11.0, bold_family()), c(TEXT_SECONDARY).gamma_multiply(alpha));
     let pill = Rect::from_center_size(band.center(), Vec2::new(galley.size().x + 24.0, DAY_PILL));
-    p.rect_filled(pill, DAY_PILL / 2.0, c(0x26282d).gamma_multiply(alpha)); // compound bg-subtle-secondary
+    p.rect_filled(pill, DAY_PILL / 2.0, c(SELECTED).gamma_multiply(alpha));
     p.galley(pill.center() - galley.size() / 2.0, galley, Color32::PLACEHOLDER);
 }
 

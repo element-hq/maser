@@ -475,7 +475,6 @@ impl Text {
 /// `size` scaled to sit whole in the middle of `rect`.
 pub(crate) fn fit(rect: Rect, size: Vec2) -> Rect { Rect::from_center_size(rect.center(), size * (rect.width() / size.x).min(rect.height() / size.y)) }
 
-const LINK: u32 = 0x60a5fa;
 
 /// A link by its colour; `Text::block` underlines it while it is pointed at.
 pub(crate) fn link_format(f: &TextFormat) -> TextFormat {
@@ -490,8 +489,8 @@ pub(crate) fn diff_job(old: &str, new: &str, size: f32) -> LayoutJob {
     for (op, word) in diff_words(old, new) {
         let f = match op {
             0 => base.clone(),
-            1 => TextFormat { color: c(0x4bd8a6), background: c(0x0c3b2d), ..base.clone() },
-            _ => TextFormat { color: c(0xfd7b78), strikethrough: Stroke::new(1.0, c(0xfd7b78)), ..base.clone() },
+            1 => TextFormat { color: c(cpd::TEXT_SUCCESS_PRIMARY), background: c(cpd::BG_SUCCESS_SUBTLE), ..base.clone() },
+            _ => TextFormat { color: c(CRITICAL), strikethrough: Stroke::new(1.0, c(CRITICAL)), ..base.clone() },
         };
         append(&mut job, word, &f);
         append(&mut job, " ", &base);
@@ -666,7 +665,7 @@ pub(crate) fn rich(html: &str, lead: &str, size: f32, colour: Color32) -> Text {
                     },
                     _ => {}
                 }
-                if let Some(col) = attr("data-mx-color").and_then(|s| u32::from_str_radix(s.trim_start_matches('#'), 16).ok()) { f.color = c(col); }
+                if let Some(col) = attr("data-mx-color").and_then(|s| u32::from_str_radix(s.trim_start_matches('#'), 16).ok()) { f.color = rgb(col); }
                 let (indent, bars, pre) = (w.indent, w.bars.len(), w.pre);
                 if let Some(m) = margin { w.flush(); w.gap = w.gap.max(m); }
                 match tag.as_str() {
