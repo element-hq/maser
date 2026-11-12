@@ -20,7 +20,8 @@ and Windows builds cross-compile but have never been run.
 * **Timeline**: rich text, replies, edits (with history), reactions (with an emoji picker), read
   receipts, typing notifications, threads in a side panel, pills for Matrix links.
 * **Custom emoji**: MSC2545 image packs (your own, the room's, and rooms enabled everywhere) in
-  the picker, as reactions, and in messages as `:shortcode:`.
+  the picker, as reactions, and in messages as `:shortcode:`, with an editor for your own pack
+  (Settings) and a room's (Room settings).
 * **Media**: images, files and video with upload and download progress, an in-app video player,
   static and live location sharing on a map.
 * **Composer**: Markdown, mentions and room completion, per-room drafts, attachments by picker,
@@ -98,7 +99,8 @@ snapshots and timeline diffs to it.
 
 * Only PNG and JPEG images decode (no GIF or WebP); custom emoji in those formats show as the
   server's still thumbnail.
-* The emoji picker has no skin tones or recents, and image packs cannot be edited.
+* The emoji picker has no skin tones or recents; the pack editor handles one pack per room and
+  no per-image usage.
 * Verification has no QR codes, and recovery cannot be set up from the app.
 * Calls have no screen sharing.
 * Thread lists show the first page only; no typing notifications in threads.

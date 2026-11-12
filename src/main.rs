@@ -734,6 +734,8 @@ struct Maser {
     /// The account the dialog acts as.
     dialog_as: Option<OwnedUserId>,
     dialog_err: Option<String>,
+    /// The image pack being edited (settings, room settings).
+    pack: Option<PackEdit>,
     /// The source viewer: the event and its JSON (None while loading).
     source: Option<(String, Option<String>)>,
     /// The message search, while its dialog is up.

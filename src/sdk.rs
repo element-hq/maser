@@ -172,30 +172,6 @@ impl Sdk {
             }
         });
     }
-
-    /// The MSC2545 image packs usable as emoji in `room`: the user's own, the room's, and those of the rooms they have enabled everywhere.
-    pub(crate) async fn emotes(&self, room: &matrix_sdk::ruma::RoomId) -> Packs {
-        let json = |raw: &str| serde_json::from_str::<serde_json::Value>(raw).ok();
-        let account = async |ty: &str| self.client.account().account_data_raw(ty.into()).await.ok().flatten().and_then(|r| json(r.json().get()));
-        // A room's packs (one per state key), or the one named.
-        let of = async |id: &matrix_sdk::ruma::RoomId, key: Option<&str>| -> Packs {
-            let Some(r) = self.client.get_room(id) else { return vec![] };
-            let ty = matrix_sdk::ruma::events::StateEventType::from("im.ponies.room_emotes");
-            let events = match key { Some(k) => r.get_state_event(ty, k).await.ok().flatten().into_iter().collect(), None => r.get_state_events(ty).await.unwrap_or_default() };
-            events.iter().filter_map(|e| json(match e { matrix_sdk::deserialized_responses::RawAnySyncOrStrippedState::Sync(e) => e.json().get(), matrix_sdk::deserialized_responses::RawAnySyncOrStrippedState::Stripped(e) => e.json().get() }))
-                .filter_map(|e| emote_pack(e["state_key"].as_str().filter(|k| !k.is_empty()).unwrap_or(r.name().as_deref().unwrap_or("Room emoji")), &e["content"])).collect()
-        };
-        let mut packs: Packs = account("im.ponies.user_emotes").await.and_then(|c| emote_pack("My emoji", &c)).into_iter().collect();
-        packs.extend(of(room, None).await);
-        if let Some(rooms) = account("im.ponies.emote_rooms").await && let Some(rooms) = rooms["rooms"].as_object() {
-            for (id, keys) in rooms {
-                let Ok(id) = <&matrix_sdk::ruma::RoomId>::try_from(id.as_str()) else { continue };
-                if id == room { continue; }
-                for key in keys.as_object().into_iter().flat_map(|k| k.keys()) { packs.extend(of(id, Some(key)).await); }
-            }
-        }
-        packs
-    }
 }
 
 /// An avatar thumbnail to the UI through `tx`: cropped round or, for a space (`square`, keyed
@@ -225,6 +201,30 @@ pub(crate) fn fetch_avatar(media: matrix_sdk::Media, uri: OwnedMxcUri, tx: Unbou
             let _ = tx.send((if square { format!("sq:{uri}") } else { uri.to_string() }, Arc::new(img)));
         });
     }
+}
+
+/// The MSC2545 image packs usable as emoji in `room`: the user's own, the room's, and those of the rooms they have enabled everywhere.
+pub(crate) async fn emotes(client: &Client, room: &matrix_sdk::ruma::RoomId) -> Packs {
+    let json = |raw: &str| serde_json::from_str::<serde_json::Value>(raw).ok();
+    let account = async |ty: &str| client.account().account_data_raw(ty.into()).await.ok().flatten().and_then(|r| json(r.json().get()));
+    // A room's packs (one per state key), or the one named.
+    let of = async |id: &matrix_sdk::ruma::RoomId, key: Option<&str>| -> Packs {
+        let Some(r) = client.get_room(id) else { return vec![] };
+        let ty = matrix_sdk::ruma::events::StateEventType::from("im.ponies.room_emotes");
+        let events = match key { Some(k) => r.get_state_event(ty, k).await.ok().flatten().into_iter().collect(), None => r.get_state_events(ty).await.unwrap_or_default() };
+        events.iter().filter_map(|e| json(match e { matrix_sdk::deserialized_responses::RawAnySyncOrStrippedState::Sync(e) => e.json().get(), matrix_sdk::deserialized_responses::RawAnySyncOrStrippedState::Stripped(e) => e.json().get() }))
+            .filter_map(|e| emote_pack(e["state_key"].as_str().filter(|k| !k.is_empty()).unwrap_or(r.name().as_deref().unwrap_or("Room emoji")), &e["content"])).collect()
+    };
+    let mut packs: Packs = account("im.ponies.user_emotes").await.and_then(|c| emote_pack("My emoji", &c)).into_iter().collect();
+    packs.extend(of(room, None).await);
+    if let Some(rooms) = account("im.ponies.emote_rooms").await && let Some(rooms) = rooms["rooms"].as_object() {
+        for (id, keys) in rooms {
+            let Ok(id) = <&matrix_sdk::ruma::RoomId>::try_from(id.as_str()) else { continue };
+            if id == room { continue; }
+            for key in keys.as_object().into_iter().flat_map(|k| k.keys()) { packs.extend(of(id, Some(key)).await); }
+        }
+    }
+    packs
 }
 
 impl Sdk {

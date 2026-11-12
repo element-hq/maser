@@ -56,6 +56,63 @@ fn packs_and_shortcodes() {
     assert_eq!(pill_plain(&sent), "10:30 :blob::blob: :bad\": :nope: :");
 }
 
+/// An image pack in its editor: what is loaded, as it is being changed.
+#[derive(Clone, Default)]
+pub(crate) struct PackEdit {
+    /// The room whose pack it is; None: the user's own.
+    pub(crate) room: Option<OwnedRoomId>,
+    /// The state key a room's pack is under.
+    key: String,
+    /// The pack's event content as loaded (what is not edited here is kept); None until it is.
+    content: Option<serde_json::Value>,
+    name: String,
+    /// Each image: its shortcode, and its entry in the pack.
+    pub(crate) rows: Vec<(String, serde_json::Value)>,
+    /// A room's pack: usable in every room (the account's im.ponies.emote_rooms).
+    everywhere: bool,
+    pub(crate) uploading: usize,
+    pub(crate) busy: bool,
+    pub(crate) err: Option<String>,
+}
+
+impl PackEdit {
+    pub(crate) fn load(&mut self, key: String, mut content: serde_json::Value, everywhere: bool) {
+        if !content.is_object() { content = serde_json::json!({}); }
+        self.name = content["pack"]["display_name"].as_str().unwrap_or_default().to_owned();
+        self.rows = content["images"].as_object().map(|i| i.iter().map(|(code, i)| (code.clone(), i.clone())).collect()).unwrap_or_default();
+        (self.key, self.content, self.everywhere) = (key, Some(content), everywhere);
+    }
+
+    /// The content to write, or what is wrong with it.
+    fn content(&self) -> Result<serde_json::Value, String> {
+        let mut out = self.content.clone().ok_or("Not loaded yet")?;
+        let mut images = serde_json::Map::new();
+        for (code, image) in &self.rows {
+            let code = code.trim();
+            if code.is_empty() || code.contains([':', ' ']) { return Err("A shortcode cannot be empty or have spaces or colons in it".into()); }
+            if images.insert(code.to_owned(), image.clone()).is_some() { return Err(format!("Two images are called :{code}:")); }
+        }
+        out["images"] = images.into();
+        if !out["pack"].is_object() { out["pack"] = serde_json::json!({}); }
+        match self.name.trim() { "" => { out["pack"].as_object_mut().unwrap().remove("display_name"); } name => out["pack"]["display_name"] = name.into() }
+        Ok(out)
+    }
+}
+
+#[test]
+fn pack_edits_keep_the_rest() {
+    let mut p = PackEdit::default();
+    p.load("k".into(), serde_json::json!({ "pack": { "display_name": "Old", "attribution": "me" }, "images": { "a": { "url": "mxc://x/a", "info": { "w": 1 } } } }), true);
+    p.name = " New ".into();
+    p.rows[0].0 = "b".into();
+    p.rows.push(("c".into(), serde_json::json!({ "url": "mxc://x/c" })));
+    assert_eq!(p.content().unwrap(), serde_json::json!({ "pack": { "display_name": "New", "attribution": "me" }, "images": { "b": { "url": "mxc://x/a", "info": { "w": 1 } }, "c": { "url": "mxc://x/c" } } }));
+    p.rows[1].0 = "b".into();
+    assert!(p.content().is_err());
+    p.rows[1].0 = "has space".into();
+    assert!(p.content().is_err());
+}
+
 const COLS: usize = 9;
 const CELL: f32 = 34.0;
 
@@ -138,5 +195,68 @@ impl Maser {
             }
         }
         if !open { self.emoji = None; self.emoji_q.clear(); }
+    }
+
+    /// Edit an image pack: a room's, or (None) the user's own.
+    pub(crate) fn edit_pack(&mut self, room: Option<OwnedRoomId>) {
+        self.pack = Some(PackEdit { room: room.clone(), ..Default::default() });
+        self.send(Cmd::Rooms(RoomCmd::Pack(room)));
+    }
+
+    /// The image pack editor: the pack's name and its images, each with its shortcode; more are added from files.
+    // ponytail: everything in a pack is offered as emoji and sticker alike (no per-image usage), and a room has one pack here.
+    pub(crate) fn pack_modal(&mut self, ctx: &egui::Context) {
+        let Some(mut p) = self.pack.take() else { return };
+        let (mut save, mut close) = (false, false);
+        let whose = match &p.room {
+            Some(r) => self.rooms.iter().find(|x| x.id == *r).map_or_else(|| r.to_string(), |x| x.name.clone()),
+            None => self.acting.as_ref().map_or_else(|| "Your own".to_owned(), |u| format!("Your own ({u})")),
+        };
+        let resp = egui::Modal::new(egui::Id::unique("pack")).show(ctx, |ui| {
+            ui.set_width(420.0);
+            ui.label(bold("Custom emoji").size(16.0));
+            ui.label(RichText::new(whose).color(c(TEXT_SECONDARY)));
+            ui.add_space(12.0);
+            if p.content.is_none() { ui.spinner(); return; }
+            ui.add(TextEdit::singleline(&mut p.name).margin(egui::Margin::symmetric(8, 6)).hint_text("Pack name").desired_width(f32::INFINITY));
+            ui.add_space(8.0);
+            let mut gone = None;
+            egui::ScrollArea::vertical().max_height(320.0).auto_shrink([false, true]).show(ui, |ui| for (n, (code, image)) in p.rows.iter_mut().enumerate() {
+                ui.horizontal(|ui| {
+                    let (r, _) = ui.allocate_exact_size(Vec2::splat(32.0), Sense::hover());
+                    if let Some(uri) = image["url"].as_str() { self.paint_emote(ui, r, uri); }
+                    ui.label(RichText::new(":").color(c(TEXT_SECONDARY)));
+                    ui.add(TextEdit::singleline(code).id_salt(("pack code", n)).hint_text("shortcode").desired_width(240.0));
+                    ui.label(RichText::new(":").color(c(TEXT_SECONDARY)));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| if ui.small_button("Remove").clicked() { gone = Some(n); });
+                });
+            });
+            if let Some(n) = gone { p.rows.remove(n); }
+            if p.rows.is_empty() && p.uploading == 0 { ui.label(RichText::new("No images yet.").color(c(TEXT_SECONDARY))); }
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                if ui.button("Add images…").clicked() && let Some(paths) = rfd::FileDialog::new().add_filter("Images", &["png", "jpg", "jpeg", "gif", "webp"]).pick_files() {
+                    p.uploading += paths.len();
+                    for path in paths { self.send(Cmd::Rooms(RoomCmd::PackImage(path))); }
+                }
+                if p.uploading > 0 { ui.spinner(); ui.label(RichText::new("Uploading…").color(c(TEXT_SECONDARY))); }
+            });
+            if p.room.is_some() { ui.add_space(8.0); ui.checkbox(&mut p.everywhere, "Use this pack in every room (for you)"); }
+            if let Some(e) = &p.err { ui.add_space(8.0); ui.label(RichText::new(e).color(c(CRITICAL))); }
+            ui.add_space(12.0);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ui.add_enabled(!p.busy && p.uploading == 0, egui::Button::new("Save")).clicked() { save = true; }
+                if ui.button("Cancel").clicked() { close = true; }
+                if p.busy { ui.spinner(); }
+            });
+        });
+        if save {
+            match p.content() {
+                Ok(content) => { (p.busy, p.err) = (true, None); self.send(Cmd::Rooms(RoomCmd::PackSave { room: p.room.clone(), key: p.key.clone(), content, everywhere: p.everywhere, open: self.selected.clone() })); }
+                Err(e) => p.err = Some(e),
+            }
+        }
+        // (Not put away by a stray click while there is work in it to lose.)
+        if !(close || resp.should_close() && p.content.is_none()) { self.pack = Some(p); }
     }
 }
