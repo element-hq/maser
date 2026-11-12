@@ -1,0 +1,65 @@
+# A tag v* builds the macOS bundle, signs it for the in-app updater (src/update.rs) and publishes
+# it with its manifest to the public ara4n/maser-releases (this repository stays private).
+# Secrets: DEPS_KEY (read-only deploy key of maser-deps, the sibling checkouts release.sh pushes),
+# RELEASES_KEY (write deploy key of ara4n/maser-releases), UPDATE_KEY (the ed25519 key updates are signed with).
+name: release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  macos:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: maser, fetch-depth: 0 }
+      - name: Sibling checkouts (the path dependencies, at the commits in deps.lock)
+        env:
+          DEPS_KEY: ${{ secrets.DEPS_KEY }}
+        run: |
+          echo "MASER_VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+          (umask 077; echo "$DEPS_KEY" > "$RUNNER_TEMP/deps")
+          export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/deps -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
+          while read -r dir sha; do
+            git init -q "$dir"
+            git -C "$dir" fetch -q --depth 1 git@github.com:maser-deps.git "$sha"
+            git -C "$dir" checkout -q FETCH_HEAD
+          done < maser/deps.lock
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: maser }
+      - name: Build
+        working-directory: maser
+        run: |
+          rustup update stable && rustup default stable
+          cargo build --release --locked
+          ./bundle.sh
+      - name: Package, sign, changelog
+        env:
+          UPDATE_KEY: ${{ secrets.UPDATE_KEY }}
+        run: |
+          ditto -c -k --keepParent maser/target/release/maser.app "maser-$MASER_VERSION.zip"
+          (umask 077; echo "$UPDATE_KEY" > "$RUNNER_TEMP/update.pem")
+          # (macOS's own openssl is LibreSSL: no raw ed25519 signing.)
+          "$(brew --prefix openssl@3)/bin/openssl" pkeyutl -sign -rawin -inkey "$RUNNER_TEMP/update.pem" -in "maser-$MASER_VERSION.zip" | xxd -p -c 256 > sig
+          # What changed: the commit subjects since the tag before this one.
+          prev=$(git -C maser describe --tags --abbrev=0 "$GITHUB_REF_NAME^" 2>/dev/null || true)
+          git -C maser log --format='- %s' ${prev:+"$prev.."}"$GITHUB_REF_NAME" ${prev:+--} $([ -z "$prev" ] && echo -n -n30) > notes.md
+      - name: Publish (one commit: the newest build and the manifest the app polls)
+        env:
+          RELEASES_KEY: ${{ secrets.RELEASES_KEY }}
+        run: |
+          raw=https://raw.githubusercontent.com/ara4n/maser-releases/main
+          curl -fsS "$raw/latest.json" -o old.json || echo '{"releases":[]}' > old.json
+          mkdir pub && mv "maser-$MASER_VERSION.zip" pub/
+          jq -n --arg v "$MASER_VERSION" --arg url "$raw/maser-$MASER_VERSION.zip" --arg sig "$(cat sig)" \
+            --arg notes_url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$GITHUB_REF_NAME" --rawfile notes notes.md --slurpfile old old.json \
+            '{version: $v, url: $url, sig: $sig, notes_url: $notes_url, releases: ([{version: $v, notes: $notes}] + ($old[0].releases | map(select(.version != $v))))[:50]}' > pub/latest.json
+          (umask 077; echo "$RELEASES_KEY" > "$RUNNER_TEMP/releases")
+          export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/releases -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
+          cd pub && git init -q -b main && git add . && git -c user.name=maser -c user.email=maser@users.noreply.github.com commit -qm "maser $MASER_VERSION"
+          git push -f git@github.com:ara4n/maser-releases.git main
+      - name: Release notes here (for those with access)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --notes-file notes.md "pub/maser-$MASER_VERSION.zip"
