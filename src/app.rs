@@ -450,6 +450,7 @@ impl eframe::App for Maser {
                     None if k == "appsettings" => self.settings = true,
                     Some(("list", n)) => self.layout.list = match n { "1" => ListStyle::Scrolling, "2" => ListStyle::Filtered, _ => ListStyle::Resizable },
                     Some(("pill", n)) => self.list_filter = n.parse().ok(),
+                    Some(("combined", yn)) => self.layout.combined = yn == "yes",
                     // point:<x>,<y> moves the pointer there (points); press clicks where it is.
                     // (Pointer events count only from a frame's start: they go in with the next one's input.)
                     Some(("point", xy)) => if let Some((x, y)) = xy.split_once(',') { self.inject.push(egui::Event::PointerMoved(pos2(x.parse().unwrap_or(0.0), y.parse().unwrap_or(0.0)))); ctx.request_repaint(); },
