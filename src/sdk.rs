@@ -74,6 +74,8 @@ pub(crate) struct Sdk {
     pub(crate) listed: HashMap<OwnedRoomId, (u64, u64)>,
     /// What reactions previewed in the room list were to: the target event's first line.
     pub(crate) reacted: Arc<std::sync::Mutex<HashMap<matrix_sdk::ruma::OwnedEventId, String>>>,
+    /// The display names of those the room list's previews are by, per room (None: they have none); `name_senders` fills it.
+    senders: HashMap<(OwnedRoomId, OwnedUserId), Option<String>>,
 }
 
 impl Sdk {
@@ -137,7 +139,7 @@ impl Sdk {
         } });
         let sync = SyncService::builder(client.clone()).build().await.map_err(|e| e.to_string())?;
         sync.start().await;
-        Ok(Sdk { client, sync, timelines: HashMap::new(), live: None, dir, fetched: HashSet::new(), profiled: HashSet::new(), replies_fetched: HashSet::new(), avatar_tx, ui, sas, call: None, typing: None, thread: None, thread_of: None, in_thread: false, thread_rows: Default::default(), listed: HashMap::new(), reacted: Default::default() })
+        Ok(Sdk { client, sync, timelines: HashMap::new(), live: None, dir, fetched: HashSet::new(), profiled: HashSet::new(), replies_fetched: HashSet::new(), avatar_tx, ui, sas, call: None, typing: None, thread: None, thread_of: None, in_thread: false, thread_rows: Default::default(), listed: HashMap::new(), reacted: Default::default(), senders: HashMap::new() })
     }
 
     /// Fetch + decode an avatar thumbnail once; the UI gets it through `avatar_tx`.
@@ -241,6 +243,19 @@ impl Sdk {
         Some(t)
     }
 
+    /// Look up (in the store) the display names of those the room list's previews are by, for `rooms` to use:
+    /// each once, as a preview by them first shows.
+    // ponytail: kept for the session; a name changed since shows after a restart.
+    pub(crate) async fn name_senders(&mut self) {
+        for r in self.client.joined_rooms() {
+            if let LatestEventValue::Remote(ev) = matrix_sdk::BaseRoom::latest_event(&r) && let Some(u) = ev.raw().get_field::<OwnedUserId>("sender").ok().flatten()
+                && Some(&*u) != self.client.user_id() && !self.senders.contains_key(&(r.room_id().to_owned(), u.clone()))
+                // (Someone the store does not have yet is asked after again.)
+                && let Ok(Some(m)) = r.get_member_no_sync(&u).await
+            { self.senders.insert((r.room_id().to_owned(), u), m.display_name().map(str::to_owned)); }
+        }
+    }
+
     pub(crate) fn rooms(&mut self) -> Vec<RoomSummary> {
         let me = self.client.user_id().map(|u| u.to_owned());
         let all = self.client.joined_rooms().into_iter().map(|r| (r, false)).chain(self.client.invited_rooms().into_iter().map(|r| (r, true)));
@@ -257,9 +272,9 @@ impl Sdk {
                         Some(key) => Some((" reacted ", if key.starts_with("mxc://") { "with a custom emoji".to_owned() } else { key.to_owned() })),
                         None => c.get("body")?.as_str().map(|s| (": ", clip(s, 80).to_owned())),
                     })
-                    // ponytail: the author by username; resolve display names (async) if that reads badly.
+                    // The author by display name (`name_senders` has looked it up), else by username.
                     .map(|(sep, body)| match ev.raw().get_field::<OwnedUserId>("sender").ok().flatten() {
-                        Some(u) => format!("{}{sep}{body}", if Some(&*u) == me.as_deref() { "You" } else { u.localpart() }),
+                        Some(u) => format!("{}{sep}{body}", if Some(&*u) == me.as_deref() { "You" } else { self.senders.get(&(r.room_id().to_owned(), u.clone())).and_then(|n| n.as_deref()).unwrap_or(u.localpart()) }),
                         None => body,
                     }),
                 _ => None,

@@ -723,6 +723,7 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                 let mut rooms: Vec<RoomSummary> = vec![];
                 let mut at: HashMap<OwnedRoomId, usize> = HashMap::new();
                 for (n, s) in accounts.iter_mut().enumerate().filter(|(_, s)| !off.iter().any(|u| is(s, u))) {
+                    s.name_senders().await;
                     let mut list = s.rooms();
                     s.threads(&mut list).await;
                     for r in list {
