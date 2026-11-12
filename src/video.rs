@@ -539,13 +539,13 @@ impl Maser {
             };
             toggle |= button(ui, bar.left() + 22.0, "play", icons[if playing { 1 } else { 0 }]);
             if button(ui, bar.right() - 22.0, "mute", icons[if v.muted { 3 } else { 2 }]) { v.muted = !v.muted; p.set_muted(v.muted); }
-            // The position is right-aligned in a slot as wide as the duration, so "/ duration" stays put as it ticks.
+            // The position is left-aligned in a slot as wide as the duration: its start and "/ duration" both stay put as it ticks.
             let [now, total] = [mmss(pos), format!(" / {}", mmss(dur))].map(|s| paint.layout_no_wrap(s, FontId::proportional(12.0), Color32::WHITE));
             // (As wide as the duration could be in the widest digit: digits are not all one width in this font.)
             let slot = ('0'..='9').map(|d| paint.layout_no_wrap(mmss(dur.max(pos)).chars().map(|ch| if ch.is_ascii_digit() { d } else { ch }).collect(), FontId::proportional(12.0), Color32::WHITE).size().x).fold(0.0, f32::max);
             let (x, y) = (bar.left() + 44.0, bar.center().y - now.size().y / 2.0);
             let track = Rect::from_min_max(pos2(x + slot + total.size().x + 12.0, bar.center().y - 2.0), pos2(bar.right() - 44.0, bar.center().y + 2.0));
-            paint.galley(pos2(x + slot - now.size().x, y), now, Color32::PLACEHOLDER);
+            paint.galley(pos2(x, y), now, Color32::PLACEHOLDER);
             paint.galley(pos2(x + slot, y), total, Color32::PLACEHOLDER);
             if track.width() > 20.0 {
                 let at = track.left() + track.width() * if dur > 0.0 { (pos / dur).clamp(0.0, 1.0) as f32 } else { 0.0 };
