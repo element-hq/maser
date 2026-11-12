@@ -67,7 +67,7 @@ pub(crate) fn human_size(bytes: u64) -> String {
 /// rounded corners (the bar sits within its 1 px border and follows them); 0 for an image.
 pub(crate) fn progress(ui: &egui::Ui, rect: Rect, radius: f32, frac: f32) {
     let rect = if radius > 0.0 { rect.shrink(1.0) } else { rect };
-    let done = Rect::from_min_max(pos2(rect.left(), rect.bottom() - 2.0), pos2(rect.left() + rect.width() * frac.clamp(0.0, 1.0), rect.bottom()));
+    let done = Rect::from_min_max(pos2(rect.left(), rect.bottom() - SPACE_0_5X), pos2(rect.left() + rect.width() * frac.clamp(0.0, 1.0), rect.bottom()));
     ui.painter().with_clip_rect(done.intersect(ui.clip_rect())).rect_filled(rect, (radius - 1.0).max(0.0), c(ACCENT));
 }
 
@@ -129,7 +129,7 @@ pub(crate) fn pin(p: &egui::Painter, at: egui::Pos2, live: Option<bool>) {
 /// OSM's attribution, bottom-right of a map.
 pub(crate) fn credit(p: &egui::Painter, rect: Rect) {
     let galley = p.layout_no_wrap("© OpenStreetMap".to_owned(), FontId::proportional(9.0), Color32::from_gray(60));
-    let r = Rect::from_min_max(rect.right_bottom() - galley.size() - Vec2::new(6.0, 2.0), rect.right_bottom());
+    let r = Rect::from_min_max(rect.right_bottom() - galley.size() - Vec2::new(SPACE_1_5X, SPACE_0_5X), rect.right_bottom());
     p.rect_filled(r, 0.0, Color32::from_white_alpha(200));
     p.galley(r.min + Vec2::new(3.0, 1.0), galley, Color32::PLACEHOLDER);
 }
@@ -166,7 +166,7 @@ impl Maser {
         let tex = self.tex(ctx, &format!("u:{}", path.display()));
         let (mut send, mut cancel) = (false, false);
         let resp = egui::Modal::new(egui::Id::unique("upload")).show(ctx, |ui| {
-            let max = Vec2::new(800.0, 600.0).min(ctx.content_rect().size() - Vec2::new(64.0, 180.0));
+            let max = Vec2::new(800.0, 600.0).min(ctx.content_rect().size() - Vec2::new(SPACE_16X, 180.0));
             match tex {
                 Some((t, size)) => {
                     // At its pixel size at most (as the timeline will show it), never scaled up.
@@ -176,13 +176,13 @@ impl Maser {
                 }
                 None => { ui.set_width(320.0); ui.label(bold(&name).size(16.0)); }
             }
-            ui.add_space(8.0);
-            let edit = ui.add(TextEdit::singleline(&mut caption).margin(egui::Margin::symmetric(8, 6)).hint_text(format!("Caption for {name}…")).desired_width(f32::INFINITY));
+            ui.add_space(SPACE_2X);
+            let edit = ui.add(TextEdit::singleline(&mut caption).margin(FIELD).hint_text(format!("Caption for {name}…")).desired_width(f32::INFINITY));
             // The caption has the keyboard from the start (whatever had it before), and Enter in it sends.
             let fresh = egui::Id::unique("upload focused");
             if !ui.ctx().data(|d| d.get_temp::<bool>(fresh).unwrap_or(false)) { ui.ctx().data_mut(|d| d.insert_temp(fresh, true)); edit.request_focus(); }
             send |= (edit.has_focus() || edit.lost_focus()) && ui.input(|i| i.key_pressed(egui::Key::Enter));
-            ui.add_space(12.0);
+            ui.add_space(SPACE_3X);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 send |= ui.add(egui::Button::new(RichText::new("Send").color(Color32::WHITE)).fill(c(ACCENT))).clicked();
                 cancel |= ui.button("Cancel").clicked();
@@ -277,9 +277,9 @@ impl Maser {
         }
         if gif && anim.is_none() {
             let g = ui.painter().layout_no_wrap("GIF".to_owned(), FontId::new(11.0, bold_family()), Color32::WHITE);
-            let tag = Rect::from_min_size(rect.left_bottom() + Vec2::new(8.0, -8.0 - g.size().y - 4.0), g.size() + Vec2::new(10.0, 4.0));
+            let tag = Rect::from_min_size(rect.left_bottom() + Vec2::new(8.0, -8.0 - g.size().y - SPACE_1X), g.size() + Vec2::new(10.0, SPACE_1X));
             ui.painter().rect_filled(tag, 4.0, Color32::from_black_alpha(160));
-            ui.painter().galley(tag.min + Vec2::new(5.0, 2.0), g, Color32::PLACEHOLDER);
+            ui.painter().galley(tag.min + Vec2::new(5.0, SPACE_0_5X), g, Color32::PLACEHOLDER);
         }
         let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
         // The video playing here takes over its thumbnail (and its clicks).
@@ -289,7 +289,7 @@ impl Maser {
         if m.video && ui.rect_contains_pointer(rect) {
             let play = self.icon(ui.ctx(), "play");
             ui.painter().circle_filled(rect.center(), 24.0, Color32::from_black_alpha(160));
-            egui::Image::from_texture((play, Vec2::splat(48.0))).paint_at(ui, Rect::from_center_size(rect.center(), Vec2::splat(28.0)));
+            egui::Image::from_texture((play, Vec2::splat(SPACE_12X))).paint_at(ui, Rect::from_center_size(rect.center(), Vec2::splat(SPACE_7X)));
         }
         if resp.clicked() {
             if m.video { self.play_video(m, false); } else { self.open_lightbox(&m.key, m.source.clone(), (m.w, m.h)); }
@@ -304,19 +304,19 @@ impl Maser {
         let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width().min(360.0), 56.0), Sense::click());
         ui.painter().rect(rect, 8.0, c(if resp.hovered() { SELECTED } else { BG_SUBTLE }), Stroke::new(1.0, c(BORDER)), egui::StrokeKind::Inside);
         let icon = self.icon(ui.ctx(), "document");
-        let badge = pos2(rect.left() + 28.0, rect.center().y);
+        let badge = pos2(rect.left() + SPACE_7X, rect.center().y);
         ui.painter().circle_filled(badge, 18.0, c(BORDER));
-        egui::Image::from_texture((icon, Vec2::splat(48.0))).tint(c(TEXT_PRIMARY)).paint_at(ui, Rect::from_center_size(badge, Vec2::splat(20.0)));
+        egui::Image::from_texture((icon, Vec2::splat(SPACE_12X))).tint(c(TEXT_PRIMARY)).paint_at(ui, Rect::from_center_size(badge, Vec2::splat(SPACE_5X)));
         // Name over "TYPE · size", truncated to the space left of the download button.
         let kind = std::path::Path::new(&m.name).extension().and_then(|e| e.to_str()).map(str::to_uppercase)
             .or_else(|| Some(m.mime.clone()).filter(|s| !s.is_empty())).unwrap_or_else(|| "File".to_owned());
         let detail = if m.size > 0 { format!("{kind} · {}", human_size(m.size)) } else { kind };
-        let text = Rect::from_min_max(pos2(rect.left() + 56.0, rect.top() + 9.0), pos2(rect.right() - 48.0, rect.bottom() - 9.0));
+        let text = Rect::from_min_max(pos2(rect.left() + SPACE_14X, rect.top() + 9.0), pos2(rect.right() - SPACE_12X, rect.bottom() - 9.0));
         let mut col = ui.new_child(egui::UiBuilder::new().max_rect(text).layout(Layout::top_down(Align::Min)));
-        col.spacing_mut().item_spacing.y = 2.0;
+        col.spacing_mut().item_spacing.y = SPACE_0_5X;
         col.add(Label::new(RichText::new(&m.name).size(14.0)).truncate().selectable(false));
         col.add(Label::new(RichText::new(detail).size(12.0).color(c(TEXT_SECONDARY))).truncate().selectable(false));
-        let mut right = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_center_size(pos2(rect.right() - 26.0, rect.center().y), Vec2::splat(32.0))));
+        let mut right = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_center_size(pos2(rect.right() - 26.0, rect.center().y), Vec2::splat(SPACE_8X))));
         if self.icon_button(&mut right, "download").on_hover_text("Download").clicked() { self.download(m); }
         else if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() { self.send(Cmd::OpenExternal(m.source.clone(), m.name.clone())); }
         if let Some(&p) = self.downloads.get(&m.key) { progress(ui, rect, 8.0, p); }
@@ -339,9 +339,9 @@ impl Maser {
                 if let Some(live) = l.live {
                     let (text, fill) = if live { ("LIVE", c(ACCENT)) } else { ("ENDED", c(TEXT_SECONDARY)) };
                     let galley = p.layout_no_wrap(text.to_owned(), FontId::new(10.0, bold_family()), Color32::WHITE);
-                    let b = Rect::from_min_size(r.rect.min + Vec2::splat(8.0), galley.size() + Vec2::new(10.0, 4.0));
+                    let b = Rect::from_min_size(r.rect.min + Vec2::splat(SPACE_2X), galley.size() + Vec2::new(10.0, SPACE_1X));
                     p.rect_filled(b, 4.0, fill);
-                    p.galley(b.min + Vec2::new(5.0, 2.0), galley, Color32::PLACEHOLDER);
+                    p.galley(b.min + Vec2::new(5.0, SPACE_0_5X), galley, Color32::PLACEHOLDER);
                 }
                 if r.hovered() { ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
                 r.clicked()
@@ -380,8 +380,8 @@ impl Maser {
             let (rect, resp) = ui.allocate_exact_size(screen.size(), Sense::click_and_drag());
             ui.painter().rect_filled(rect, 0.0, Color32::from_black_alpha(235));
             let mut zoomed = false;
-            let inner = rect.shrink(24.0);
-            let inner = if pick { Rect::from_min_max(inner.min, pos2(inner.max.x, inner.max.y - 56.0)) } else { inner };
+            let inner = rect.shrink(SPACE_6X);
+            let inner = if pick { Rect::from_min_max(inner.min, pos2(inner.max.x, inner.max.y - SPACE_14X)) } else { inner };
             if let Some((t, size)) = tex {
                 let s = (inner.width() / size.x).min(inner.height() / size.y).min(1.0); // never beyond natural size (one image pixel per point, as browsers do)
                 // Zoom (times the fitted size) and pan, per image: a click on it zooms in to its pixels (twice, for a
@@ -418,16 +418,16 @@ impl Maser {
                     });
                 });
                 if pick {
-                    let b = ui.put(Rect::from_center_size(pos2(inner.center().x, inner.max.y + 28.0), Vec2::new(180.0, 32.0)), egui::Button::new(RichText::new("Share this location").color(Color32::WHITE)).fill(c(ACCENT)));
+                    let b = ui.put(Rect::from_center_size(pos2(inner.center().x, inner.max.y + SPACE_7X), Vec2::new(180.0, SPACE_8X)), egui::Button::new(RichText::new("Share this location").color(Color32::WHITE)).fill(c(ACCENT)));
                     if b.clicked() && let Some(id) = self.selected.clone() {
                         let at = self.map_mem.detached().unwrap_or(pos);
                         self.within(self.to_thread, |m| m.send(Cmd::Location(id, at.y(), at.x())));
                         self.lightbox = None;
                     }
                 }
-            } else if matches!(lb, Lightbox::Image(..)) && full.is_none() { ui.put(egui::Rect::from_center_size(inner.center(), Vec2::splat(32.0)), egui::Spinner::new()); }
+            } else if matches!(lb, Lightbox::Image(..)) && full.is_none() { ui.put(egui::Rect::from_center_size(inner.center(), Vec2::splat(SPACE_8X)), egui::Spinner::new()); }
             // Close, in the corner (a map takes every click on it, so clicking away is not enough).
-            let close = ui.scope_builder(egui::UiBuilder::new().max_rect(Rect::from_min_size(rect.right_top() + Vec2::new(-44.0, 12.0), Vec2::splat(32.0))), |ui| self.icon_button(ui, "close").on_hover_text("Close (Esc)").clicked()).inner;
+            let close = ui.scope_builder(egui::UiBuilder::new().max_rect(Rect::from_min_size(rect.right_top() + Vec2::new(-44.0, SPACE_3X), Vec2::splat(SPACE_8X))), |ui| self.icon_button(ui, "close").on_hover_text("Close (Esc)").clicked()).inner;
             close || (resp.clicked() && !zoomed)
         }).inner;
         if clicked || ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
@@ -493,7 +493,7 @@ impl Maser {
         // On a disc of the background, so it reads over whatever it overlaps.
         ui.painter().circle_filled(at, size / 2.0 + 1.0, ui.visuals().panel_fill);
         let rect = Rect::from_center_size(at, Vec2::splat(size));
-        egui::Image::from_texture((icon, Vec2::splat(48.0))).tint(c(colour)).paint_at(ui, rect);
+        egui::Image::from_texture((icon, Vec2::splat(SPACE_12X))).tint(c(colour)).paint_at(ui, rect);
         let (room, n) = (id.starts_with('!'), t.unverified.len());
         ui.interact(rect, ui.id().with(("trust", id)), Sense::hover()).on_hover_text(match (room, n) {
             (true, 0) => "Everyone in this room is verified".to_owned(),

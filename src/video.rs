@@ -547,7 +547,7 @@ impl Maser {
     pub(crate) fn video_view(&mut self, ui: &mut egui::Ui, rect: Rect, resp: &egui::Response) {
         let icons = ["play", "pause", "volume-on", "volume-off"].map(|n| self.icon(ui.ctx(), n));
         let Some(v) = self.video.as_mut() else { return };
-        let Some(p) = &v.player else { ui.put(Rect::from_center_size(rect.center(), Vec2::splat(32.0)), egui::Spinner::new()); return };
+        let Some(p) = &v.player else { ui.put(Rect::from_center_size(rect.center(), Vec2::splat(SPACE_8X)), egui::Spinner::new()); return };
         if let Some(img) = p.frame() {
             match &mut v.tex { Some(t) => t.set(img, egui::TextureOptions::LINEAR), None => v.tex = Some(ui.ctx().load_texture("video", img, egui::TextureOptions::LINEAR)) }
         }
@@ -564,12 +564,12 @@ impl Maser {
         if playing || poked { ui.ctx().request_repaint(); } else if v.tex.is_none() { ui.ctx().request_repaint_after(Duration::from_millis(50)); }
         let mut toggle = resp.clicked();
         if ui.rect_contains_pointer(rect) {
-            let bar = Rect::from_min_max(pos2(rect.left(), rect.bottom() - 36.0), rect.max);
+            let bar = Rect::from_min_max(pos2(rect.left(), rect.bottom() - SPACE_9X), rect.max);
             paint.rect_filled(bar, 0.0, Color32::from_black_alpha(160));
             let button = |ui: &mut egui::Ui, x: f32, name: &str, icon: egui::TextureId| {
-                let r = Rect::from_center_size(pos2(x, bar.center().y), Vec2::splat(28.0));
+                let r = Rect::from_center_size(pos2(x, bar.center().y), Vec2::splat(SPACE_7X));
                 let b = ui.interact(r, egui::Id::unique(("video", name)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
-                egui::Image::from_texture((icon, Vec2::splat(48.0))).tint(if b.hovered() { Color32::WHITE } else { Color32::from_white_alpha(200) }).paint_at(ui, Rect::from_center_size(r.center(), Vec2::splat(20.0)));
+                egui::Image::from_texture((icon, Vec2::splat(SPACE_12X))).tint(if b.hovered() { Color32::WHITE } else { Color32::from_white_alpha(200) }).paint_at(ui, Rect::from_center_size(r.center(), Vec2::splat(SPACE_5X)));
                 b.clicked()
             };
             toggle |= button(ui, bar.left() + 22.0, "play", icons[if playing { 1 } else { 0 }]);
@@ -578,15 +578,15 @@ impl Maser {
             let [now, total] = [mmss(pos), format!(" / {}", mmss(dur))].map(|s| paint.layout_no_wrap(s, FontId::proportional(12.0), Color32::WHITE));
             // (As wide as the duration could be in the widest digit: digits are not all one width in this font.)
             let slot = ('0'..='9').map(|d| paint.layout_no_wrap(mmss(dur.max(pos)).chars().map(|ch| if ch.is_ascii_digit() { d } else { ch }).collect(), FontId::proportional(12.0), Color32::WHITE).size().x).fold(0.0, f32::max);
-            let (x, y) = (bar.left() + 44.0, bar.center().y - now.size().y / 2.0);
-            let track = Rect::from_min_max(pos2(x + slot + total.size().x + 12.0, bar.center().y - 2.0), pos2(bar.right() - 44.0, bar.center().y + 2.0));
+            let (x, y) = (bar.left() + SPACE_11X, bar.center().y - now.size().y / 2.0);
+            let track = Rect::from_min_max(pos2(x + slot + total.size().x + SPACE_3X, bar.center().y - SPACE_0_5X), pos2(bar.right() - SPACE_11X, bar.center().y + SPACE_0_5X));
             paint.galley(pos2(x, y), now, Color32::PLACEHOLDER);
             paint.galley(pos2(x + slot, y), total, Color32::PLACEHOLDER);
             if track.width() > 20.0 {
                 let at = track.left() + track.width() * if dur > 0.0 { (pos / dur).clamp(0.0, 1.0) as f32 } else { 0.0 };
                 paint.rect_filled(track, 2.0, Color32::from_white_alpha(70));
                 paint.rect_filled(track.with_max_x(at), 2.0, c(ACCENT));
-                let seek = ui.interact(track.expand2(Vec2::new(6.0, 12.0)), egui::Id::unique(("video", "seek")), Sense::click_and_drag()).on_hover_cursor(egui::CursorIcon::PointingHand);
+                let seek = ui.interact(track.expand2(Vec2::new(SPACE_1_5X, SPACE_3X)), egui::Id::unique(("video", "seek")), Sense::click_and_drag()).on_hover_cursor(egui::CursorIcon::PointingHand);
                 paint.circle_filled(pos2(at, track.center().y), if seek.has_focus() { 8.0 } else { 6.0 }, Color32::WHITE);
                 if (seek.is_pointer_button_down_on() || seek.dragged()) && dur > 0.0 && let Some(pt) = seek.interact_pointer_pos() {
                     seek.request_focus();

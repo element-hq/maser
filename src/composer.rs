@@ -49,7 +49,7 @@ impl Maser {
         let fmt = TextFormat { font_id: FontId::proportional(BODY), color: ui.visuals().text_color(), line_height: Some(crate::timeline::LINE), ..Default::default() };
         let width = ui.available_width();
         let out = self.mention_field(ui, input, &mut text, &mut pills, &m, fmt, true, |t| t.frame(egui::Frame::NONE).margin(egui::Margin::ZERO).desired_width(width));
-        let around = out.response.rect.expand2(Vec2::new(8.0, 3.0));
+        let around = out.response.rect.expand2(Vec2::new(SPACE_2X, 3.0));
         ui.painter().set(bg, egui::Shape::Vec(vec![egui::Shape::rect_filled(around, 6.0, ui.visuals().extreme_bg_color), egui::Shape::rect_stroke(around, 6.0, ui.visuals().selection.stroke, egui::StrokeKind::Inside)]));
         let end = egui::text::CCursor::new(text.chars().count());
         if focus {
@@ -307,7 +307,7 @@ impl Maser {
         // The mention list, growing up from the input's top edge.
         if !m.cands.is_empty() {
             let mut clicked = None;
-            egui::Area::new(input.with("mentions")).order(egui::Order::Foreground).pivot(egui::Align2::LEFT_BOTTOM).fixed_pos(edit.rect.left_top() - Vec2::new(0.0, 6.0)).show(ui.ctx(), |ui| {
+            egui::Area::new(input.with("mentions")).order(egui::Order::Foreground).pivot(egui::Align2::LEFT_BOTTOM).fixed_pos(edit.rect.left_top() - Vec2::new(0.0, SPACE_1_5X)).show(ui.ctx(), |ui| {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
                     ui.set_width(edit.rect.width().min(360.0));
                     for (n, (c_, url)) in m.cands.iter().enumerate() {
@@ -319,7 +319,7 @@ impl Maser {
                                 ui.add(Label::new(RichText::new(&c_.name)).selectable(false));
                                 ui.add(Label::new(RichText::new(&c_.id).size(11.0).color(c(TEXT_SECONDARY))).truncate().selectable(false));
                             } else if c_.id.starts_with("mxc://") {
-                                let (r, _) = ui.allocate_exact_size(Vec2::splat(24.0), Sense::hover());
+                                let (r, _) = ui.allocate_exact_size(Vec2::splat(SPACE_6X), Sense::hover());
                                 self.paint_emote(ui, r, &c_.id);
                                 ui.add(Label::new(RichText::new(&c_.name)).selectable(false));
                             } else {
@@ -327,7 +327,7 @@ impl Maser {
                                 ui.add(Label::new(RichText::new(&c_.id)).selectable(false));
                             }
                         })).response;
-                        if n == self.ac_sel || row.hovered() { ui.painter().set(bg, egui::Shape::rect_filled(row.rect.expand(2.0), 4.0, if n == self.ac_sel { c(SELECTED) } else { veil(8) })); }
+                        if n == self.ac_sel || row.hovered() { ui.painter().set(bg, egui::Shape::rect_filled(row.rect.expand(SPACE_0_5X), 4.0, if n == self.ac_sel { c(SELECTED) } else { veil(8) })); }
                         if row.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() { clicked = Some(n); }
                     }
                 });
@@ -343,7 +343,7 @@ impl Maser {
         // what is typed, in the timeline's font, starts where the timeline's text does.
         let inset = (gap - ui.spacing().item_spacing.x).min(8.0);
         egui::Panel::bottom(if self.in_thread { "thread composer" } else { "composer" }).show(ui, |ui| {
-            ui.add_space(6.0);
+            ui.add_space(SPACE_1_5X);
             // What the message is attached to, above the input.
             let context = match &self.compose {
                 Compose::New => None,
@@ -351,7 +351,7 @@ impl Maser {
             };
             if let Some((title, quote, media)) = context {
                 let row = ui.horizontal(|ui| {
-                    ui.add_space(10.0);
+                    ui.add_space(SPACE_3X);
                     ui.add(Label::new(bold(title).size(12.0).color(c(TEXT_SECONDARY))).selectable(false));
                     // An image or video as its thumbnail (once that is here: it is, for one on screen), else its first line.
                     match media.filter(|m| self.tex(ui.ctx(), &format!("t:{}", m.key)).is_some()) {
@@ -360,7 +360,7 @@ impl Maser {
                     }
                 }).response.rect;
                 ui.painter().rect_filled(Rect::from_min_size(row.left_top(), Vec2::new(2.0, row.height())), 1.0, c(ACCENT));
-                ui.add_space(4.0);
+                ui.add_space(SPACE_1X);
             }
             ui.horizontal(|ui| ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let enabled = self.selected.is_some();
@@ -401,7 +401,7 @@ impl Maser {
                 let top: bool = ui.ctx().data(|d| d.get_temp(input)).unwrap_or(true);
                 if m.focused && m.cands.is_empty() && top && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp)) { self.edit_step(-1); }
                 let width = ui.available_width() - indent - AVATAR - gap + inset;
-                let out = self.mention_field(ui, input, &mut draft, &mut pills, &m, fmt, false, |t| t.font(FontId::proportional(BODY)).margin(egui::Margin::symmetric(8, 6)).hint_text(hint).desired_width(width).interactive(enabled));
+                let out = self.mention_field(ui, input, &mut draft, &mut pills, &m, fmt, false, |t| t.font(FontId::proportional(BODY)).margin(FIELD).hint_text(hint).desired_width(width).interactive(enabled));
                 (self.draft, self.draft_pills) = (draft, pills);
                 let on_top = out.cursor_range.is_none_or(|r| out.galley.layout_from_cursor(r.primary).row == 0);
                 ui.ctx().data_mut(|d| d.insert_temp(input, on_top));
@@ -415,7 +415,7 @@ impl Maser {
                     // The line and avatar are who is talking; with more of our accounts in the room, the avatar picks another.
                     self.account_line(ui, Rect::from_min_size(pos2(ui.clip_rect().left(), resp.rect.top()), Vec2::new(3.0, AVATAR)), std::slice::from_ref(&a.user)); // against the panel's edge
                     // Whether the room is to be trusted: green with everyone in it verified, red with an unverified device about.
-                    if let Some(id) = self.selected.clone() { self.trust_mark(ui, id.as_str(), resp.rect.right_bottom() - Vec2::splat(4.0), 14.0); }
+                    if let Some(id) = self.selected.clone() { self.trust_mark(ui, id.as_str(), resp.rect.right_bottom() - Vec2::splat(SPACE_1X), 14.0); }
                     if who.len() > 1 {
                         egui::Popup::menu(&resp.on_hover_cursor(egui::CursorIcon::PointingHand)).show(|ui| for u in &who {
                             if ui.selectable_label(*u == a.user, format!("Talk as {u}")).clicked() { self.act_as(u.clone()); ui.close(); }
@@ -427,7 +427,7 @@ impl Maser {
                 if edit.changed() && let Some(room) = self.selected.clone() { self.send(Cmd::Typing(room, !self.draft.is_empty())); }
                 if send { self.send_draft(); }
             }));
-            ui.add_space(6.0);
+            ui.add_space(SPACE_1_5X);
         });
     }
 }

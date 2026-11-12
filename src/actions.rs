@@ -54,12 +54,12 @@ impl Maser {
             ui.set_width(560.0);
             ui.label(bold("Event source").size(18.0));
             ui.label(RichText::new(&id).size(12.0).color(c(TEXT_SECONDARY)));
-            ui.add_space(8.0);
+            ui.add_space(SPACE_2X);
             match &json {
                 None => { ui.spinner(); }
                 Some(j) => { egui::ScrollArea::vertical().max_height(420.0).auto_shrink([false, true]).show(ui, |ui| ui.add(Label::new(RichText::new(j).monospace().size(12.0)).wrap())); }
             }
-            ui.add_space(8.0);
+            ui.add_space(SPACE_2X);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if ui.button("Close").clicked() { close = true; }
                 if let Some(j) = &json && ui.button("Copy").clicked() { ui.ctx().copy_text(j.clone()); }
@@ -81,35 +81,35 @@ impl Maser {
         let resp = egui::Modal::new(egui::Id::unique("settings")).show(ctx, |ui| {
             ui.set_width(380.0);
             ui.label(bold("Settings").size(16.0));
-            ui.add_space(12.0);
+            ui.add_space(SPACE_3X);
             ui.label(RichText::new("Theme").color(c(TEXT_SECONDARY)));
             let mut light = self.layout.light;
             ui.horizontal(|ui| { ui.radio_value(&mut light, false, "Dark"); ui.radio_value(&mut light, true, "Light"); });
             if light != self.layout.light { self.layout.light = light; apply_theme(ui.ctx(), light); }
-            ui.add_space(4.0);
+            ui.add_space(SPACE_1X);
             ui.checkbox(&mut self.layout.autoplay, "Always play animated images (otherwise while pointed at)");
-            ui.add_space(12.0);
+            ui.add_space(SPACE_3X);
             ui.label(RichText::new("Room list").color(c(TEXT_SECONDARY)));
             for (style, label) in [(ListStyle::Resizable, "One list, with sections that resize"), (ListStyle::Scrolling, "Sections that each scroll, with lines between them"), (ListStyle::Whole, "One list, with whole sections")] {
                 ui.radio_value(&mut self.layout.list, style, label);
             }
-            ui.add_space(4.0);
+            ui.add_space(SPACE_1X);
             ui.checkbox(&mut self.layout.pills, "Filter pills (Unread, People, Rooms, Mentions)");
             ui.checkbox(&mut self.layout.combined, "People and rooms in one section");
-            ui.add_space(12.0);
+            ui.add_space(SPACE_3X);
             ui.label(RichText::new("Calls").color(c(TEXT_SECONDARY)));
             ui.horizontal(|ui| {
                 ui.label("SFU");
                 ui.add(egui::TextEdit::singleline(&mut self.layout.sfu).hint_text(crate::rtc::SFU).desired_width(f32::INFINITY))
                     .on_hover_text("The csfu server your side of a call publishes on (host:port). Used from the next call.");
             });
-            ui.add_space(12.0);
+            ui.add_space(SPACE_3X);
             ui.label(RichText::new("Custom emoji").color(c(TEXT_SECONDARY)));
             ui.horizontal(|ui| {
                 if ui.button("Edit my emoji…").clicked() { pack = true; }
                 ui.label(RichText::new("A room's are in its settings").color(c(TEXT_SECONDARY)));
             });
-            ui.add_space(12.0);
+            ui.add_space(SPACE_3X);
             ui.label(RichText::new(format!("maser {}", crate::update::VERSION)).color(c(TEXT_SECONDARY)));
             // (Builds that update themselves: releases, run from the app bundle.)
             if crate::update::source().is_some() {
@@ -119,7 +119,7 @@ impl Maser {
                     ui.label(RichText::new(&self.update_status).color(c(TEXT_SECONDARY)));
                 });
             }
-            ui.add_space(12.0);
+            ui.add_space(SPACE_3X);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| if ui.button("Close").clicked() { close = true; });
         });
         if pack { self.settings = false; self.edit_pack(None); }
@@ -133,9 +133,9 @@ impl Maser {
         let resp = egui::Modal::new(egui::Id::unique("remove")).show(ctx, |ui| {
             ui.set_width(300.0);
             ui.label(bold("Remove this message?").size(16.0));
-            ui.add_space(4.0);
+            ui.add_space(SPACE_1X);
             ui.label(RichText::new("It is removed for everyone, and this cannot be undone.").color(c(TEXT_SECONDARY)));
-            ui.add_space(12.0);
+            ui.add_space(SPACE_3X);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let remove = ui.button(RichText::new("Remove").color(c(CRITICAL)));
                 let cancel = ui.button("Cancel");
@@ -156,12 +156,12 @@ impl Maser {
         let resp = egui::Modal::new(egui::Id::unique("moderate")).show(ctx, |ui| {
             ui.set_width(340.0);
             ui.label(bold(format!("{} {user}?", if ban { "Ban" } else { "Remove" })).size(16.0));
-            ui.add_space(4.0);
+            ui.add_space(SPACE_1X);
             ui.label(RichText::new(if ban { "They are removed from the room and cannot come back until unbanned." } else { "They are removed from the room, and can rejoin if it lets them." }).color(c(TEXT_SECONDARY)));
-            ui.add_space(8.0);
-            let edit = ui.add(TextEdit::singleline(&mut reason).margin(egui::Margin::symmetric(8, 6)).hint_text("Reason (optional)").desired_width(f32::INFINITY));
+            ui.add_space(SPACE_2X);
+            let edit = ui.add(TextEdit::singleline(&mut reason).margin(FIELD).hint_text("Reason (optional)").desired_width(f32::INFINITY));
             if ui.ctx().memory(|m| m.focused().is_none()) { edit.request_focus(); }
-            ui.add_space(12.0);
+            ui.add_space(SPACE_3X);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if ui.button(RichText::new(if ban { "Ban" } else { "Remove" }).color(c(CRITICAL))).clicked() { choice = Some(true); }
                 if ui.button("Cancel").clicked() { choice = Some(false); }
@@ -177,7 +177,7 @@ impl Maser {
         let resp = egui::Modal::new(egui::Id::unique("history")).show(ctx, |ui| {
             ui.set_width(460.0);
             ui.label(bold("Message edits").size(18.0));
-            ui.add_space(10.0);
+            ui.add_space(SPACE_3X);
             match &versions {
                 None => { ui.spinner(); }
                 Some(v) if v.len() < 2 => { ui.label(RichText::new("No earlier versions were found.").color(c(TEXT_SECONDARY))); }
@@ -187,10 +187,10 @@ impl Maser {
                     let mut job = if n == 0 { Text::plain(body, BODY, c(TEXT_PRIMARY)).job } else { diff_job(&v[n - 1].1, body, BODY) };
                     job.wrap.max_width = ui.available_width();
                     ui.label(job);
-                    ui.add_space(12.0);
+                    ui.add_space(SPACE_3X);
                 }); }
             }
-            ui.add_space(4.0);
+            ui.add_space(SPACE_1X);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| ui.button("Close").clicked()).inner
         });
         if resp.inner || resp.should_close() { self.history = None; }

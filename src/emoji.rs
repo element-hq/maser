@@ -257,14 +257,14 @@ impl Maser {
             ui.set_width(420.0);
             ui.label(bold("Custom emoji").size(16.0));
             ui.label(RichText::new(whose).color(c(TEXT_SECONDARY)));
-            ui.add_space(12.0);
+            ui.add_space(SPACE_3X);
             if p.content.is_none() { ui.spinner(); return; }
-            ui.add(TextEdit::singleline(&mut p.name).margin(egui::Margin::symmetric(8, 6)).hint_text("Pack name").desired_width(f32::INFINITY));
-            ui.add_space(8.0);
+            ui.add(TextEdit::singleline(&mut p.name).margin(FIELD).hint_text("Pack name").desired_width(f32::INFINITY));
+            ui.add_space(SPACE_2X);
             let mut gone = None;
             egui::ScrollArea::vertical().max_height(320.0).auto_shrink([false, true]).show(ui, |ui| for (n, (code, image)) in p.rows.iter_mut().enumerate() {
                 ui.horizontal(|ui| {
-                    let (r, _) = ui.allocate_exact_size(Vec2::splat(32.0), Sense::hover());
+                    let (r, _) = ui.allocate_exact_size(Vec2::splat(SPACE_8X), Sense::hover());
                     if let Some(uri) = image["url"].as_str() { self.paint_emote(ui, r, uri); }
                     ui.label(RichText::new(":").color(c(TEXT_SECONDARY)));
                     ui.add(TextEdit::singleline(code).id_salt(("pack code", n)).hint_text("shortcode").desired_width(240.0));
@@ -274,7 +274,7 @@ impl Maser {
             });
             if let Some(n) = gone { p.rows.remove(n); }
             if p.rows.is_empty() && p.uploading == 0 { ui.label(RichText::new("No images yet.").color(c(TEXT_SECONDARY))); }
-            ui.add_space(8.0);
+            ui.add_space(SPACE_2X);
             ui.horizontal(|ui| {
                 if ui.button("Add images…").clicked() && let Some(paths) = rfd::FileDialog::new().add_filter("Images", &["png", "jpg", "jpeg", "gif", "webp"]).pick_files() {
                     p.uploading += paths.len();
@@ -282,9 +282,9 @@ impl Maser {
                 }
                 if p.uploading > 0 { ui.spinner(); ui.label(RichText::new("Uploading…").color(c(TEXT_SECONDARY))); }
             });
-            if p.room.is_some() { ui.add_space(8.0); ui.checkbox(&mut p.everywhere, "Use this pack in every room (for you)"); }
-            if let Some(e) = &p.err { ui.add_space(8.0); ui.label(RichText::new(e).color(c(CRITICAL))); }
-            ui.add_space(12.0);
+            if p.room.is_some() { ui.add_space(SPACE_2X); ui.checkbox(&mut p.everywhere, "Use this pack in every room (for you)"); }
+            if let Some(e) = &p.err { ui.add_space(SPACE_2X); ui.label(RichText::new(e).color(c(CRITICAL))); }
+            ui.add_space(SPACE_3X);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if ui.add_enabled(!p.busy && p.uploading == 0, egui::Button::new("Save")).clicked() { save = true; }
                 if ui.button("Cancel").clicked() { close = true; }

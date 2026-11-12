@@ -31,7 +31,7 @@ mod video;
 mod timeline;
 mod update;
 
-use {actions::*, cpd::{Tok, TEXT_PRIMARY, TEXT_SECONDARY, TEXT_DISABLED}, backend::*, emoji::*, media::*, rooms::*, sdk::*, text::*, timeline::*};
+use {actions::*, cpd::*, backend::*, emoji::*, media::*, rooms::*, sdk::*, text::*, timeline::*};
 
 use futures_util::{Stream, StreamExt};
 
@@ -407,6 +407,8 @@ const SELECTED: Tok = cpd::BG_SUBTLE_PRIMARY;
 const ACCENT: Tok = cpd::BG_ACCENT_REST;
 const CRITICAL: Tok = cpd::TEXT_CRITICAL_PRIMARY;
 const LINK: Tok = cpd::TEXT_LINK_EXTERNAL;
+/// The padding inside a text field.
+const FIELD: egui::Margin = egui::Margin::symmetric(SPACE_2X as i8, SPACE_1_5X as i8);
 /// Corner radii (Compound has no tokens for them: these are the values its components use).
 const RADIUS: u8 = 8;
 const RADIUS_LARGE: u8 = 12;
@@ -419,9 +421,9 @@ const DECORATIVE: [(Tok, Tok); 6] = [
 /// Compound's `useIdColorHash`: sum of UTF-16 code units mod 6.
 /// Timeline items rendered at first / added per scroll-up; member list row height.
 const WINDOW: usize = 100;
-const MEMBER_ROW: f32 = 44.0;
+const MEMBER_ROW: f32 = SPACE_11X;
 /// Room header and members-panel header share this height so their hairlines line up.
-const HEADER: f32 = 56.0;
+const HEADER: f32 = SPACE_14X;
 
 fn decorative(id: &str) -> (Tok, Tok) {
     DECORATIVE[(id.encode_utf16().map(u32::from).sum::<u32>() % 6) as usize]
@@ -653,22 +655,22 @@ fn apply_theme(ctx: &egui::Context, on_light: bool) {
         // (message text is body-md: `BODY`).
         use egui::TextStyle as T;
         s.text_styles = [
-            (T::Small, FontId::proportional(cpd::FONT_SIZE_BODY_XS)),
-            (T::Body, FontId::proportional(cpd::FONT_SIZE_BODY_SM)),
-            (T::Button, FontId::proportional(cpd::FONT_SIZE_BODY_SM)),
-            (T::Monospace, FontId::monospace(cpd::FONT_SIZE_BODY_SM)),
-            (T::Heading, FontId::new(cpd::FONT_SIZE_HEADING_SM, bold_family())),
+            (T::Small, FontId::proportional(FONT_SIZE_BODY_XS)),
+            (T::Body, FontId::proportional(FONT_SIZE_BODY_SM)),
+            (T::Button, FontId::proportional(FONT_SIZE_BODY_SM)),
+            (T::Monospace, FontId::monospace(FONT_SIZE_BODY_SM)),
+            (T::Heading, FontId::new(FONT_SIZE_HEADING_SM, bold_family())),
         ].into();
         // Its 4 px grid, and its shapes: inputs and inline buttons 8, menus and dialogs 12.
-        s.spacing.item_spacing = Vec2::new(cpd::SPACE_2X, cpd::SPACE_1X);
-        s.spacing.button_padding = Vec2::new(cpd::SPACE_3X, cpd::SPACE_1X);
-        s.spacing.interact_size.y = cpd::SPACE_7X;
-        s.spacing.menu_margin = egui::Margin::same(cpd::SPACE_2X as i8);
-        s.spacing.window_margin = egui::Margin::same(cpd::SPACE_6X as i8);
+        s.spacing.item_spacing = Vec2::new(SPACE_2X, SPACE_1X);
+        s.spacing.button_padding = Vec2::new(SPACE_3X, SPACE_1X);
+        s.spacing.interact_size.y = SPACE_7X;
+        s.spacing.menu_margin = egui::Margin::same(SPACE_2X as i8);
+        s.spacing.window_margin = egui::Margin::same(SPACE_6X as i8);
         for w in [&mut v.widgets.noninteractive, &mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active, &mut v.widgets.open] { w.corner_radius = RADIUS.into(); }
         v.menu_corner_radius = RADIUS_LARGE.into();
         v.window_corner_radius = RADIUS_LARGE.into();
-        v.window_stroke = Stroke::new(cpd::BORDER_WIDTH_1, c(BORDER));
+        v.window_stroke = Stroke::new(BORDER_WIDTH_1, c(BORDER));
         v.popup_shadow = egui::Shadow { offset: [0, 4], blur: 24, spread: 0, color: Color32::from_black_alpha(if on_light { 26 } else { 96 }) };
         v.window_shadow = v.popup_shadow;
     });

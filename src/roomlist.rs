@@ -3,9 +3,9 @@
 
 use super::*;
 
-const SECTION_LABEL: f32 = 28.0;
+const SECTION_LABEL: f32 = SPACE_7X;
 /// The strip under a section that drags its height.
-const GRIP: f32 = 6.0;
+const GRIP: f32 = SPACE_1_5X;
 
 impl Maser {
     pub(crate) fn room_list(&mut self, ui: &mut egui::Ui, max: f32) {
@@ -21,7 +21,7 @@ impl Maser {
             let kept = |r: &RoomSummary| match pill { Some(0) => r.unread > 0 || r.notifs > 0 || r.marked || r.section == Section::Invite, Some(1) => r.dm.is_some(), Some(2) => r.dm.is_none(), Some(_) => r.mentions > 0, None => true };
             // Sections with nothing in them are left out (bar Rooms, so the list is never bare).
             // Rows are (which room, how tall): with thousands of rooms only those in view are laid out.
-            let row = |r: &RoomSummary| ROW + if r.threads.is_empty() { 0.0 } else { r.threads.len() as f32 * THREAD_ROW + 8.0 };
+            let row = |r: &RoomSummary| ROW + if r.threads.is_empty() { 0.0 } else { r.threads.len() as f32 * THREAD_ROW + SPACE_2X };
             // (With people and rooms as one, the Rooms section is "Chats" and has both.)
             let one = self.layout.combined;
             let groups: Vec<(&str, Vec<(usize, f32)>)> = SECTIONS.iter().filter(|(s, _)| !(one && *s == Section::Dm)).map(|(s, label)| (if one && *s == Section::Room { "Chats" } else { *label }, self.rooms.iter().enumerate().filter(|(_, r)| (r.section == *s || (one && *s == Section::Room && r.section == Section::Dm)) && kept(r) && within.as_ref().is_none_or(|w| w.contains(&r.id))).map(|(n, r)| (n, row(r))).collect::<Vec<_>>()))
@@ -35,7 +35,7 @@ impl Maser {
                 // A section shows its first ten rooms or so: as much of it as its height, which the strip
                 // under it drags (remembered), up to all of it. The list as a whole scrolls.
                 // (Less the space under its last row: the strip and the next section's title are space enough.)
-                let tall = |rows: usize| (4.0 + list.iter().take(rows).map(|(_, h)| h).sum::<f32>() - (ROW - 40.0)).max(0.0);
+                let tall = |rows: usize| (4.0 + list.iter().take(rows).map(|(_, h)| h).sum::<f32>() - (ROW - SPACE_10X)).max(0.0);
                 let (content, ten) = (tall(list.len()), tall(10));
                 let least = content.min(tall(1));
                 // (`Whole`: sections are whole and not for dragging.)
@@ -44,8 +44,8 @@ impl Maser {
                 let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), h), Sense::hover());
                 let mut sec = ui.new_child(egui::UiBuilder::new().max_rect(rect));
                 // (Clipped a little under itself: a row's highlight reaches 4 px past it.)
-                sec.set_clip_rect(Rect::from_min_max(rect.min - Vec2::new(8.0, 0.0), rect.max + Vec2::new(8.0, 4.0)).intersect(ui.clip_rect()));
-                let mut y = rect.top() + 4.0;
+                sec.set_clip_rect(Rect::from_min_max(rect.min - Vec2::new(SPACE_2X, 0.0), rect.max + Vec2::new(SPACE_2X, SPACE_1X)).intersect(ui.clip_rect()));
+                let mut y = rect.top() + SPACE_1X;
                 for (n, rh) in list {
                     if y >= rect.bottom() { break; }
                     let at = Rect::from_min_size(pos2(rect.left(), y), Vec2::new(rect.width(), *rh));
@@ -65,7 +65,7 @@ impl Maser {
                     // Dragged past the bottom (or top) of the list, it keeps going for as long as it is held
                     // there, faster the further past, the list scrolling to keep the strip where it is.
                     let (view, at) = (ui.clip_rect(), ui.ctx().pointer_latest_pos().map_or(grip.center().y, |p| p.y));
-                    let past = (at - (view.bottom() - 16.0)).max(0.0) + (at - (view.top() + 16.0)).min(0.0);
+                    let past = (at - (view.bottom() - SPACE_4X)).max(0.0) + (at - (view.top() + SPACE_4X)).min(0.0);
                     let run = (past * 15.0).clamp(-2000.0, 2000.0) * ui.input(|i| i.stable_dt).min(0.1);
                     let to = (h + drag.drag_delta().y).clamp(least, content);
                     let ran = (to + run).clamp(least, content);
@@ -81,19 +81,19 @@ impl Maser {
     /// The filter pills over the list (a setting): one on at a time, a click on it turns it off.
     const PILLS: [&str; 4] = ["Unread", "People", "Rooms", "Mentions"];
     fn filter_pills(&mut self, ui: &mut egui::Ui) {
-        ui.add_space(6.0);
+        ui.add_space(SPACE_1_5X);
         ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
+            ui.spacing_mut().item_spacing = Vec2::new(SPACE_1_5X, SPACE_1_5X);
             for (n, label) in Self::PILLS.into_iter().enumerate() {
                 let on = self.list_filter == Some(n);
                 let text = ui.painter().layout_no_wrap(label.to_owned(), FontId::proportional(13.0), c(if on { BG_CANVAS } else { TEXT_PRIMARY }));
-                let (rect, resp) = ui.allocate_exact_size(text.size() + Vec2::new(20.0, 10.0), Sense::click());
+                let (rect, resp) = ui.allocate_exact_size(text.size() + Vec2::new(SPACE_5X, 10.0), Sense::click());
                 ui.painter().rect(rect, rect.height() / 2.0, if on { c(TEXT_PRIMARY) } else if resp.hovered() { veil(12) } else { Color32::TRANSPARENT }, Stroke::new(1.0, c(BORDER)), egui::StrokeKind::Inside);
                 ui.painter().galley(rect.center() - text.size() / 2.0, text, Color32::PLACEHOLDER);
                 if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() { self.list_filter = (!on).then_some(n); }
             }
         });
-        ui.add_space(2.0);
+        ui.add_space(SPACE_0_5X);
     }
 
     /// A section's title: its chevron and name (a click folds it), with `hairline` a line along its top,
@@ -101,10 +101,10 @@ impl Maser {
     fn section_head(&mut self, ui: &mut egui::Ui, label: &str, list: &[(usize, f32)], open: bool, hairline: bool) -> bool {
         let (rect, head) = ui.allocate_exact_size(Vec2::new(ui.available_width(), SECTION_LABEL), Sense::click());
         // (Across the panel's margins.)
-        if hairline { ui.painter().with_clip_rect(ui.clip_rect().expand2(Vec2::new(8.0, 0.0))).hline((rect.left() - 8.0)..=(rect.right() + 8.0), rect.top(), Stroke::new(1.0, c(BORDER))); }
+        if hairline { ui.painter().with_clip_rect(ui.clip_rect().expand2(Vec2::new(SPACE_2X, 0.0))).hline((rect.left() - SPACE_2X)..=(rect.right() + SPACE_2X), rect.top(), Stroke::new(1.0, c(BORDER))); }
         let chevron = self.icon(ui.ctx(), if open { "chevron-down" } else { "chevron-right" });
-        egui::Image::from_texture((chevron, Vec2::splat(48.0))).tint(c(TEXT_SECONDARY)).paint_at(ui, Rect::from_center_size(pos2(rect.left() + 8.0, rect.center().y), Vec2::splat(16.0)));
-        ui.painter().text(pos2(rect.left() + 20.0, rect.center().y), egui::Align2::LEFT_CENTER, label, FontId::proportional(12.0), c(TEXT_SECONDARY));
+        egui::Image::from_texture((chevron, Vec2::splat(SPACE_12X))).tint(c(TEXT_SECONDARY)).paint_at(ui, Rect::from_center_size(pos2(rect.left() + SPACE_2X, rect.center().y), Vec2::splat(SPACE_4X)));
+        ui.painter().text(pos2(rect.left() + SPACE_5X, rect.center().y), egui::Align2::LEFT_CENTER, label, FontId::proportional(12.0), c(TEXT_SECONDARY));
         if head.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() { self.toggle_section(label); }
         if !open {
             // Collapsed, it still says what waits in it: how many invitations, or rooms not read
@@ -114,7 +114,7 @@ impl Maser {
             if count > 0 {
                 let text = ui.painter().layout_no_wrap(count.to_string(), FontId::proportional(11.0), if loud { Color32::WHITE } else { ui.visuals().text_color() });
                 let b = Rect::from_center_size(pos2(0.0, rect.center().y), Vec2::new((text.size().x + 10.0).max(18.0), 18.0));
-                let b = b.translate(Vec2::new(rect.right() - 8.0 - b.right(), 0.0));
+                let b = b.translate(Vec2::new(rect.right() - SPACE_2X - b.right(), 0.0));
                 ui.painter().rect_filled(b, 9.0, if loud { c(ACCENT) } else { veil(24) });
                 ui.painter().galley(b.center() - text.size() / 2.0, text, Color32::PLACEHOLDER);
             }
@@ -182,7 +182,7 @@ impl Maser {
         let mut rail: Vec<(String, u8, Rect, bool, bool)> = vec![];
         egui::Panel::left("spaces").resizable(false).default_size(RAIL).min_size(RAIL).max_size(RAIL).show(ui, |ui| {
             egui::ScrollArea::vertical().auto_shrink(false).scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(ui, |ui| ui.vertical_centered(|ui| {
-                ui.add_space(12.0);
+                ui.add_space(SPACE_3X);
                 self.account_rail(ui, &mut rail, gap);
                 for (id, name, avatar, n) in entries {
                     let resp = self.space_avatar(ui, avatar.as_ref(), id.as_ref().map(|i| i.as_str()), &name, 32.0).on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -193,7 +193,7 @@ impl Maser {
                     if self.space == id { ui.painter().rect_stroke(resp.rect.expand(1.0), 12.0, Stroke::new(3.0, c(TEXT_PRIMARY)), egui::StrokeKind::Outside); }
                     if n > 0 {
                         let count = ui.painter().layout_no_wrap(n.to_string(), FontId::proportional(10.0), Color32::WHITE);
-                        let b = Rect::from_center_size(resp.rect.right_top() + Vec2::new(-2.0, 2.0), Vec2::new((count.size().x + 8.0).max(16.0), 16.0));
+                        let b = Rect::from_center_size(resp.rect.right_top() + Vec2::new(-2.0, SPACE_0_5X), Vec2::new((count.size().x + SPACE_2X).max(16.0), 16.0));
                         ui.painter().rect_filled(b, 8.0, c(ACCENT));
                         ui.painter().galley(b.center() - count.size() / 2.0, count, Color32::PLACEHOLDER);
                     }
@@ -204,15 +204,15 @@ impl Maser {
                 if let Some((key, kind, _, _, dropped)) = rail.iter().find(|r| r.3 || r.4).cloned() && let Some(p) = ui.input(|i| i.pointer.interact_pos()) {
                     let peers: Vec<_> = rail.iter().filter(|r| r.1 == kind && r.0 != key).collect();
                     let before = peers.iter().find(|r| p.y < r.2.center().y);
-                    if let Some(y) = before.map(|r| r.2.top() - 8.0).or(peers.last().map(|r| r.2.bottom() + 8.0)) {
-                        ui.painter().hline(ui.max_rect().x_range().shrink(6.0), y, Stroke::new(2.0, c(ACCENT)));
+                    if let Some(y) = before.map(|r| r.2.top() - SPACE_2X).or(peers.last().map(|r| r.2.bottom() + SPACE_2X)) {
+                        ui.painter().hline(ui.max_rect().x_range().shrink(SPACE_1_5X), y, Stroke::new(2.0, c(ACCENT)));
                     }
                     ui.output_mut(|o| o.cursor_icon = egui::CursorIcon::Grabbing);
                     if dropped { let before = before.map(|r| r.0.clone()); self.rail_move(kind, key, before); }
                 }
             }));
             // At the foot of the rail: the app's settings.
-            let foot = Rect::from_center_size(pos2(ui.max_rect().center().x, ui.max_rect().bottom() - 26.0), Vec2::splat(32.0));
+            let foot = Rect::from_center_size(pos2(ui.max_rect().center().x, ui.max_rect().bottom() - 26.0), Vec2::splat(SPACE_8X));
             if ui.scope_builder(egui::UiBuilder::new().max_rect(foot), |ui| self.icon_button(ui, "settings")).inner.on_hover_text("Settings").clicked() { self.settings = true; }
         });
     }
@@ -227,7 +227,7 @@ impl Maser {
             let resp = self.avatar(ui, a.avatar.as_ref(), a.user.as_str(), &a.name, 36.0).on_hover_cursor(egui::CursorIcon::PointingHand).interact(Sense::drag());
             rail.push((a.user.to_string(), 0, resp.rect, resp.dragged(), resp.drag_stopped()));
             if resp.secondary_clicked() { egui::Popup::open_id(ui.ctx(), egui::Popup::default_response_id(&resp)); }
-            if on { self.account_line(ui, Rect::from_min_size(pos2(ui.ctx().content_rect().left(), resp.rect.top()), Vec2::new(3.0, 36.0)), std::slice::from_ref(&a.user)); }
+            if on { self.account_line(ui, Rect::from_min_size(pos2(ui.ctx().content_rect().left(), resp.rect.top()), Vec2::new(3.0, SPACE_9X)), std::slice::from_ref(&a.user)); }
             else { ui.painter().circle_filled(resp.rect.center(), 18.5, c(BG_CANVAS).gamma_multiply(0.7)); }
             let open = egui::Id::unique("account open");
             if ui.ctx().data(|d| d.get_temp::<usize>(open)) == Some(n) {
@@ -238,7 +238,7 @@ impl Maser {
             ui.add_space(gap);
         }
         if !self.accounts.is_empty() && !self.spaces.is_empty() {
-            let (line, _) = ui.allocate_exact_size(Vec2::new(24.0, 1.0), Sense::hover());
+            let (line, _) = ui.allocate_exact_size(Vec2::new(SPACE_6X, 1.0), Sense::hover());
             ui.painter().rect_filled(line, 0.0, c(BORDER));
             ui.add_space(gap);
         }
@@ -270,12 +270,12 @@ impl Maser {
                 ui.add(Label::new(RichText::new(a.user.as_str()).size(12.0).color(c(TEXT_SECONDARY))));
             });
         });
-        ui.add_space(4.0);
+        ui.add_space(SPACE_1X);
         let mut show = on;
         if ui.add_enabled(!self.only_on(&a.user), egui::Checkbox::new(&mut show, "Show this account's rooms")).changed() { self.set_account(&a.user, None, Some(show)); }
         let mine = self.account_colour(&a.user);
         ui.horizontal(|ui| for s in SWATCHES {
-            let (r, resp) = ui.allocate_exact_size(Vec2::splat(20.0), Sense::click());
+            let (r, resp) = ui.allocate_exact_size(Vec2::splat(SPACE_5X), Sense::click());
             ui.painter().circle_filled(r.center(), 7.0, rgb(s));
             if rgb(s) == mine { ui.painter().circle_stroke(r.center(), 9.5, Stroke::new(1.5, c(TEXT_PRIMARY))); }
             if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() { self.set_account(&a.user, Some(s), None); }
@@ -305,7 +305,7 @@ impl Maser {
                 if let Some(s) = &space { self.space_avatar(ui, s.avatar.as_ref(), Some(s.id.as_str()), &s.name, 24.0); }
                 ui.add(Label::new(bold(space.as_ref().map_or("All chats", |s| &s.name)).size(16.0)).truncate().selectable(false));
                 let chevron = self.icon(ui.ctx(), "chevron-down");
-                ui.add(egui::Image::from_texture((chevron, Vec2::splat(16.0))).tint(c(TEXT_SECONDARY)));
+                ui.add(egui::Image::from_texture((chevron, Vec2::splat(SPACE_4X))).tint(c(TEXT_SECONDARY)));
             }).response.on_hover_cursor(egui::CursorIcon::PointingHand);
             if std::mem::take(&mut self.space_open) { egui::Popup::open_id(ui.ctx(), egui::Popup::default_response_id(&title)); }
             egui::Popup::menu(&title).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| self.space_menu(ui));
@@ -324,7 +324,7 @@ impl Maser {
     /// joined spaces (or the flat matches while filtering).
     fn space_menu(&mut self, ui: &mut egui::Ui) {
         ui.set_width(280.0);
-        let edit = ui.add(TextEdit::singleline(&mut self.space_filter).margin(egui::Margin::symmetric(8, 6)).hint_text("Filter spaces").desired_width(f32::INFINITY));
+        let edit = ui.add(TextEdit::singleline(&mut self.space_filter).margin(FIELD).hint_text("Filter spaces").desired_width(f32::INFINITY));
         edit.request_focus(); // the only thing to type into while the switcher is open
         let q = self.space_filter.trim().to_lowercase();
         // With several accounts on, each one's spaces under its name (one that several are in, under each).
@@ -337,12 +337,12 @@ impl Maser {
         }).filter(|(_, rows)| !rows.is_empty()).collect();
         let mut pick = None;
         if edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && let Some((_, s)) = groups.first().and_then(|g| g.1.first()) { pick = Some(Some(s.id.clone())); }
-        ui.add_space(4.0);
+        ui.add_space(SPACE_1X);
         egui::ScrollArea::vertical().max_height(360.0).min_scrolled_height(360.0).show(ui, |ui| {
             if q.is_empty() && self.space_row(ui, 0, None, None, "All chats", self.space.is_none()) { pick = Some(None); }
             for (a, rows) in &groups {
                 if let Some(a) = a {
-                    ui.add_space(6.0);
+                    ui.add_space(SPACE_1_5X);
                     ui.horizontal(|ui| {
                         let (dot, _) = ui.allocate_exact_size(Vec2::new(14.0, 14.0), Sense::hover());
                         ui.painter().circle_filled(dot.center(), 3.5, self.account_colour(&a.user));
@@ -365,7 +365,7 @@ impl Maser {
         let Some(id) = id else {
             ui.painter().rect_filled(rect, size / 4.0, c(BORDER));
             let home = self.icon(ui.ctx(), "home");
-            egui::Image::from_texture((home, Vec2::splat(48.0))).tint(c(TEXT_PRIMARY)).paint_at(ui, Rect::from_center_size(rect.center(), Vec2::splat(size * 0.5625)));
+            egui::Image::from_texture((home, Vec2::splat(SPACE_12X))).tint(c(TEXT_PRIMARY)).paint_at(ui, Rect::from_center_size(rect.center(), Vec2::splat(size * 0.5625)));
             return resp;
         };
         match avatar.and_then(|u| self.tex(ui.ctx(), &format!("sq:{u}"))) {
@@ -429,7 +429,7 @@ impl Maser {
         let resp = ui.scope_builder(egui::UiBuilder::new().sense(Sense::click()), |ui| {
             // Fixed-height row (a nested layout would otherwise take the whole scroll area);
             // the right column first (right to left) so the text column truncates to what is left.
-            ui.allocate_ui_with_layout(Vec2::new(ui.available_width() - 8.0, 40.0), Layout::right_to_left(Align::Center), |ui| {
+            ui.allocate_ui_with_layout(Vec2::new(ui.available_width() - SPACE_2X, 40.0), Layout::right_to_left(Align::Center), |ui| {
                 // Right column: when the previewed message was sent, over a count of missed
                 // notifications (green) or, for a room that is merely unread, a grey dot.
                 let when = ui.painter().layout_no_wrap(if r.at > 0 { brief(r.at) } else { String::new() }, FontId::proportional(11.0), c(TEXT_SECONDARY));
@@ -438,10 +438,10 @@ impl Maser {
                 // A call going on: a camera at the far right, the badge to its left.
                 let cam = if r.call { 22.0 } else { 0.0 };
                 let (side, _) = ui.allocate_exact_size(Vec2::new(when.size().x.max(badge.x + cam), 40.0), Sense::hover());
-                ui.painter().galley(pos2(side.right() - when.size().x, side.top() + 2.0), when, Color32::PLACEHOLDER);
+                ui.painter().galley(pos2(side.right() - when.size().x, side.top() + SPACE_0_5X), when, Color32::PLACEHOLDER);
                 if r.call {
                     let tex = self.icon(ui.ctx(), "video-call-solid");
-                    egui::Image::from_texture((tex, Vec2::splat(48.0))).tint(c(ACCENT)).paint_at(ui, Rect::from_min_size(pos2(side.right() - 18.0, side.bottom() - 18.0), Vec2::splat(18.0)));
+                    egui::Image::from_texture((tex, Vec2::splat(SPACE_12X))).tint(c(ACCENT)).paint_at(ui, Rect::from_min_size(pos2(side.right() - 18.0, side.bottom() - 18.0), Vec2::splat(18.0)));
                 }
                 let b = Rect::from_min_size(pos2(side.right() - cam - badge.x, side.bottom() - badge.y), badge);
                 if r.notifs > 0 {
@@ -469,32 +469,32 @@ impl Maser {
         let (clicked, secondary) = preview.map_or((resp.clicked(), resp.secondary_clicked()), |(p, opened)| (resp.clicked() || (p.clicked() && !opened), resp.secondary_clicked() || p.secondary_clicked()));
         if sel || resp.contains_pointer() {
             let colour = if sel { c(SELECTED) } else { veil(8) };
-            ui.painter().set(bg, egui::Shape::rect_filled(resp.rect.expand2(Vec2::new(4.0, 4.0)), 8.0, colour));
+            ui.painter().set(bg, egui::Shape::rect_filled(resp.rect.expand2(Vec2::new(SPACE_1X, SPACE_1X)), 8.0, colour));
         }
         // With several accounts on, whose room this is: their colours in a dog-ear at the row's top, against the list's left edge.
-        self.account_ear(ui, resp.rect.left_top() - Vec2::new(8.0, 4.0), 8.0, &r.who);
+        self.account_ear(ui, resp.rect.left_top() - Vec2::new(SPACE_2X, SPACE_1X), 8.0, &r.who);
         let invite = r.section == Section::Invite;
         // An invitation is answered from its menu; any other room opens.
         if secondary || (invite && clicked) { self.room_menu = ui.ctx().pointer_latest_pos().map(|p| (r.id.clone(), p)); ui.ctx().request_discard("menu"); }
         else if clicked { self.open(r.id.clone()); }
-        ui.add_space(8.0);
+        ui.add_space(SPACE_2X);
         // Its threads, as a one-deep tree hanging off the avatar: a name and a line of preview each.
         let gap = std::mem::replace(&mut ui.spacing_mut().item_spacing.y, 0.0);
         let line = Stroke::new(1.0, c(BORDER));
         for (k, t) in r.threads.iter().enumerate() {
-            let (rect, row) = ui.allocate_exact_size(Vec2::new(ui.available_width() - 8.0, THREAD_ROW), Sense::click());
+            let (rect, row) = ui.allocate_exact_size(Vec2::new(ui.available_width() - SPACE_2X, THREAD_ROW), Sense::click());
             let open = sel && self.panel == Panel::Thread && self.thread.as_ref().is_some_and(|x| x.root == t.root);
-            let text = rect.with_min_x(rect.left() + 40.0);
-            if open || row.contains_pointer() { ui.painter().rect_filled(text.expand2(Vec2::new(4.0, 0.0)), 4.0, if open { c(SELECTED) } else { veil(8) }); }
+            let text = rect.with_min_x(rect.left() + SPACE_10X);
+            if open || row.contains_pointer() { ui.painter().rect_filled(text.expand2(Vec2::new(SPACE_1X, 0.0)), 4.0, if open { c(SELECTED) } else { veil(8) }); }
             // The trunk comes down from the avatar (through the gap under the room, for the first) and stops at the last branch.
-            let (x, y) = (rect.left() + 20.0, rect.center().y);
+            let (x, y) = (rect.left() + SPACE_5X, rect.center().y);
             ui.painter().vline(x, (rect.top() - if k == 0 { 8.0 } else { 0.0 })..=(if k + 1 == r.threads.len() { y } else { rect.bottom() }), line);
             ui.painter().hline(x..=(x + 14.0), y, line);
             let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(text).layout(Layout::right_to_left(Align::Center)));
             // Right column, as a room's: when it was last replied to, over what we have missed in it.
             let when = inner.painter().layout_no_wrap(brief(t.ts), FontId::proportional(11.0), c(TEXT_SECONDARY));
             inner.allocate_ui_with_layout(Vec2::new(when.size().x.max(16.0), THREAD_ROW), Layout::top_down(Align::RIGHT), |ui| {
-                ui.add_space(3.0);
+                ui.add_space(SPACE_1X);
                 let (r, _) = ui.allocate_exact_size(when.size(), Sense::hover());
                 ui.painter().galley(r.min, when, Color32::PLACEHOLDER);
                 crate::panels::thread_badge(ui, t);
@@ -505,14 +505,14 @@ impl Maser {
             let name = line(&t.name_rich, &t.name, 13.0, inner.visuals().text_color()).strong();
             let size = inner.available_size();
             let (said, opened) = inner.allocate_ui_with_layout(size, Layout::top_down(Align::LEFT), |ui| {
-                ui.add_space(2.0);
+                ui.add_space(SPACE_0_5X);
                 let (name, on_link) = name.show(ui, true, Sense::hover());
                 let (said, opened) = line(&t.rich, t.preview.as_deref().unwrap_or(""), 12.0, c(TEXT_SECONDARY)).show(ui, true, Sense::hover());
                 (name.clicked() || said.clicked(), on_link || opened)
             }).inner;
             if row.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() || (said && !opened) { self.open(r.id.clone()); self.open_thread(t.root.clone()); }
         }
-        if !r.threads.is_empty() { ui.add_space(8.0); }
+        if !r.threads.is_empty() { ui.add_space(SPACE_2X); }
         ui.spacing_mut().item_spacing.y = gap;
     }
 
@@ -551,7 +551,7 @@ impl Maser {
 }
 
 /// A thread under its room in the list: its name and a line of preview.
-const THREAD_ROW: f32 = 36.0;
+const THREAD_ROW: f32 = SPACE_9X;
 /// A room's row: 40 of avatar and 8 under it, each followed by the list's item spacing.
 const ROW: f32 = 54.0;
 
