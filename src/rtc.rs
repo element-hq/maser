@@ -10,6 +10,9 @@
 //! subscribable only once its media key has arrived over to-device; the key ring and the
 //! membership list drive one reconcile loop.
 
+/// The SFU calls publish on unless the settings name another.
+pub(crate) const SFU: &str = "cirrus.arasphere.net:4480";
+
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
