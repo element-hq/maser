@@ -130,8 +130,8 @@ impl Maser {
         if self.verify == Verify::Idle && (self.verified != Some(false) || self.verify_later) { return; }
         if std::env::var_os("MASER_TRACE").is_some() && ctx.current_pass_index() == 0 { eprintln!("modal: t {:.3} {}", t(), match &self.verify { Verify::Idle => "idle", Verify::Busy(_) => "busy", Verify::Emoji(_) => "emoji", Verify::Done => "done", Verify::Failed(_) => "failed" }); }
         let mut send = None;
-        egui::Modal::new(egui::Id::new("verify")).show(ctx, |ui| {
-            ui.set_width(380.0);
+        dialog(egui::Id::new("verify"), ctx).show(ctx, |ui| {
+            ui.set_width(MEDIUM);
             ui.vertical_centered(|ui| {
                 ui.add_space(SPACE_2X);
                 ui.label(bold("Verify this session").size(FONT_SIZE_HEADING_SM));
@@ -143,19 +143,19 @@ impl Maser {
                         ui.add_space(SPACE_3X);
                         ui.add(TextEdit::singleline(&mut self.recovery_key).margin(FIELD).hint_text("Recovery key").desired_width(f32::INFINITY));
                         ui.add_space(SPACE_1X);
-                        if ui.add_enabled(!self.recovery_key.trim().is_empty(), egui::Button::new("Recover")).clicked() {
+                        if ui.add_enabled(!self.recovery_key.trim().is_empty(), action("Recover", Act::Primary)).clicked() {
                             self.verify = Verify::Busy("Recovering…".into());
                             send = Some(Cmd::Recover(self.recovery_key.trim().to_owned()));
                         }
                         ui.add_space(SPACE_3X);
-                        if ui.button("Verify with another device").clicked() {
+                        if ui.add(action("Verify with another device", Act::Secondary)).clicked() {
                             self.verify = Verify::Busy("Accept the request on your other device…".into());
                             send = Some(Cmd::Verify);
                         }
                         ui.add_space(SPACE_3X);
                         if ui.button(RichText::new("Log out").color(c(CRITICAL))).clicked() { self.logging_out = self.verify_as.clone(); }
                     }
-                    Verify::Busy(what) => { ui.spinner(); ui.add_space(SPACE_2X); ui.label(what); ui.add_space(SPACE_3X); if ui.button("Cancel").clicked() { self.verify = Verify::Idle; send = Some(Cmd::VerifyCancel); } }
+                    Verify::Busy(what) => { ui.spinner(); ui.add_space(SPACE_2X); ui.label(what); ui.add_space(SPACE_3X); if ui.add(action("Cancel", Act::Secondary)).clicked() { self.verify = Verify::Idle; send = Some(Cmd::VerifyCancel); } }
                     Verify::Emoji(emoji) => {
                         ui.label(RichText::new("Confirm that the same emoji show on your other device, in the same order.").color(c(TEXT_SECONDARY)));
                         ui.add_space(SPACE_3X);
@@ -173,17 +173,17 @@ impl Maser {
                         }
                         ui.add_space(SPACE_3X);
                         ui.horizontal(|ui| {
-                            ui.add_space((ui.available_width() - 230.0).max(0.0) / 2.0);
-                            if ui.button("They match").clicked() { self.verify = Verify::Busy("Waiting for your other device…".into()); send = Some(Cmd::Sas(true)); }
-                            if ui.button("They don't match").clicked() { self.verify = Verify::Idle; send = Some(Cmd::Sas(false)); }
+                            ui.add_space((ui.available_width() - 280.0).max(0.0) / 2.0);
+                            if ui.add(action("They match", Act::Primary)).clicked() { self.verify = Verify::Busy("Waiting for your other device…".into()); send = Some(Cmd::Sas(true)); }
+                            if ui.add(action("They don't match", Act::Secondary)).clicked() { self.verify = Verify::Idle; send = Some(Cmd::Sas(false)); }
                         });
                     }
-                    Verify::Done => { ui.label("Verified."); ui.add_space(SPACE_3X); if ui.button("Close").clicked() { self.verify = Verify::Idle; } }
+                    Verify::Done => { ui.label("Verified."); ui.add_space(SPACE_3X); if ui.add(action("Close", Act::Secondary)).clicked() { self.verify = Verify::Idle; } }
                     Verify::Failed(e) => {
-                        ui.label(RichText::new(e).color(Color32::LIGHT_RED));
+                        ui.label(RichText::new(e).color(c(CRITICAL)));
                         ui.add_space(SPACE_3X);
                         let again = self.verified != Some(true);
-                        if ui.button(if again { "Try again" } else { "Close" }).clicked() { self.verify = Verify::Idle; }
+                        if ui.add(action(if again { "Try again" } else { "Close" }, Act::Secondary)).clicked() { self.verify = Verify::Idle; }
                     }
                 }
                 ui.add_space(SPACE_2X);

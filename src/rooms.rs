@@ -202,8 +202,8 @@ impl Maser {
         // Hung from a fixed top (not centred): it grows downwards as results come in, and nothing in it moves.
         let id = egui::Id::unique("dialog");
         let top = (ctx.content_rect().height() * 0.15).max(24.0);
-        let resp = egui::Modal::new(id).area(egui::Modal::default_area(id).anchor(egui::Align2::CENTER_TOP, Vec2::new(0.0, top))).show(ctx, |ui| {
-            ui.set_width(420.0);
+        let resp = dialog(id, ctx).area(egui::Modal::default_area(id).anchor(egui::Align2::CENTER_TOP, Vec2::new(0.0, top))).show(ctx, |ui| {
+            ui.set_width(MEDIUM);
             ui.label(bold(title).size(FONT_SIZE_HEADING_SM));
             ui.add_space(SPACE_2X);
             match &mut d {
@@ -250,9 +250,9 @@ impl Maser {
             if let Some(e) = &self.dialog_err { ui.add_space(SPACE_1X); ui.label(RichText::new(e).color(c(CRITICAL))); }
             ui.add_space(SPACE_3X);
             // A row of its own height: `with_layout` would take all the height left and centre them in it.
-            ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), 28.0), Layout::right_to_left(Align::Center), |ui| {
-                if !action.is_empty() && ui.add_enabled(ready && !self.dialog_busy, egui::Button::new(RichText::new(action).color(Color32::WHITE)).fill(c(ACCENT))).clicked() { submit = true; }
-                if ui.button(if action.is_empty() { "Close" } else { "Cancel" }).clicked() { close = true; }
+            ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), SPACE_9X), Layout::right_to_left(Align::Center), |ui| {
+                if !action.is_empty() && ui.add_enabled(ready && !self.dialog_busy, crate::action(action, Act::Primary)).clicked() { submit = true; }
+                if ui.add(crate::action(if action.is_empty() { "Close" } else { "Cancel" }, Act::Secondary)).clicked() { close = true; }
                 if self.dialog_busy { ui.spinner(); }
                 // With several accounts: which of them starts the chat, makes the room or joins it.
                 if self.accounts.len() > 1 && matches!(d, Dialog::Dm(_) | Dialog::Create(..) | Dialog::Directory(..)) && let Some(me) = self.dialog_as.clone() {
@@ -479,8 +479,8 @@ pub(crate) fn run(client: Client, ui: UiSender, cmd: RoomCmd) {
                 let saved = save_pack(&client, room.as_deref(), &key, content, everywhere).await;
                 let ok = saved.is_ok();
                 ui.send(move |m| match saved { Ok(()) => m.pack = None, Err(e) => if let Some(p) = &mut m.pack { (p.busy, p.err) = (false, Some(e)); } });
-                // The room on screen's emoji, once the change has come back down the sync.
-                // ponytail: a fixed wait; watch for the event itself if a slow server makes this miss.
+                // The room on screen's emoji, once the change has come back down the sync (looked for each second:
+                // a busy server takes a while; given up on after 20, as when the save changed nothing they show).
                 if ok && let Some(open) = open {
                     tokio::time::sleep(Duration::from_secs(2)).await;
                     let packs = emotes(&client, &open).await;

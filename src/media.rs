@@ -165,7 +165,7 @@ impl Maser {
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let tex = self.tex(ctx, &format!("u:{}", path.display()));
         let (mut send, mut cancel) = (false, false);
-        let resp = egui::Modal::new(egui::Id::unique("upload")).show(ctx, |ui| {
+        let resp = dialog(egui::Id::unique("upload"), ctx).show(ctx, |ui| {
             let max = Vec2::new(800.0, 600.0).min(ctx.content_rect().size() - Vec2::new(SPACE_16X, 180.0));
             match tex {
                 Some((t, size)) => {
@@ -174,7 +174,7 @@ impl Maser {
                     ui.set_width(size.x.max(320.0));
                     ui.vertical_centered(|ui| ui.add(egui::Image::from_texture((t, size)).corner_radius(4.0)));
                 }
-                None => { ui.set_width(320.0); ui.label(bold(&name).size(FONT_SIZE_HEADING_SM)); }
+                None => { ui.set_width(NARROW); ui.label(bold(&name).size(FONT_SIZE_HEADING_SM)); }
             }
             ui.add_space(SPACE_2X);
             let edit = ui.add(TextEdit::singleline(&mut caption).margin(FIELD).hint_text(format!("Caption for {name}…")).desired_width(f32::INFINITY));
@@ -184,8 +184,8 @@ impl Maser {
             send |= (edit.has_focus() || edit.lost_focus()) && ui.input(|i| i.key_pressed(egui::Key::Enter));
             ui.add_space(SPACE_3X);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                send |= ui.add(egui::Button::new(RichText::new("Send").color(Color32::WHITE)).fill(c(ACCENT))).clicked();
-                cancel |= ui.button("Cancel").clicked();
+                send |= ui.add(action("Send", Act::Primary)).clicked();
+                cancel |= ui.add(action("Cancel", Act::Secondary)).clicked();
                 // With a thread open: which of the two it goes to (where it was picked from or dropped).
                 if self.thread.is_some() { ui.with_layout(Layout::left_to_right(Align::Center), |ui| ui.label(RichText::new(if self.to_thread { "To the thread" } else { "To the room" }).size(FONT_SIZE_BODY_SM).color(c(TEXT_SECONDARY)))); }
             });

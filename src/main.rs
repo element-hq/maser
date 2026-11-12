@@ -627,6 +627,38 @@ fn c(t: Tok) -> Color32 {
 /// A colour that is the same in both themes (account swatches, colours messages ask for), from 0xRRGGBB.
 fn rgb(x: u32) -> Color32 { Color32::from_rgb((x >> 16) as u8, (x >> 8) as u8, x as u8) }
 
+/// Dialog widths: confirmations, forms, and things to read.
+const NARROW: f32 = 320.0;
+const MEDIUM: f32 = 440.0;
+const WIDE: f32 = 560.0;
+
+/// A modal dialog in Compound's shape (padding here; corners, border and shadow from the style).
+fn dialog(id: egui::Id, ctx: &egui::Context) -> egui::Modal {
+    egui::Modal::new(id).frame(egui::Frame::popup(&ctx.global_style()).inner_margin(SPACE_6X as i8))
+}
+
+/// What a dialog's button does: the thing the dialog is for, anything else, or something that cannot be undone.
+#[derive(Clone, Copy, PartialEq)]
+enum Act { Primary, Secondary, Destructive }
+
+/// A Compound button (a 36 px pill, semibold) for a dialog's actions: `ui.add(action("Save", Act::Primary))`.
+/// Buttons inline in panels and menus are plain `ui.button`s, which the style keeps smaller.
+// ponytail: the solid kinds have no hover or pressed shade (egui paints an explicit fill as given); a widget of our own if that is missed.
+fn action(text: impl Into<String>, kind: Act) -> egui::Button<'static> {
+    let (fill, ink, edge) = match kind {
+        Act::Primary => (cpd::BG_ACTION_PRIMARY_REST, cpd::TEXT_ON_SOLID_PRIMARY, Stroke::NONE),
+        Act::Destructive => (cpd::BG_CRITICAL_PRIMARY, cpd::TEXT_ON_SOLID_PRIMARY, Stroke::NONE),
+        Act::Secondary => (BG_CANVAS, TEXT_PRIMARY, Stroke::new(BORDER_WIDTH_1, c(BORDER))),
+    };
+    egui::Button::new(bold(text).color(c(ink))).fill(c(fill)).stroke(edge).corner_radius(SPACE_9X / 2.0).min_size(Vec2::new(SPACE_20X, SPACE_9X))
+}
+
+/// A heading over a group of settings.
+fn section(ui: &mut egui::Ui, title: &str) {
+    ui.add_space(SPACE_4X);
+    ui.label(bold(title).color(c(TEXT_SECONDARY)));
+}
+
 /// A faint wash over the background (hover, placeholders): lighter on dark, darker on light.
 fn veil(alpha: u8) -> Color32 { if light() { Color32::from_black_alpha(alpha) } else { Color32::from_white_alpha(alpha) } }
 
@@ -999,4 +1031,21 @@ fn main() {
         });
         Ok(Box::new(app))
     })).expect("eframe");
+}
+
+/// Sizes, gaps and colours come from Compound's tokens (cpd.rs), not from numbers at the call site.
+#[test]
+fn no_literal_sizes() {
+    let needles = [[".si", "ze("].concat(), ["add_sp", "ace("].concat(), ["FontId::prop", "ortional("].concat(), ["Modal", "::new("].concat(), [" c(", "0x"].concat()];
+    for f in std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/src")).unwrap() {
+        let path = f.unwrap().path();
+        // (rtc.rs: the call view, not swept yet.)
+        if path.ends_with("cpd.rs") || path.ends_with("rtc.rs") { continue; }
+        for (n, line) in std::fs::read_to_string(&path).unwrap().lines().enumerate() {
+            for needle in &needles {
+                let literal = line.match_indices(needle.as_str()).any(|(i, _)| needle.ends_with("0x") || needle.starts_with("Modal") && !line.contains("popup(&ctx") || line[i + needle.len()..].starts_with(|c: char| c.is_ascii_digit()));
+                assert!(!literal, "{}:{}: use a cpd token (or `dialog`) for `{needle}`", path.display(), n + 1);
+            }
+        }
+    }
 }
