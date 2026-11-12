@@ -203,12 +203,28 @@ impl Maser {
             let image = ui.input(|i| i.events.iter().find_map(|e| if let egui::Event::PasteImage(img) = e { Some(img.clone()) } else { None }));
             let file = match image {
                 Some(img) => save_pasted(&img),
-                None => pasted.as_ref().and_then(|_| arboard::Clipboard::new().ok()?.get().file_list().ok()?.into_iter().next()),
+                // (Not under the smoke hooks, whose pastes are their own text: the real clipboard is not theirs to read.)
+                None => pasted.as_ref().filter(|_| std::env::var_os("MASER_KEYS").is_none()).and_then(|_| arboard::Clipboard::new().ok()?.get().file_list().ok()?.into_iter().next()),
             };
             if let Some(path) = file {
                 ui.input_mut(|i| i.events.retain(|e| !matches!(e, egui::Event::Paste(_))));
                 pasted = None;
                 self.upload(room, path);
+            }
+        }
+        // A link pasted over selected text makes that text the link (Markdown), not the link in its place.
+        if let Some(url) = pasted.as_deref().map(str::trim).filter(|u| ["https://", "http://", "matrix:", "mailto:"].iter().any(|p| u.starts_with(p)) && !u.contains(char::is_whitespace))
+            && let Some(mut st) = TextEdit::load_state(ui.ctx(), input) && let Some(r) = st.cursor.char_range().filter(|r| !r.is_empty()) {
+            let byte = |c: egui::text::CCursor| text.char_indices().nth(c.index.into()).map_or(text.len(), |(b, _)| b);
+            let (a, b) = (byte(r.primary).min(byte(r.secondary)), byte(r.primary).max(byte(r.secondary)));
+            // (Not over a pill, which is a link already, nor over several lines.)
+            if !text[a..b].contains([PILL_MARK, '\n']) && !text[a..b].trim().is_empty() {
+                let link = format!("[{}]({url})", &text[a..b]);
+                text.replace_range(a..b, &link);
+                st.cursor.set_char_range(Some(egui::text::CCursorRange::one(egui::text::CCursor::new(text[..a + link.len()].chars().count()))));
+                st.store(ui.ctx(), input);
+                ui.input_mut(|i| i.events.retain(|e| !matches!(e, egui::Event::Paste(_))));
+                pasted = None;
             }
         }
         pills.retain(|(l, _)| text.contains(l.as_str()));

@@ -489,6 +489,8 @@ impl eframe::App for Maser {
                     None if k == "send" => self.send_draft(),
                     // pasteimage: as pasting a (generated) image with no text on the clipboard.
                     None if k == "pasteimage" => ctx.input_mut(|i| i.events.push(egui::Event::PasteImage(Arc::new(egui::ColorImage::filled([320, 200], Color32::from_rgb(40, 120, 200)))))),
+                    // selectall selects everything in the focused input (Cmd-A).
+                    None if k == "selectall" => ctx.input_mut(|i| i.events.push(egui::Event::Key { key: egui::Key::A, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::COMMAND })),
                     Some(("paste", text)) => ctx.input_mut(|i| i.events.push(egui::Event::Paste(text.replace('_', " ")))),
                     None if k == "threadback" => if self.thread.is_some() { self.close_thread(Panel::Threads); },
                     None if k == "threadclose" => self.close_thread(Panel::None),

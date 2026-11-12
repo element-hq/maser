@@ -298,7 +298,7 @@ Hooks: `member:<id prefix>`, `level:<n>`, `kick`, `ban`.
 Cmd/Ctrl-[ and ] step back and forth through the rooms viewed (hooks `back`, `forward`).
 The video scrubber seeks exactly; with it focused the arrow keys step a frame (hooks
 `vseek:<secs>`, `vstep:<frames>`). Pasting into a composer a copied file, or an image when the
-clipboard holds no text, opens the upload preview as picking it would (hook `pasteimage`).
+clipboard holds no text, opens the upload preview as picking it would (hook `pasteimage`). A link pasted over selected text makes that text a Markdown link to it (hook `selectall`; the hooks' own pastes never read the real clipboard).
 
 Video (`video.rs`): sending one attaches a poster frame, size and length (Quick Look and
 Spotlight, so macOS only); clicking one in the timeline downloads it and plays it in place
