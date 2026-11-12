@@ -4,7 +4,6 @@
 use super::*;
 
 /// `--cpd-color-text-critical-primary`: destructive actions.
-pub(crate) const CRITICAL: u32 = 0xfd3e3c;
 
 impl Maser {
     /// The menu opened by right-clicking a message. Called before the timeline is laid out, so

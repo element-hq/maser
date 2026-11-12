@@ -276,8 +276,8 @@ impl Maser {
         let mine = self.account_colour(&a.user);
         ui.horizontal(|ui| for s in SWATCHES {
             let (r, resp) = ui.allocate_exact_size(Vec2::splat(20.0), Sense::click());
-            ui.painter().circle_filled(r.center(), 7.0, c(s));
-            if c(s) == mine { ui.painter().circle_stroke(r.center(), 9.5, Stroke::new(1.5, c(TEXT_PRIMARY))); }
+            ui.painter().circle_filled(r.center(), 7.0, rgb(s));
+            if rgb(s) == mine { ui.painter().circle_stroke(r.center(), 9.5, Stroke::new(1.5, c(TEXT_PRIMARY))); }
             if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() { self.set_account(&a.user, Some(s), None); }
         });
         ui.separator();

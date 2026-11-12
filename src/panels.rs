@@ -134,7 +134,7 @@ impl Maser {
         let Some(call) = self.call.clone() else { self.call_frames.clear(); self.call_tex.clear(); self.call_tile_h.clear(); return };
         if self.call_room != self.selected { return; } // it belongs to the room it is in
         // Resizable at its bottom edge; the tiles fill whatever height it has.
-        let panel = egui::Panel::top("call").resizable(true).default_size(320.0).min_size(60.0).frame(egui::Frame::NONE.inner_margin(8).fill(c(0x26282d))).show_separator_line(false).show(ui, |ui| {
+        let panel = egui::Panel::top("call").resizable(true).default_size(320.0).min_size(60.0).frame(egui::Frame::NONE.inner_margin(8).fill(c(SELECTED))).show_separator_line(false).show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label(bold(&call.status));
                 if !call.participants.is_empty() { ui.label(RichText::new(call.participants.join(", ")).color(c(TEXT_SECONDARY))); }
@@ -338,7 +338,7 @@ impl Maser {
                         // Their standing with us: verified or not, and the devices they have not verified themselves.
                         if let Some(t) = self.trust_of(&m.id) {
                             // (`fold`: a chevron after it, down while what it heads is showing; a click turns it.)
-                            let mut line = |m: &mut Maser, ui: &mut egui::Ui, icon: &'static str, colour: u32, text: String, fold: Option<bool>| {
+                            let mut line = |m: &mut Maser, ui: &mut egui::Ui, icon: &'static str, colour: Tok, text: String, fold: Option<bool>| {
                                 let galley = ui.painter().layout_no_wrap(text, FontId::proportional(13.0), c(colour));
                                 let (rect, resp) = ui.allocate_exact_size(Vec2::new(20.0 + galley.size().x + if fold.is_some() { 18.0 } else { 0.0 }, 20.0), if fold.is_some() { Sense::click() } else { Sense::hover() });
                                 let tex = m.icon(ui.ctx(), icon);
