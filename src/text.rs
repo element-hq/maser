@@ -430,6 +430,10 @@ impl Text {
         });
         if let Some((range, url)) = link {
             ui.output_mut(|o| o.cursor_icon = egui::CursorIcon::PointingHand);
+            // Right-clicked: the message's menu (opened where the pointer is) offers to copy it.
+            if !url.starts_with("maser:") && ui.input(|i| i.pointer.secondary_clicked()) && let Some(pos) = ui.input(|i| i.pointer.interact_pos()) {
+                ui.ctx().data_mut(|d| d.insert_temp(egui::Id::unique("menu link"), (url.clone(), pos)));
+            }
             // Underlined while pointed at (a pill has its background instead), just under the
             // baseline: a format's own underline sits at the bottom of the line's height.
             if !self.pills.iter().any(|(r, _)| *r == range) {
