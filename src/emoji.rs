@@ -222,8 +222,9 @@ impl Maser {
             self.used_emoji(&key);
             match target {
                 Some(item) => if let Some(room) = self.selected.clone() { self.send(Cmd::React(room, item, key)); },
-                // Into the composer where its cursor is: a custom one as its shortcode (`emote_expand` sends the image).
-                None => if let Some(put) = if key.starts_with("mxc://") { self.emote_name(&key) } else { Some(key) } {
+                // Into the composer where its cursor is: a custom one as a pill of its shortcode (shown as the image; `emote_expand` sends it).
+                None => if let Some(put) = if key.starts_with("mxc://") { self.emote_name(&key).map(|n| format!("{PILL_MARK}{n}{PILL_MARK}")) } else { Some(key.clone()) } {
+                    if key.starts_with("mxc://") && !self.draft_pills.contains(&(put.clone(), key.clone())) { self.draft_pills.push((put.clone(), key.clone())); }
                     let input = egui::Id::unique(("composer input", self.in_thread));
                     let mut state = TextEdit::load_state(ctx, input).unwrap_or_default();
                     let chars: usize = state.cursor.char_range().map_or(usize::MAX, |r| r.primary.index.into());
