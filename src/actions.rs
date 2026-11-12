@@ -84,6 +84,8 @@ impl Maser {
             let mut light = self.layout.light;
             ui.horizontal(|ui| { ui.radio_value(&mut light, false, "Dark"); ui.radio_value(&mut light, true, "Light"); });
             if light != self.layout.light { self.layout.light = light; apply_theme(ui.ctx(), light); }
+            ui.add_space(4.0);
+            ui.checkbox(&mut self.layout.autoplay, "Always play animated images (otherwise while pointed at)");
             ui.add_space(12.0);
             ui.label(RichText::new("Room list").color(c(TEXT_SECONDARY)));
             for (style, label) in [(ListStyle::Resizable, "One list, with sections that resize"), (ListStyle::Scrolling, "Sections that each scroll, with lines between them"), (ListStyle::Whole, "One list, with whole sections")] {

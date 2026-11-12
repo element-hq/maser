@@ -407,8 +407,10 @@ impl Text {
         let shown = if galley.elided { galley.rows.last().map_or(0, |r| r.glyphs.len().saturating_sub(1)) } else { usize::MAX };
         for (r, uri, h) in self.imgs.iter().filter(|(r, ..)| galley.text()[..r.start].chars().count() < shown) {
             let a = at(r.start).translate(resp.rect.min.to_vec2());
-            let tex = KNOWN.with_borrow_mut(|k| k.tex.get(&format!("e:{uri}")).copied().or_else(|| { k.wants.push(Want::Emote(uri.clone())); None }));
-            if let Some((t, size)) = tex { ui.painter().image(t, fit(Rect::from_center_size(pos2(a.left() - h / 2.0, a.center().y), Vec2::splat(*h)), size), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE); }
+            let (key, rect) = (format!("e:{uri}"), Rect::from_center_size(pos2(a.left() - h / 2.0, a.center().y), Vec2::splat(*h)));
+            let still = KNOWN.with_borrow_mut(|k| k.tex.get(&key).copied().or_else(|| { k.wants.push(Want::Emote(uri.clone())); None }));
+            let anim = anim_frame(ui, &key, Some(&MediaSource::Plain(uri.as_str().into())), 96, rect, false);
+            if let Some(t) = anim.or(still.map(|s| s.0)) { ui.painter().image(t, still.map_or(rect, |s| fit(rect, s.1)), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE); }
         }
         if !self.pills.is_empty() {
             // ponytail: a pill that wraps across rows gets no background (its text still links).

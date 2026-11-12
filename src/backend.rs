@@ -621,6 +621,7 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                         ui.send(move |m| if m.selected.as_ref() == Some(&room) { m.power = Some(power); });
                     });
                 },
+                Cmd::Anim(key, source, max) => if let Some(s) = accounts.get(cur) { fetch_anim(s.client.media(), ui.clone(), key, source, max); },
                 Cmd::Emote(uri) => if let Some(s) = accounts.get_mut(cur) { s.fetch_emote(uri); },
                 Cmd::Avatar(uri) => if let Some(s) = accounts.get_mut(cur) { s.fetch_avatar(Some(&uri)); },
                 // ponytail: 4096 cap keeps textures under GPU limits; tile if anyone posts a 10k panorama.

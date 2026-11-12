@@ -579,6 +579,8 @@ impl eframe::App for Maser {
             self.logout_modal(ctx);
             // What pills were drawn without this frame: textures we have go in next frame, the
             // rest is asked of the SDK (which fetches each thing once).
+            anim_always(self.layout.autoplay);
+            for (key, source, max) in anim_wants() { self.send(Cmd::Anim(key, source, max)); }
             for w in pill_wants() { match w {
                 Want::Avatar(u) => match self.tex(ctx, &u) { Some(t) => { pill_tex(u, t); ctx.request_repaint(); } None => self.send(Cmd::Avatar(u.into())) },
                 Want::Emote(u) => match self.tex(ctx, &format!("e:{u}")) { Some(t) => { pill_tex(format!("e:{u}"), t); ctx.request_repaint(); } None => self.send(Cmd::Emote(u.into())) },

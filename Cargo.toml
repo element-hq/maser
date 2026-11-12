@@ -26,8 +26,8 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 url = "2"
-# Avatars: decode thumbnails; screenshots.
-image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+# Avatars: decode thumbnails; screenshots. gif: animated images and custom emoji.
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif"] }
 # Placeholder for image/video thumbnails until they load.
 blurhash = { version = "0.2", default-features = false }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }

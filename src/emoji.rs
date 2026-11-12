@@ -119,10 +119,12 @@ const CELL: f32 = 34.0;
 impl Maser {
     /// A custom emoji (an mxc URI) fitted in `rect`, asked for until it is here.
     pub(crate) fn paint_emote(&mut self, ui: &egui::Ui, rect: Rect, uri: &str) {
-        match self.tex(ui.ctx(), &format!("e:{uri}")) {
-            Some((t, size)) => { ui.painter().image(t, fit(rect, size), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE); }
-            None => self.send(Cmd::Emote(uri.into())),
-        }
+        let key = format!("e:{uri}");
+        let still = self.tex(ui.ctx(), &key);
+        if still.is_none() { self.send(Cmd::Emote(uri.into())); }
+        // (An animated one plays as animated images do: its frames are asked for when it is first to play.)
+        let anim = anim_frame(ui, &key, Some(&MediaSource::Plain(uri.into())), 96, rect, false);
+        if let Some(t) = anim.or(still.map(|s| s.0)) { ui.painter().image(t, still.map_or(rect, |s| fit(rect, s.1)), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE); }
     }
 
     /// What a custom emoji is called in the packs this room can use (":shortcode:").
