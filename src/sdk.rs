@@ -706,6 +706,36 @@ pub(crate) fn fetch_image(media: matrix_sdk::Media, ui: UiSender, tx: UnboundedS
     });
 }
 
+/// An animated GIF's frames to the UI (`anim_set`) as textures fitted to `max` pixels a side, each with when it
+/// ends (seconds from the start); none if it is not one, or is a single frame.
+// ponytail: GIF only (no animated WebP or APNG); frames stay for the session and stop at ~64 MB of pixels an image.
+pub(crate) fn fetch_anim(media: matrix_sdk::Media, ui: UiSender, key: String, source: MediaSource, max: u32) {
+    tokio::spawn(async move {
+        let bytes = media.get_media_content(&MediaRequestParameters { source, format: MediaFormat::File }, true).await.unwrap_or_default();
+        let (ctx, name) = (ui.ctx.clone(), key.clone());
+        let frames = tokio::task::spawn_blocking(move || {
+            use image::AnimationDecoder;
+            let (mut out, mut end, mut budget) = (vec![], 0.0, 64i64 << 20);
+            let Ok(dec) = image::codecs::gif::GifDecoder::new(std::io::Cursor::new(&bytes)) else { return out };
+            for f in dec.into_frames().map_while(Result::ok) {
+                // (As browsers do: a delay too short to mean it is a tenth of a second.)
+                let (n, d) = f.delay().numer_denom_ms();
+                let ms = n as f64 / d.max(1) as f64;
+                end += if ms < 20.0 { 0.1 } else { ms / 1000.0 };
+                let mut img = image::DynamicImage::ImageRgba8(f.into_buffer());
+                if img.width() > max || img.height() > max { img = img.thumbnail(max, max); }
+                let rgba = img.to_rgba8();
+                budget -= rgba.len() as i64;
+                if budget < 0 { break; }
+                out.push((ctx.load_texture(&name, Image::from_rgba_unmultiplied([rgba.width() as usize, rgba.height() as usize], &rgba), egui::TextureOptions::LINEAR), end));
+            }
+            if out.len() < 2 { out.clear(); }
+            out
+        }).await.unwrap_or_default();
+        ui.send(move |_| anim_set(key, frames));
+    });
+}
+
 /// What an attachment is known by (`Media::key`): its URI.
 pub(crate) fn media_key(source: &MediaSource) -> String {
     match source { MediaSource::Plain(u) => u.to_string(), MediaSource::Encrypted(f) => f.url.to_string() }
@@ -749,7 +779,7 @@ pub(crate) fn attachment(m: &matrix_sdk::ruma::events::room::message::MessageTyp
         Media { key, source: source.clone(), blurhash: blurhash.cloned(), w: w.map(u64::from).unwrap_or(0) as u32, h: h.map(u64::from).unwrap_or(0) as u32, video, file: false, size: size.map(u64::from).unwrap_or(0), mime: String::new(), caption, name: filename.cloned().unwrap_or_else(|| body.to_owned()) }
     };
     match m {
-        MessageType::Image(c) => { let i = c.info.as_deref(); Some(media(&c.source, i.and_then(|i| i.thumbnail_source.as_ref()), i.and_then(|i| i.blurhash.as_ref()), i.and_then(|i| i.width), i.and_then(|i| i.height), false, &c.body, c.filename.as_ref(), i.and_then(|i| i.size))) }
+        MessageType::Image(c) => { let i = c.info.as_deref(); Some(Media { mime: i.and_then(|i| i.mimetype.clone()).unwrap_or_default(), ..media(&c.source, i.and_then(|i| i.thumbnail_source.as_ref()), i.and_then(|i| i.blurhash.as_ref()), i.and_then(|i| i.width), i.and_then(|i| i.height), false, &c.body, c.filename.as_ref(), i.and_then(|i| i.size)) }) }
         MessageType::Video(c) => { let i = c.info.as_deref(); Some(media(&c.source, i.and_then(|i| i.thumbnail_source.as_ref()), i.and_then(|i| i.blurhash.as_ref()), i.and_then(|i| i.width), i.and_then(|i| i.height), true, &c.body, c.filename.as_ref(), i.and_then(|i| i.size))) }
         // Files and audio: a card, no thumbnail (built as a video so none is fetched).
         MessageType::File(c) => { let i = c.info.as_deref(); Some(Media { video: false, file: true, mime: i.and_then(|i| i.mimetype.clone()).unwrap_or_default(), ..media(&c.source, None, None, None, None, true, &c.body, c.filename.as_ref(), i.and_then(|i| i.size)) }) }

@@ -286,6 +286,9 @@ struct Persisted {
     /// People and rooms are one section of it ("Chats"), not two.
     #[serde(default)]
     combined: bool,
+    /// Animated images play all the time, not only while pointed at.
+    #[serde(default)]
+    autoplay: bool,
     /// The SFU our side of a call publishes on, host:port (empty: `rtc::SFU`).
     #[serde(default)]
     sfu: String,
@@ -512,6 +515,8 @@ enum Cmd {
     Paginate(OwnedRoomId),
     /// Toggle a reaction (key) on a timeline item (event or transaction id).
     React(OwnedRoomId, String, String),
+    /// Fetch an animated image's frames (`anim_frame` plays them): its key, where it is, and the most pixels a side to keep.
+    Anim(String, MediaSource, u32),
     /// Fetch a custom emoji's image (keyed `e:<uri>`).
     Emote(OwnedMxcUri),
     /// Load the joined member list for the right panel.

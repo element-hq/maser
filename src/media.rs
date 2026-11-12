@@ -2,6 +2,33 @@
 
 use super::*;
 
+/// Animated images: each one's frames (a texture and when it ends, in seconds from the start; none: not animated,
+/// or not here yet), those to ask the SDK for, and whether they play without being pointed at (the setting).
+#[derive(Default)]
+struct Anims { known: HashMap<String, Vec<(egui::TextureHandle, f64)>>, wants: Vec<(String, MediaSource, u32)>, always: bool }
+
+thread_local! { static ANIMS: std::cell::RefCell<Anims> = Default::default(); }
+
+pub(crate) fn anim_always(on: bool) { ANIMS.with_borrow_mut(|a| a.always = on); }
+pub(crate) fn anim_wants() -> Vec<(String, MediaSource, u32)> { ANIMS.with_borrow_mut(|a| std::mem::take(&mut a.wants)) }
+pub(crate) fn anim_set(key: String, frames: Vec<(egui::TextureHandle, f64)>) { ANIMS.with_borrow_mut(|a| { a.known.insert(key, frames); }); }
+
+/// The frame to show now of the animated image `key`, while it plays: pointed at (in `rect`), or always (the
+/// setting, or `play`). One not here yet is asked for, once (from `source`, to fit `max` pixels a side).
+pub(crate) fn anim_frame(ui: &egui::Ui, key: &str, source: Option<&MediaSource>, max: u32, rect: Rect, play: bool) -> Option<egui::TextureId> {
+    ANIMS.with_borrow_mut(|a| {
+        if !(play || a.always || ui.rect_contains_pointer(rect)) { return None; }
+        let Some(frames) = a.known.get(key) else {
+            if let Some(s) = source { a.known.insert(key.to_owned(), vec![]); a.wants.push((key.to_owned(), s.clone(), max)); }
+            return None;
+        };
+        let t = ui.input(|i| i.time) % frames.last()?.1;
+        let (tex, end) = frames.iter().find(|f| t < f.1)?;
+        ui.ctx().request_repaint_after(Duration::from_secs_f64((end - t).max(0.01)));
+        Some(tex.id())
+    })
+}
+
 /// "geo:lat,lon;u=35" -> (lat, lon).
 pub(crate) fn geo(uri: &str) -> Option<(f64, f64)> {
     let (lat, lon) = uri.strip_prefix("geo:")?.split(';').next()?.split_once(',')?;
@@ -233,11 +260,21 @@ impl Maser {
             }
             self.tex(ui.ctx(), &key)
         });
+        // An animated one plays (pointed at, or always: the setting); still, it says what it is.
+        let gif = m.mime == "image/gif";
+        let anim = if gif { anim_frame(ui, &m.key, Some(&m.source), 800, rect, false) } else { None };
         match tex {
+            _ if anim.is_some() => { ui.painter().image(anim.unwrap(), rect, uv, Color32::WHITE); }
             // The thumbnail keeps its own aspect inside the box (info can be wrong or missing).
             Some((t, size)) if thumb.is_some() => { let k = (rect.width() / size.x).min(rect.height() / size.y); ui.painter().image(t, Rect::from_center_size(rect.center(), size * k), uv, Color32::WHITE); }
             Some((t, _)) => { ui.painter().image(t, rect, uv, Color32::WHITE); }
             None => { ui.painter().rect_filled(rect, 4.0, veil(16)); }
+        }
+        if gif && anim.is_none() {
+            let g = ui.painter().layout_no_wrap("GIF".to_owned(), FontId::new(11.0, bold_family()), Color32::WHITE);
+            let tag = Rect::from_min_size(rect.left_bottom() + Vec2::new(8.0, -8.0 - g.size().y - 4.0), g.size() + Vec2::new(10.0, 4.0));
+            ui.painter().rect_filled(tag, 4.0, Color32::from_black_alpha(160));
+            ui.painter().galley(tag.min + Vec2::new(5.0, 2.0), g, Color32::PLACEHOLDER);
         }
         let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
         // The video playing here takes over its thumbnail (and its clicks).
@@ -342,6 +379,8 @@ impl Maser {
             if let Some((t, size)) = tex {
                 let s = (inner.width() / size.x).min(inner.height() / size.y).min(1.0); // never beyond natural size (one image pixel per point, as browsers do)
                 let r = egui::Rect::from_center_size(inner.center(), size * s);
+                // (An animated one plays here whatever the setting. ponytail: from the timeline's frames, 800 pixels a side at most.)
+                let t = if let Lightbox::Image(key, ..) = &lb { anim_frame(ui, key, None, 800, r, true).unwrap_or(t) } else { t };
                 ui.painter().image(t, r, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::WHITE);
                 if let Lightbox::Image(key, ..) = &lb && let Some(&p) = self.downloads.get(key) { progress(ui, r, 0.0, p); }
             }
