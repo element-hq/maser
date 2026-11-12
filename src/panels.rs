@@ -276,6 +276,11 @@ impl Maser {
                     });
                 }
                 Panel::Member(m) => {
+                    // A profile the member list resolved (before or since this was opened) is this one's too.
+                    let m = match self.members.binary_search_by(|x| x.id.cmp(&m.id)) {
+                        Ok(i) if !m.resolved && self.members[i].resolved => { let found = self.members[i].clone(); self.panel = Panel::Member(found.clone()); found }
+                        _ => m,
+                    };
                     Self::header(ui, |ui| {
                         self.back_button(ui);
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| if self.icon_button(ui, "close").clicked() { self.panel = Panel::None; });
@@ -298,32 +303,6 @@ impl Maser {
                         ui.add_space(8.0);
                         ui.label(bold(&m.name).size(16.0));
                         ui.label(RichText::new(&m.id).size(12.0).color(c(TEXT_SECONDARY)));
-                        // Their standing with us: verified or not, and the devices they have not verified themselves.
-                        if let Some(t) = self.trust_of(&m.id) {
-                            let mut line = |m: &mut Maser, ui: &mut egui::Ui, icon: &'static str, colour: u32, text: String| {
-                                let galley = ui.painter().layout_no_wrap(text, FontId::proportional(13.0), c(colour));
-                                let (rect, _) = ui.allocate_exact_size(Vec2::new(20.0 + galley.size().x, 20.0), Sense::hover());
-                                let tex = m.icon(ui.ctx(), icon);
-                                egui::Image::from_texture((tex, Vec2::splat(48.0))).tint(c(colour)).paint_at(ui, Rect::from_min_size(rect.min + Vec2::new(0.0, 2.0), Vec2::splat(16.0)));
-                                ui.painter().galley(pos2(rect.left() + 20.0, rect.center().y - galley.size().y / 2.0), galley, Color32::PLACEHOLDER);
-                            };
-                            if t.verified { ui.add_space(8.0); line(self, ui, "verified", ACCENT, "Verified".into()); }
-                            // The devices: lines that start together, the block of them centred (as wide as its widest line).
-                            let groups = [(&t.unverified, "error", CRITICAL, "unverified"), (&t.signed, "verified", ACCENT, "verified")].map(|(devices, icon, colour, kind)| {
-                                let names: Vec<String> = devices.iter().map(|(id, name)| if name.is_empty() { id.clone() } else { format!("{name} ({id})") }).collect();
-                                (format!("{} {kind} device{}", names.len(), if names.len() == 1 { "" } else { "s" }), names, icon, colour)
-                            });
-                            let width = groups.iter().filter(|g| !g.1.is_empty()).flat_map(|g| g.1.iter().map(|n| (n, 12.0, 0.0)).chain([(&g.0, 13.0, 20.0)]))
-                                .map(|(text, size, pad)| pad + ui.painter().layout_no_wrap(text.clone(), FontId::proportional(size), Color32::PLACEHOLDER).size().x).fold(0.0, f32::max).min(ui.available_width());
-                            if width > 0.0 {
-                                ui.add_space(12.0);
-                                ui.allocate_ui_with_layout(Vec2::new(width, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| for (head, names, icon, colour) in groups {
-                                    if names.is_empty() { continue }
-                                    line(self, ui, icon, colour, head);
-                                    for n in names { ui.add(Label::new(RichText::new(n).size(12.0).color(c(TEXT_SECONDARY))).wrap()); }
-                                });
-                            }
-                        }
                         let (Some(room), Some(user)) = (room, user) else { return };
                         if let Some(p) = &power {
                             ui.add_space(8.0);
@@ -347,6 +326,43 @@ impl Maser {
                                 }
                             } else {
                                 ui.label(RichText::new(role(p.level)).color(c(TEXT_SECONDARY)));
+                            }
+                        }
+                        // Their standing with us: verified or not, and the devices they have not verified themselves.
+                        if let Some(t) = self.trust_of(&m.id) {
+                            // (`fold`: a chevron after it, down while what it heads is showing; a click turns it.)
+                            let mut line = |m: &mut Maser, ui: &mut egui::Ui, icon: &'static str, colour: u32, text: String, fold: Option<bool>| {
+                                let galley = ui.painter().layout_no_wrap(text, FontId::proportional(13.0), c(colour));
+                                let (rect, resp) = ui.allocate_exact_size(Vec2::new(20.0 + galley.size().x + if fold.is_some() { 18.0 } else { 0.0 }, 20.0), if fold.is_some() { Sense::click() } else { Sense::hover() });
+                                let tex = m.icon(ui.ctx(), icon);
+                                egui::Image::from_texture((tex, Vec2::splat(48.0))).tint(c(colour)).paint_at(ui, Rect::from_min_size(rect.min + Vec2::new(0.0, 2.0), Vec2::splat(16.0)));
+                                if let Some(open) = fold {
+                                    let chevron = m.icon(ui.ctx(), if open { "chevron-down" } else { "chevron-right" });
+                                    egui::Image::from_texture((chevron, Vec2::splat(48.0))).tint(c(TEXT_SECONDARY)).paint_at(ui, Rect::from_min_size(pos2(rect.right() - 16.0, rect.top() + 2.0), Vec2::splat(16.0)));
+                                }
+                                ui.painter().galley(pos2(rect.left() + 20.0, rect.center().y - galley.size().y / 2.0), galley, Color32::PLACEHOLDER);
+                                resp.on_hover_cursor(if fold.is_some() { egui::CursorIcon::PointingHand } else { egui::CursorIcon::Default }).clicked()
+                            };
+                            if t.verified { ui.add_space(8.0); line(self, ui, "verified", ACCENT, "Verified".into(), None); }
+                            // The devices: lines that start together, the block of them centred (as wide as its widest line).
+                            let groups = [(&t.unverified, "error", CRITICAL, "unverified"), (&t.signed, "verified", ACCENT, "verified")].map(|(devices, icon, colour, kind)| {
+                                let names: Vec<String> = devices.iter().map(|(id, name)| if name.is_empty() { id.clone() } else { format!("{name} ({id})") }).collect();
+                                (format!("{} {kind} device{}", names.len(), if names.len() == 1 { "" } else { "s" }), names, icon, colour)
+                            });
+                            // The verified ones (there can be many, and nothing to do about them) stay folded away until asked for.
+                            let unfold = egui::Id::unique(("verified devices", &m.id));
+                            let open = ui.data(|d| d.get_temp::<bool>(unfold)).unwrap_or(false);
+                            let shown = |icon: &str| icon != "verified" || open;
+                            let width = groups.iter().filter(|g| !g.1.is_empty()).flat_map(|g| g.1.iter().filter(|_| shown(g.2)).map(|n| (n, 12.0, 0.0)).chain([(&g.0, 13.0, if g.2 == "verified" { 38.0 } else { 20.0 })]))
+                                .map(|(text, size, pad)| pad + ui.painter().layout_no_wrap(text.clone(), FontId::proportional(size), Color32::PLACEHOLDER).size().x).fold(0.0, f32::max).min(ui.available_width());
+                            if width > 0.0 {
+                                ui.add_space(12.0);
+                                ui.allocate_ui_with_layout(Vec2::new(width, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| for (head, names, icon, colour) in groups {
+                                    if names.is_empty() { continue }
+                                    if line(self, ui, icon, colour, head, (icon == "verified").then_some(open)) { ui.data_mut(|d| d.insert_temp(unfold, !open)); }
+                                    if !shown(icon) { continue }
+                                    for n in names { ui.add(Label::new(RichText::new(n).size(12.0).color(c(TEXT_SECONDARY))).wrap()); }
+                                });
                             }
                         }
                         ui.add_space(12.0);
