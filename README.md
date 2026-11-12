@@ -22,7 +22,7 @@ and Windows builds cross-compile but have never been run.
 * **Custom emoji**: MSC2545 image packs (your own, the room's, and rooms enabled everywhere) in
   the picker, as reactions, and in messages as `:shortcode:`, with an editor for your own pack
   (Settings) and a room's (Room settings).
-* **Media**: images, files and video with upload and download progress, an in-app video player,
+* **Media**: images (with a zooming viewer), files and video with upload and download progress, an in-app video player,
   static and live location sharing on a map.
 * **Composer**: Markdown, mentions and room completion, per-room drafts, attachments by picker,
   paste or drag and drop.
