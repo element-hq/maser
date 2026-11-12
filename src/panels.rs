@@ -70,10 +70,12 @@ impl Maser {
     /// under it. Both the room header and the members header use it, so the lines coincide.
     pub(crate) fn header(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) -> f32 {
         let top = ui.clip_rect().top();
-        let h = HEADER - (ui.cursor().top() - top) - SPACE_2X;
+        // As much room under the content as the panel's margin leaves over it: it sits at the middle of HEADER.
+        let pad = ui.cursor().top() - top;
+        let h = HEADER - 2.0 * pad;
         let inner = ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), h), Layout::left_to_right(Align::Center), add).response.rect;
         // A header grown past HEADER (an expanded topic) keeps a grid unit under its content.
-        let y = if inner.bottom() > top + HEADER - SPACE_2X { inner.bottom() + SPACE_2X } else { top + HEADER - 1.0 };
+        let y = if inner.bottom() > top + HEADER - pad { inner.bottom() + SPACE_2X } else { top + HEADER - 1.0 };
         ui.painter().hline(ui.clip_rect().x_range(), y, ui.visuals().widgets.noninteractive.bg_stroke);
         ui.add_space((y - ui.cursor().top()).max(0.0)); // from the cursor, which is an item spacing past `inner`
         y
