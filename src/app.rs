@@ -191,6 +191,9 @@ impl Maser {
         self.marker_done |= !items.is_empty();
         // Something new moves the timeline anyway: the typing line's hole can go with it.
         if self.typing.is_empty() && items.len() != self.items.len() { self.typing_hole = false; }
+        // Emptied (the SDK reset the room's cache, on a gappy sync say): its start is no longer loaded,
+        // so the fill below asks again (a thread, whose events only come by paginating, stayed blank).
+        if items.is_empty() && !self.items.is_empty() { self.at_start = false; }
         self.shown += items.len().saturating_sub(self.items.len());
         self.items = items;
         if self.items.iter().filter(|i| matches!(i.kind, Kind::Msg { .. })).count() < 15 {
