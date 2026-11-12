@@ -265,6 +265,12 @@ impl Text {
         self
     }
 
+    /// All of it bold (bar what is in another face: code).
+    pub(crate) fn strong(mut self) -> Text {
+        for s in &mut self.job.sections { if s.format.font_id.family == egui::FontFamily::Proportional { s.format.font_id.family = bold_family(); } }
+        self
+    }
+
     /// As one line of one size, for a preview: blocks run together, headings no bigger than the
     /// rest.
     pub(crate) fn inline(mut self, size: f32) -> Text {
