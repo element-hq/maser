@@ -339,6 +339,7 @@ impl eframe::App for Maser {
             if !self.rooms.is_empty() { self.restore_room = None; }
             if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::OpenBracket)) { self.step(-1); }
             if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::CloseBracket)) { self.step(1); }
+            if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Comma)) { self.settings = true; }
             if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::K)) {
                 self.switcher = if self.switcher.is_some() { None } else { Some((String::new(), 0)) };
             }
