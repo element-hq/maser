@@ -13,11 +13,11 @@ impl Maser {
         let left = egui::Panel::left("rooms").default_size(self.layout.left.unwrap_or(300.0)).min_size(200.0).max_size(max).show(ui, |ui| {
             self.room_list_header(ui);
             let style = self.layout.list;
-            if style == ListStyle::Filtered { self.filter_pills(ui); }
+            if self.layout.pills { self.filter_pills(ui); }
             let gap = std::mem::replace(&mut ui.spacing_mut().item_spacing.y, 0.0);
             let within = self.space.clone().map(|s| self.space_rooms(&s));
             // The pill that is on (`PILLS`) leaves in only its rooms.
-            let pill = self.list_filter.filter(|_| style == ListStyle::Filtered);
+            let pill = self.list_filter.filter(|_| self.layout.pills);
             let kept = |r: &RoomSummary| match pill { Some(0) => r.unread > 0 || r.notifs > 0 || r.marked || r.section == Section::Invite, Some(1) => r.dm.is_some(), Some(2) => r.dm.is_none(), Some(_) => r.mentions > 0, None => true };
             // Sections with nothing in them are left out (bar Rooms, so the list is never bare).
             // Rows are (which room, how tall): with thousands of rooms only those in view are laid out.
@@ -30,14 +30,15 @@ impl Maser {
             if style == ListStyle::Scrolling { return self.sections_scrolling(ui, &groups, &open, gap); }
             egui::ScrollArea::vertical().id_salt("room list").auto_shrink(false).show(ui, |ui| {
             for (n, (label, list)) in groups.iter().enumerate() {
-                if !self.section_head(ui, label, list, open[n], false) { continue; }
+                // (Resizable sections have a hairline between them.)
+                if !self.section_head(ui, label, list, open[n], style == ListStyle::Resizable && n > 0) { continue; }
                 // A section shows its first ten rooms or so: as much of it as its height, which the strip
                 // under it drags (remembered), up to all of it. The list as a whole scrolls.
                 // (Less the space under its last row: the strip and the next section's title are space enough.)
                 let tall = |rows: usize| (4.0 + list.iter().take(rows).map(|(_, h)| h).sum::<f32>() - (ROW - 40.0)).max(0.0);
                 let (content, ten) = (tall(list.len()), tall(10));
                 let least = content.min(tall(1));
-                // (With the filter pills, sections are whole and not for dragging.)
+                // (`Whole`: sections are whole and not for dragging.)
                 let resizable = style == ListStyle::Resizable;
                 let h = if resizable { self.layout.sections.get(*label).copied().unwrap_or(ten).clamp(least, content) } else { content };
                 let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), h), Sense::hover());
@@ -60,8 +61,6 @@ impl Maser {
                 let (grip, drag) = ui.allocate_exact_size(Vec2::new(ui.available_width(), GRIP), if resizable { Sense::drag() } else { Sense::hover() });
                 if !resizable { continue; }
                 let drag = drag.on_hover_cursor(egui::CursorIcon::ResizeVertical);
-                // The line between it and the next section shows only while pointed at or dragged, across the panel's margins.
-                if drag.hovered() || drag.dragged() { ui.painter().with_clip_rect(ui.clip_rect().expand2(Vec2::new(8.0, 0.0))).hline((grip.left() - 8.0)..=(grip.right() + 8.0), grip.center().y, Stroke::new(1.0, c(BORDER))); }
                 if drag.dragged() {
                     // Dragged past the bottom (or top) of the list, it keeps going for as long as it is held
                     // there, faster the further past, the list scrolling to keep the strip where it is.
@@ -79,7 +78,7 @@ impl Maser {
         self.layout.left = Some(left);
     }
 
-    /// The filter pills over the list (`ListStyle::Filtered`): one on at a time, a click on it turns it off.
+    /// The filter pills over the list (a setting): one on at a time, a click on it turns it off.
     const PILLS: [&str; 4] = ["Unread", "People", "Rooms", "Mentions"];
     fn filter_pills(&mut self, ui: &mut egui::Ui) {
         ui.add_space(6.0);
