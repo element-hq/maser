@@ -158,7 +158,7 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
             Some((key, img)) = avatar_rx.recv() => {
                 ui.send(move |m| { m.images.insert(key, img); });
             },
-            (threaded, Some(diffs)) = diffs => if let Some(s) = accounts.get_mut(cur) && let Some((items, _, tl)) = (if threaded { &mut s.thread } else { &mut s.live }) {
+            (threaded, Some(diffs)) = diffs => if let Some(s) = accounts.get_mut(cur) && let Some((items, _, _)) = (if threaded { &mut s.thread } else { &mut s.live }) {
                 if std::env::var_os("MASER_TRACE").is_some() { eprintln!("diffs: t {:.3} {}", t(), diffs.iter().map(|d| match d { VectorDiff::PushBack { .. } => "push".to_owned(), VectorDiff::Set { index, .. } => format!("set {index}"), VectorDiff::Remove { index } => format!("remove {index}"), VectorDiff::Insert { index, .. } => format!("insert {index}"), VectorDiff::Reset { values } => format!("reset {}", values.len()), VectorDiff::PushFront { .. } => "pushfront".into(), VectorDiff::Clear => "clear".into(), VectorDiff::Append { values } => format!("append {}", values.len()), _ => "other".into() }).collect::<Vec<_>>().join(" ")); }
                 for d in diffs { d.apply(items); }
                 if std::env::var_os("MASER_TRACE").is_some() { eprintln!("items: {}", items.iter().filter_map(|i| i.as_event()).map(|e| format!("{}{}", if e.is_local_echo() { "L:" } else { "" }, format!("{:?}", e.identifier()))).collect::<Vec<_>>().join(" ")); }
