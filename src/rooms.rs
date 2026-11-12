@@ -476,15 +476,18 @@ pub(crate) fn run(client: Client, ui: UiSender, cmd: RoomCmd) {
                 });
             }
             RoomCmd::PackSave { room, key, content, everywhere, open } => {
+                let before = match &open { Some(open) => emotes(&client, open).await, None => vec![] };
                 let saved = save_pack(&client, room.as_deref(), &key, content, everywhere).await;
                 let ok = saved.is_ok();
                 ui.send(move |m| match saved { Ok(()) => m.pack = None, Err(e) => if let Some(p) = &mut m.pack { (p.busy, p.err) = (false, Some(e)); } });
                 // The room on screen's emoji, once the change has come back down the sync (looked for each second:
                 // a busy server takes a while; given up on after 20, as when the save changed nothing they show).
                 if ok && let Some(open) = open {
-                    tokio::time::sleep(Duration::from_secs(2)).await;
-                    let packs = emotes(&client, &open).await;
-                    ui.send(move |m| if m.selected.as_ref() == Some(&open) { m.emotes = packs; });
+                    for _ in 0..20 {
+                        tokio::time::sleep(Duration::from_secs(1)).await;
+                        let packs = emotes(&client, &open).await;
+                        if packs != before { ui.send(move |m| if m.selected.as_ref() == Some(&open) { m.emotes = packs; }); break; }
+                    }
                 }
                 return;
             }
