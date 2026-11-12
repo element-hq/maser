@@ -566,7 +566,7 @@ impl Sdk {
                     _ => { to_fetch.extend(e.event_id().map(|id| id.to_owned())); (r.event_id.to_string(), String::new(), "…".to_owned(), None, None) }
                 }),
                 kind,
-                reactions: e.reactions().iter().map(|(k, by)| (k.clone(), by.len(), me.as_ref().is_some_and(|m| by.contains_key(m)))).collect(),
+                reactions: e.reactions().iter().map(|(k, by)| (k.clone(), by.keys().map(|u| names.get(u.as_str()).cloned().unwrap_or_else(|| u.localpart().to_owned())).collect(), me.as_ref().is_some_and(|m| by.contains_key(m)))).collect(),
                 ts: e.timestamp().0.into(), own: e.is_own(), local: e.is_local_echo(),
                 upload: match e.send_state() {
                     Some(EventSendState::NotSentYet { progress }) => Some(progress.as_ref().map_or(0.0, |p| p.progress.current as f32 / p.progress.total.max(1) as f32)),

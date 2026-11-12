@@ -72,7 +72,8 @@ impl Maser {
             // Chips: smaller than buttons, and pills.
             let s = ui.spacing_mut();
             (s.item_spacing, s.button_padding, s.interact_size.y) = (Vec2::splat(SPACE_1X), Vec2::new(SPACE_2X, SPACE_0_5X), SPACE_6X);
-            for (key, count, mine) in &i.reactions {
+            for (key, by, mine) in &i.reactions {
+                let count = by.len();
                 // A custom emoji (its key is the image's URI) is painted in the room left for it ahead of the count.
                 let custom = key.starts_with("mxc://");
                 let mut label = Text::plain(&if custom { count.to_string() } else { format!("{key} {count}") }, FONT_SIZE_BODY_SM, ui.visuals().text_color()).job;
@@ -80,8 +81,10 @@ impl Maser {
                 let mut chip = ui.add(egui::Button::new(label).corner_radius(SPACE_3X).selected(*mine));
                 if custom {
                     self.paint_emote(ui, Rect::from_center_size(pos2(chip.rect.left() + ui.spacing().button_padding.x + SPACE_2X, chip.rect.center().y), Vec2::splat(SPACE_4X)), key);
-                    if let Some(name) = self.emote_name(key) { chip = chip.on_hover_text(name); }
                 }
+                // Pointed at: who gave it, and what it is called.
+                let name = if custom { self.emote_name(key) } else { emojis::get(key).and_then(|e| e.shortcode()).map(|s| format!(":{s}:")) }.unwrap_or_else(|| key.clone());
+                chip = chip.on_hover_text(format!("{} reacted with {name}", listed(by)));
                 if chip.clicked() { self.send(Cmd::React(room.clone(), i.id.clone(), key.clone())); }
             }
         });
@@ -502,4 +505,24 @@ fn typing_texts() {
     assert_eq!(typing_text(&n(2)), "Alice and Bob are typing");
     assert_eq!(typing_text(&n(3)), "Alice, Bob and 1 other are typing");
     assert_eq!(typing_text(&n(5)), "Alice, Bob and 3 others are typing");
+}
+
+/// Names as a phrase: "Ann", "Ann and Bob", "Ann, Bob and Cy", and past six "Ann, Bob, Cy, Di, Ed, Flo and 3 others".
+fn listed(names: &[String]) -> String {
+    let (shown, more) = if names.len() > 7 { (&names[..6], names.len() - 6) } else { (names, 0) };
+    match (shown, more) {
+        ([], _) => String::new(),
+        ([one], 0) => one.clone(),
+        ([most @ .., last], 0) => format!("{} and {last}", most.join(", ")),
+        (all, n) => format!("{} and {n} others", all.join(", ")),
+    }
+}
+
+#[test]
+fn names_listed() {
+    let n = |k: usize| (0..k).map(|i| format!("u{i}")).collect::<Vec<_>>();
+    assert_eq!(listed(&n(1)), "u0");
+    assert_eq!(listed(&n(2)), "u0 and u1");
+    assert_eq!(listed(&n(3)), "u0, u1 and u2");
+    assert_eq!(listed(&n(9)), "u0, u1, u2, u3, u4, u5 and 3 others");
 }
