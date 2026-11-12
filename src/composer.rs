@@ -240,8 +240,8 @@ impl Maser {
                 job.append("", PILL_LEAD, fmt.clone());
                 job.append(label, 0.0, fmt.clone());
                 rest = &rest[i + label.len()..];
-                // (The pill's rounded end overhangs its label: what follows it directly, a colon say, clears it.)
-                if rest.starts_with(|c: char| !c.is_whitespace()) { job.append("", 6.0, fmt.clone()); }
+                // (Room for the pill's rounded end, and a gap before what follows: as the timeline's.)
+                job.append("", PILL_TAIL, fmt.clone());
             }
             job.append(rest, 0.0, fmt.clone());
             ui.fonts_mut(|f| f.layout_job(job))
@@ -301,7 +301,7 @@ impl Maser {
             egui::Area::new(input.with("mentions")).order(egui::Order::Foreground).pivot(egui::Align2::LEFT_BOTTOM).fixed_pos(edit.rect.left_top() - Vec2::new(0.0, 6.0)).show(ui.ctx(), |ui| {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
                     ui.set_width(edit.rect.width().min(360.0));
-                    for (n, (c_, _)) in m.cands.iter().enumerate() {
+                    for (n, (c_, url)) in m.cands.iter().enumerate() {
                         let bg = ui.painter().add(egui::Shape::Noop);
                         let row = ui.scope_builder(egui::UiBuilder::new().sense(Sense::click()), |ui| ui.horizontal(|ui| {
                             ui.set_width(ui.available_width());
