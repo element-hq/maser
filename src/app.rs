@@ -134,6 +134,17 @@ impl Maser {
         }
     }
 
+    /// (While several accounts are on:) whose a room row is, as a dog-ear at its top left corner
+    /// (`size` along each edge); several accounts share it as wedges fanned from the corner.
+    pub(crate) fn account_ear(&self, ui: &egui::Ui, corner: egui::Pos2, size: f32, who: &[OwnedUserId]) {
+        if who.is_empty() || self.accounts.iter().filter(|a| self.account_on(&a.user)).count() < 2 { return; }
+        // Where the ray `n` of `who.len()` equal turns from the top edge to the left one meets the ear's long side.
+        let at = |n: usize| { let a = n as f32 / who.len() as f32 * std::f32::consts::FRAC_PI_2; corner + Vec2::angled(a) * size / (a.cos() + a.sin()) };
+        for (n, u) in who.iter().enumerate() {
+            ui.painter().add(egui::Shape::convex_polygon(vec![corner, at(n), at(n + 1)], self.account_colour(u), Stroke::NONE));
+        }
+    }
+
     /// Back (-1) or forward (1) through the rooms viewed.
     pub(crate) fn step(&mut self, by: isize) {
         let Some(id) = self.trail.1.checked_add_signed(by).and_then(|n| Some((n, self.trail.0.get(n)?.clone()))) else { return };

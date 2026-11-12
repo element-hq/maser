@@ -381,15 +381,7 @@ impl Maser {
                     self.avatar(ui, r.avatar.as_ref(), r.id.as_str(), &r.name, 40.0);
                     ui.vertical(|ui| {
                         ui.set_max_width(ui.available_width());
-                        ui.horizontal(|ui| {
-                            // With several accounts on, whose room this is: their colours in a swatch before its name, as high as its line.
-                            if !r.who.is_empty() && self.accounts.iter().filter(|a| self.account_on(&a.user)).count() > 1 {
-                                ui.spacing_mut().item_spacing.x = 5.0;
-                                let (swatch, _) = ui.allocate_exact_size(Vec2::new(3.0, 16.0), Sense::hover());
-                                self.account_line(ui, swatch, &r.who);
-                            }
-                            ui.add(Label::new(bold(&r.name)).truncate().selectable(false));
-                        });
+                        ui.add(Label::new(bold(&r.name)).truncate().selectable(false));
                         // Formatted as the timeline has it (its first line's worth), links and all.
                         // ponytail: parsed afresh each frame for each row on screen; cache per room if a long list of formatted previews shows in a profile.
                         match &r.rich {
@@ -404,8 +396,12 @@ impl Maser {
         let (clicked, secondary) = preview.map_or((resp.clicked(), resp.secondary_clicked()), |(p, opened)| (resp.clicked() || (p.clicked() && !opened), resp.secondary_clicked() || p.secondary_clicked()));
         if sel || resp.contains_pointer() {
             let colour = if sel { c(SELECTED) } else { veil(8) };
-            ui.painter().set(bg, egui::Shape::rect_filled(resp.rect.expand2(Vec2::new(4.0, 4.0)), 8.0, colour));
+            // (Square at the top left while that corner has a dog-ear.)
+            let ears = self.accounts.iter().filter(|a| self.account_on(&a.user)).count() > 1;
+            ui.painter().set(bg, egui::Shape::rect_filled(resp.rect.expand2(Vec2::new(4.0, 4.0)), egui::CornerRadius { nw: if ears { 0 } else { 8 }, ne: 8, sw: 8, se: 8 }, colour));
         }
+        // With several accounts on, whose room this is: their colours in a dog-ear at the row's top left corner.
+        self.account_ear(ui, resp.rect.left_top() - Vec2::splat(4.0), 5.0, &r.who);
         let invite = r.section == Section::Invite;
         // An invitation is answered from its menu; any other room opens.
         if secondary || (invite && clicked) { self.room_menu = ui.ctx().pointer_latest_pos().map(|p| (r.id.clone(), p)); ui.ctx().request_discard("menu"); }
