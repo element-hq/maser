@@ -126,6 +126,9 @@ struct ThreadRow {
     name: String,
     /// Its newest reply, as a room's preview: "who: what".
     preview: Option<String>,
+    /// Either of those where it is formatted, as a room's (`RoomSummary::rich`): ("who: ", its HTML).
+    name_rich: Option<(String, String)>,
+    rich: Option<(String, String)>,
     replies: u32,
     /// When it was last replied to.
     ts: u64,

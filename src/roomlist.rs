@@ -433,15 +433,17 @@ impl Maser {
                 crate::panels::thread_badge(ui, t);
             });
             // As a room's row in small: its name (the root message) over its newest reply.
-            let mut name = plain_job(&t.name, 13.0, inner.visuals().text_color());
-            for s in &mut name.sections { s.format.font_id.family = bold_family(); }
+            // (Each formatted as a room's preview is: its first line's worth, links and all.)
+            let line = |rich_: &Option<(String, String)>, plain: &str, size: f32, colour: Color32| match rich_ { Some((lead, html)) => rich(html, lead, size, colour), None => Text::plain(plain, size, colour) }.inline(size);
+            let name = line(&t.name_rich, &t.name, 13.0, inner.visuals().text_color()).strong();
             let size = inner.available_size();
             let (said, opened) = inner.allocate_ui_with_layout(size, Layout::top_down(Align::LEFT), |ui| {
                 ui.add_space(2.0);
-                ui.add(Label::new(name).truncate().selectable(false));
-                Text::plain(t.preview.as_deref().unwrap_or(""), 12.0, c(TEXT_SECONDARY)).show(ui, true, Sense::hover())
+                let (name, on_link) = name.show(ui, true, Sense::hover());
+                let (said, opened) = line(&t.rich, t.preview.as_deref().unwrap_or(""), 12.0, c(TEXT_SECONDARY)).show(ui, true, Sense::hover());
+                (name.clicked() || said.clicked(), on_link || opened)
             }).inner;
-            if row.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() || (said.clicked() && !opened) { self.open(r.id.clone()); self.open_thread(t.root.clone()); }
+            if row.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() || (said && !opened) { self.open(r.id.clone()); self.open_thread(t.root.clone()); }
         }
         if !r.threads.is_empty() { ui.add_space(8.0); }
         ui.spacing_mut().item_spacing.y = gap;

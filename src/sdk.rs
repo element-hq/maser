@@ -498,14 +498,18 @@ fn clip_keeps_words_whole() {
 }
 
 pub(crate) async fn list_threads(room: &Room) -> Vec<ThreadRow> {
+    use matrix_sdk::ruma::events::room::message::{MessageFormat, MessageType};
     let service = matrix_sdk_ui::timeline::thread_list_service::ThreadListService::new(room.clone());
     // ponytail: the first page only; page on (and keep the service, which follows new replies) for rooms with more.
     if let Err(e) = service.paginate().await { eprintln!("maser: threads: {e:?}"); }
-    // "Who: what they said" (its first line), as a room's preview.
+    // "Who: what they said" (its first line), as a room's preview; and, where it is formatted, ("who: ", its HTML).
     let said = |e: &matrix_sdk_ui::timeline::thread_list_service::ThreadListItemEvent| {
-        let body = clip(e.content.as_ref()?.as_message()?.body().lines().next().unwrap_or(""), 80);
+        let m = e.content.as_ref()?.as_message()?;
+        let body = clip(m.body().lines().next().unwrap_or(""), 80);
         let who = if e.is_own { "You".to_owned() } else { match &e.sender_profile { TimelineDetails::Ready(p) => p.display_name.clone(), _ => None }.unwrap_or_else(|| e.sender.localpart().to_owned()) };
-        (!body.is_empty()).then(|| format!("{who}: {body}"))
+        let html = match m.msgtype() { MessageType::Text(t) => t.formatted.as_ref(), MessageType::Notice(t) => t.formatted.as_ref(), MessageType::Emote(t) => t.formatted.as_ref(), _ => None }
+            .filter(|f| f.format == MessageFormat::Html).map(|f| (format!("{who}: "), f.body.clone()));
+        (!body.is_empty()).then(|| (format!("{who}: {body}"), html))
     };
     let full = |e: &matrix_sdk_ui::timeline::thread_list_service::ThreadListItemEvent| {
         let p = match &e.sender_profile { TimelineDetails::Ready(p) => Some(p), _ => None };
@@ -514,17 +518,19 @@ pub(crate) async fn list_threads(room: &Room) -> Vec<ThreadRow> {
             body: e.content.as_ref().and_then(|c| c.as_message()).map(|m| strip_reply_fallback(m.body()).chars().take(300).collect()).unwrap_or_default(), ts: e.timestamp.0.into(),
         }
     };
-    service.items().into_iter().map(|t| ThreadRow {
+    service.items().into_iter().map(|t| { let (name, preview) = (said(&t.root_event), t.latest_event.as_ref().and_then(said)); ThreadRow {
         root: t.root_event.event_id.to_string(),
         first: full(&t.root_event),
         latest: t.latest_event.as_ref().map(full),
-        name: said(&t.root_event).unwrap_or_else(|| "Thread".to_owned()),
-        preview: t.latest_event.as_ref().and_then(said),
+        name_rich: name.as_ref().and_then(|n| n.1.clone()),
+        name: name.map_or_else(|| "Thread".to_owned(), |n| n.0),
+        rich: preview.as_ref().and_then(|p| p.1.clone()),
+        preview: preview.map(|p| p.0),
         replies: t.num_replies,
         ts: t.latest_event.as_ref().unwrap_or(&t.root_event).timestamp.0.into(),
         unread: 0,
         notifs: 0,
-    }).collect()
+    } }).collect()
 }
 
 /// How much of each thread we have not read, as the event cache counts it.
