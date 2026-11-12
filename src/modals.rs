@@ -7,9 +7,11 @@ impl Maser {
     pub(crate) fn switcher(&mut self, ctx: &egui::Context) {
         let Some((mut q, mut sel)) = self.switcher.take() else { return };
         let ql = q.to_lowercase();
-        let mut hits: Vec<(OwnedRoomId, String, Option<String>, Option<OwnedMxcUri>)> = self.rooms.iter()
-            .filter(|r| r.section != Section::Invite).filter(|r| ql.is_empty() || r.name.to_lowercase().contains(&ql) || [&r.alias, &r.dm].into_iter().flatten().any(|a| a.to_lowercase().contains(&ql)))
-            .map(|r| (r.id.clone(), r.name.clone(), r.alias.clone().or(r.dm.clone()), r.avatar.clone())).collect();
+        let mut found: Vec<&RoomSummary> = self.rooms.iter()
+            .filter(|r| r.section != Section::Invite).filter(|r| ql.is_empty() || r.name.to_lowercase().contains(&ql) || [&r.alias, &r.dm].into_iter().flatten().any(|a| a.to_lowercase().contains(&ql))).collect();
+        // Those looked at last (this session) first, then by their latest activity; the one we are in, last.
+        found.sort_by_key(|r| (self.selected.as_ref() == Some(&r.id), std::cmp::Reverse(self.trail.0.iter().rposition(|t| *t == r.id)), std::cmp::Reverse(r.ts)));
+        let mut hits: Vec<(OwnedRoomId, String, Option<String>, Option<OwnedMxcUri>)> = found.into_iter().map(|r| (r.id.clone(), r.name.clone(), r.alias.clone().or(r.dm.clone()), r.avatar.clone())).collect();
         // Spaces too (after the rooms): picking one narrows the room list to it.
         hits.extend(self.spaces.iter().filter(|s| !ql.is_empty() && s.name.to_lowercase().contains(&ql)).map(|s| (s.id.clone(), s.name.clone(), Some("Space".to_owned()), s.avatar.clone())));
         // ponytail: the first 50 only (every row is laid out each frame); type more to narrow it.
