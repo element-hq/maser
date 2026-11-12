@@ -15,7 +15,10 @@ V=${1:?usage: release.sh <version>}
     git -C "../$d" push -q -f https://github.com/maser-deps.git "$sha:refs/heads/$d"
     echo "$d $sha" >> deps.lock
 done
-git add deps.lock
+# Local builds say which release they follow (CI's are stamped with the tag itself).
+sed -i '' "1,/^version = /s/^version = .*/version = \"$V\"/" Cargo.toml
+cargo update --workspace --offline -q
+git add deps.lock Cargo.toml Cargo.lock
 git commit -qm "Release $V" --allow-empty
 git tag "v$V"
 git push origin HEAD "v$V"
