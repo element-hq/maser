@@ -353,7 +353,7 @@ impl Maser {
         }
     }
 
-    /// Full-window viewer: the original if loaded, else the thumbnail plus a spinner. Esc or click closes.
+    /// Full-window viewer: the original if loaded, else the thumbnail plus a spinner. Esc or a click beside it closes.
     pub(crate) fn lightbox(&mut self, ctx: &egui::Context) {
         // Picker: follow the device fix until the user drags the map (then it is detached).
         if let Some(Lightbox::Pick(lat, lon)) = &mut self.lightbox && self.map_mem.detached().is_none() {
@@ -376,13 +376,31 @@ impl Maser {
         let pick = matches!(lb, Lightbox::Pick(..));
         let screen = ctx.content_rect();
         let clicked = egui::Area::new(egui::Id::new("lightbox")).order(egui::Order::Foreground).fixed_pos(screen.min).show(ctx, |ui| {
-            let (rect, resp) = ui.allocate_exact_size(screen.size(), Sense::click());
+            let (rect, resp) = ui.allocate_exact_size(screen.size(), Sense::click_and_drag());
             ui.painter().rect_filled(rect, 0.0, Color32::from_black_alpha(235));
+            let mut zoomed = false;
             let inner = rect.shrink(24.0);
             let inner = if pick { Rect::from_min_max(inner.min, pos2(inner.max.x, inner.max.y - 56.0)) } else { inner };
             if let Some((t, size)) = tex {
                 let s = (inner.width() / size.x).min(inner.height() / size.y).min(1.0); // never beyond natural size (one image pixel per point, as browsers do)
-                let r = egui::Rect::from_center_size(inner.center(), size * s);
+                // Zoom (times the fitted size) and pan, per image: a click on it zooms in to its pixels (twice, for a
+                // small one) and back, the wheel or a pinch zooms about the pointer, a drag pans.
+                let id = egui::Id::unique("lightbox zoom");
+                let key = if let Lightbox::Image(key, ..) = &lb { key.clone() } else { String::new() };
+                let (mut z, mut off) = ui.data(|d| d.get_temp::<(String, f32, Vec2)>(id)).filter(|v| v.0 == key).map_or((1.0, Vec2::ZERO), |v| (v.1, v.2));
+                let at = ui.input(|i| i.pointer.latest_pos()).unwrap_or(inner.center());
+                let on = egui::Rect::from_center_size(inner.center() + off, size * s * z).contains(at);
+                let to = if resp.clicked() && on { zoomed = true; if z > 1.0 { 1.0 } else if s < 0.8 { 1.0 / s } else { 2.0 } }
+                    else { (z * ui.input(|i| i.zoom_delta() * (i.smooth_scroll_delta.y * 0.005).exp())).clamp(1.0, (4.0 / s).max(8.0)) };
+                // (What is under the pointer stays under it.)
+                off += (at - (inner.center() + off)) * (1.0 - to / z);
+                z = to;
+                if resp.dragged() { off += resp.drag_delta(); }
+                let lim = size * s * z / 2.0;
+                off = if z > 1.0 { off.clamp(-lim, lim) } else { Vec2::ZERO };
+                ui.data_mut(|d| d.insert_temp(id, (key, z, off)));
+                if z > 1.0 { ui.ctx().set_cursor_icon(if resp.dragged() { egui::CursorIcon::Grabbing } else { egui::CursorIcon::Grab }); }
+                let r = egui::Rect::from_center_size(inner.center() + off, size * s * z);
                 // (An animated one plays here whatever the setting. ponytail: from the timeline's frames, 800 pixels a side at most.)
                 let t = if let Lightbox::Image(key, ..) = &lb { anim_frame(ui, key, None, 800, r, true).unwrap_or(t) } else { t };
                 ui.painter().image(t, r, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::WHITE);
@@ -409,9 +427,12 @@ impl Maser {
             } else if matches!(lb, Lightbox::Image(..)) && full.is_none() { ui.put(egui::Rect::from_center_size(inner.center(), Vec2::splat(32.0)), egui::Spinner::new()); }
             // Close, in the corner (a map takes every click on it, so clicking away is not enough).
             let close = ui.scope_builder(egui::UiBuilder::new().max_rect(Rect::from_min_size(rect.right_top() + Vec2::new(-44.0, 12.0), Vec2::splat(32.0))), |ui| self.icon_button(ui, "close").on_hover_text("Close (Esc)").clicked()).inner;
-            close || resp.clicked()
+            close || (resp.clicked() && !zoomed)
         }).inner;
-        if clicked || ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) { self.lightbox = None; }
+        if clicked || ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+            self.lightbox = None;
+            ctx.data_mut(|d| d.remove_temp::<(String, f32, Vec2)>(egui::Id::unique("lightbox zoom")));
+        }
     }
 
     /// A Compound avatar: the thumbnail if we have it, else the initial on a decorative colour.
