@@ -747,6 +747,8 @@ struct Maser {
     /// A newer release on offer (update.rs), the one that was declined, and the restart once one is in place.
     update: Option<update::Update>,
     update_skipped: Option<String>,
+    /// What the last look for one found, for the settings.
+    update_status: String,
     quit: bool,
     /// The room list's filter pill that is on (`Maser::PILLS`), while they are shown.
     list_filter: Option<usize>,

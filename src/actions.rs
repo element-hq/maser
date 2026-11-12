@@ -90,6 +90,16 @@ impl Maser {
             ui.checkbox(&mut self.layout.pills, "Filter pills (Unread, People, Rooms, Mentions)");
             ui.checkbox(&mut self.layout.combined, "People and rooms in one section");
             ui.add_space(12.0);
+            ui.label(RichText::new(format!("maser {}", crate::update::VERSION)).color(c(TEXT_SECONDARY)));
+            // (Builds that update themselves: releases, run from the app bundle.)
+            if crate::update::source().is_some() {
+                ui.horizontal(|ui| {
+                    // Asked for: one declined with "Later" is offered again.
+                    if ui.button("Check for updates").clicked() { self.update_skipped = None; self.update_status = "Checking…".into(); crate::update::check(); }
+                    ui.label(RichText::new(&self.update_status).color(c(TEXT_SECONDARY)));
+                });
+            }
+            ui.add_space(12.0);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| if ui.button("Close").clicked() { close = true; });
         });
         if close || resp.should_close() { self.settings = false; }
