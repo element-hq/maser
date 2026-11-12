@@ -205,36 +205,36 @@ impl Maser {
         let resp = egui::Modal::new(id).area(egui::Modal::default_area(id).anchor(egui::Align2::CENTER_TOP, Vec2::new(0.0, top))).show(ctx, |ui| {
             ui.set_width(420.0);
             ui.label(bold(title).size(18.0));
-            ui.add_space(8.0);
+            ui.add_space(SPACE_2X);
             match &mut d {
                 Dialog::Dm(p) | Dialog::Invite(_, p) => self.picker(ui, p, true),
                 Dialog::Create(f, p) => {
                     self.room_form(ui, f, None);
-                    ui.add_space(8.0);
+                    ui.add_space(SPACE_2X);
                     ui.radio_value(&mut f.public, false, "Private: by invitation only, encrypted");
                     ui.radio_value(&mut f.public, true, "Public: anyone can find and join it");
-                    ui.add_space(8.0);
+                    ui.add_space(SPACE_2X);
                     ui.label(RichText::new("Invite people").size(12.0).color(c(TEXT_SECONDARY)));
                     self.picker(ui, p, false);
                 }
                 Dialog::Settings(room, f) => {
                     let summary = self.rooms.iter().find(|r| &r.id == room).cloned();
                     self.room_form(ui, f, summary.as_ref());
-                    ui.add_space(8.0);
-                    ui.add(TextEdit::multiline(&mut f.topic).margin(egui::Margin::symmetric(8, 6)).hint_text("Topic").desired_rows(3).desired_width(f32::INFINITY));
-                    ui.add_space(8.0);
+                    ui.add_space(SPACE_2X);
+                    ui.add(TextEdit::multiline(&mut f.topic).margin(FIELD).hint_text("Topic").desired_rows(3).desired_width(f32::INFINITY));
+                    ui.add_space(SPACE_2X);
                     if f.encrypted { ui.label(RichText::new("Messages in this room are end-to-end encrypted.").color(c(TEXT_SECONDARY))); }
                     else { ui.checkbox(&mut f.encrypt, "Turn on end-to-end encryption (it cannot be turned off again)"); }
-                    ui.add_space(8.0);
+                    ui.add_space(SPACE_2X);
                     if ui.button("Custom emoji…").on_hover_text("This room's image pack").clicked() { pack = Some(room.clone()); }
-                    ui.add_space(8.0);
+                    ui.add_space(SPACE_2X);
                     ui.add(Label::new(RichText::new(room.as_str()).monospace().size(11.0).color(c(TEXT_SECONDARY))).wrap().selectable(true));
                 }
                 Dialog::Directory(q, found) => {
-                    let edit = ui.add(TextEdit::singleline(q).margin(egui::Margin::symmetric(8, 6)).hint_text("Search public rooms").desired_width(f32::INFINITY));
+                    let edit = ui.add(TextEdit::singleline(q).margin(FIELD).hint_text("Search public rooms").desired_width(f32::INFINITY));
                     if ui.ctx().memory(|m| m.focused().is_none()) { edit.request_focus(); }
                     if edit.changed() { *found = None; self.send_as(self.dialog_as.clone(), Cmd::Rooms(RoomCmd::Directory(q.trim().to_owned()))); }
-                    ui.add_space(4.0);
+                    ui.add_space(SPACE_1X);
                     // As high searching or empty as with a screenful of rooms: the buttons under it stay put.
                     egui::ScrollArea::vertical().max_height(320.0).min_scrolled_height(320.0).auto_shrink(false).show(ui, |ui| match found {
                         None => { ui.spinner(); }
@@ -247,8 +247,8 @@ impl Maser {
                     });
                 }
             }
-            if let Some(e) = &self.dialog_err { ui.add_space(4.0); ui.label(RichText::new(e).color(c(CRITICAL))); }
-            ui.add_space(12.0);
+            if let Some(e) = &self.dialog_err { ui.add_space(SPACE_1X); ui.label(RichText::new(e).color(c(CRITICAL))); }
+            ui.add_space(SPACE_3X);
             // A row of its own height: `with_layout` would take all the height left and centre them in it.
             ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), 28.0), Layout::right_to_left(Align::Center), |ui| {
                 if !action.is_empty() && ui.add_enabled(ready && !self.dialog_busy, egui::Button::new(RichText::new(action).color(Color32::WHITE)).fill(c(ACCENT))).clicked() { submit = true; }
@@ -258,7 +258,7 @@ impl Maser {
                 if self.accounts.len() > 1 && matches!(d, Dialog::Dm(_) | Dialog::Create(..) | Dialog::Directory(..)) && let Some(me) = self.dialog_as.clone() {
                     ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                         let mut face = |m: &mut Maser, ui: &mut egui::Ui, u: &OwnedUserId| if let Some(a) = m.accounts.iter().find(|a| a.user == *u).cloned() {
-                            let (line, _) = ui.allocate_exact_size(Vec2::new(3.0, 24.0), Sense::hover());
+                            let (line, _) = ui.allocate_exact_size(Vec2::new(3.0, SPACE_6X), Sense::hover());
                             m.account_line(ui, line, std::slice::from_ref(u));
                             m.avatar(ui, a.avatar.as_ref(), u.as_str(), &a.name, 24.0);
                         };
@@ -291,15 +291,15 @@ impl Maser {
         if !p.chosen.is_empty() {
             let chosen = p.chosen.clone();
             ui.horizontal_wrapped(|ui| for m in &chosen { if self.chip(ui, m) { p.chosen.retain(|c| c.id != m.id); } });
-            ui.add_space(4.0);
+            ui.add_space(SPACE_1X);
         }
-        let edit = ui.add(TextEdit::singleline(&mut p.query).margin(egui::Margin::symmetric(8, 6)).hint_text("Name or @user:server").desired_width(f32::INFINITY));
+        let edit = ui.add(TextEdit::singleline(&mut p.query).margin(FIELD).hint_text("Name or @user:server").desired_width(f32::INFINITY));
         if focus && ui.ctx().memory(|m| m.focused().is_none()) { edit.request_focus(); }
         if edit.changed() {
             p.results.clear();
             if p.query.trim().chars().count() >= 2 { self.send_as(self.dialog_as.clone(), Cmd::Rooms(RoomCmd::Users(p.query.trim().to_owned()))); }
         }
-        ui.add_space(4.0);
+        ui.add_space(SPACE_1X);
         let mut pick = None;
         egui::ScrollArea::vertical().id_salt("people").max_height(200.0).min_scrolled_height(200.0).auto_shrink([false, true]).show(ui, |ui| for m in p.candidates() {
             if self.row(ui, m.avatar.as_ref(), &m.id, &m.name, &m.id) { pick = Some(m); }
@@ -310,10 +310,10 @@ impl Maser {
     /// A chosen person, as the pill a mention of them is in the timeline, with a cross: click to drop.
     fn chip(&mut self, ui: &mut egui::Ui, m: &Member) -> bool {
         let label = ui.painter().layout_no_wrap(format!("{} ×", m.name), FontId::proportional(BODY), c(TEXT_PRIMARY));
-        let (rect, resp) = ui.allocate_exact_size(Vec2::new(22.0 + label.size().x + 8.0, LINE), Sense::click());
+        let (rect, resp) = ui.allocate_exact_size(Vec2::new(22.0 + label.size().x + SPACE_2X, LINE), Sense::click());
         let tex = m.avatar.as_ref().and_then(|u| self.tex(ui.ctx(), u.as_str())).map(|t| t.0);
         ui.painter().rect_filled(rect.shrink2(Vec2::new(0.0, 1.0)), 10.0, c(BORDER));
-        paint_avatar(ui.painter(), Rect::from_center_size(pos2(rect.left() + 10.0, rect.center().y), Vec2::splat(16.0)), tex, &m.id, &m.name);
+        paint_avatar(ui.painter(), Rect::from_center_size(pos2(rect.left() + 10.0, rect.center().y), Vec2::splat(SPACE_4X)), tex, &m.id, &m.name);
         ui.painter().galley(pos2(rect.left() + 22.0, rect.center().y - label.size().y / 2.0), label, Color32::PLACEHOLDER);
         resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(&m.id).clicked()
     }
@@ -321,13 +321,13 @@ impl Maser {
     /// The avatar (click to pick a new one) and name of a room being made or changed.
     fn room_form(&mut self, ui: &mut egui::Ui, f: &mut RoomForm, room: Option<&RoomSummary>) {
         ui.horizontal(|ui| {
-            let (rect, resp) = ui.allocate_exact_size(Vec2::splat(64.0), Sense::click());
+            let (rect, resp) = ui.allocate_exact_size(Vec2::splat(SPACE_16X), Sense::click());
             let picked = f.avatar.as_ref().map(|p| format!("u:avatar:{}", p.display()));
             let tex = picked.and_then(|k| self.tex(ui.ctx(), &k)).or_else(|| room.and_then(|r| r.avatar.as_ref()).and_then(|u| self.tex(ui.ctx(), u.as_str()))).map(|t| t.0);
             paint_avatar(ui.painter(), rect, tex, room.map_or("new", |r| r.id.as_str()), if f.name.trim().is_empty() { "+" } else { &f.name });
             if resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Choose a picture").clicked()
                 && let Some(path) = rfd::FileDialog::new().add_filter("Images", &["png", "jpg", "jpeg", "gif", "webp"]).pick_file() { self.form_avatar(f, path); }
-            ui.add(TextEdit::singleline(&mut f.name).margin(egui::Margin::symmetric(8, 6)).hint_text("Room name").desired_width(f32::INFINITY));
+            ui.add(TextEdit::singleline(&mut f.name).margin(FIELD).hint_text("Room name").desired_width(f32::INFINITY));
         });
     }
 
@@ -359,7 +359,7 @@ impl Maser {
                 });
             });
         }).response;
-        if resp.hovered() { ui.painter().set(bg, egui::Shape::rect_filled(resp.rect.expand(2.0), 6.0, veil(8))); }
+        if resp.hovered() { ui.painter().set(bg, egui::Shape::rect_filled(resp.rect.expand(SPACE_0_5X), 6.0, veil(8))); }
         resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
     }
 }

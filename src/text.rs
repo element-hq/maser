@@ -168,7 +168,7 @@ pub(crate) fn paint_pill(painter: &egui::Painter, a: Rect, b: Rect, url: &str, l
     let Some(p) = pill(label, url) else { return };
     if a.top() != b.top() { return; } // wrapped across rows: left as text, as in the timeline
     let tex = KNOWN.with_borrow_mut(|k| p.avatar.as_ref().and_then(|u| k.tex.get(u).map(|t| t.0).or_else(|| { k.wants.push(Want::Avatar(u.clone())); None })));
-    painter.rect_filled(Rect::from_min_max(pos2(a.left() - PILL_LEAD, a.top()), pos2(b.right() - 2.0, b.bottom())).shrink2(Vec2::new(0.0, 1.0)), 10.0, c(BORDER));
+    painter.rect_filled(Rect::from_min_max(pos2(a.left() - PILL_LEAD, a.top()), pos2(b.right() - SPACE_0_5X, b.bottom())).shrink2(Vec2::new(0.0, 1.0)), 10.0, c(BORDER));
     paint_avatar(painter, pill_avatar(a), tex, &p.id, &p.name);
     let g = painter.layout_no_wrap(label.to_owned(), f.font_id.clone(), c(TEXT_PRIMARY));
     painter.galley(pos2(a.left(), a.center().y - g.size().y / 2.0), g, Color32::PLACEHOLDER);
@@ -263,11 +263,11 @@ fn marked_job_lights_each_word() {
 }
 
 /// Room ahead of a pill's label: 2 px, the 16 px avatar, 4 px.
-pub(crate) const PILL_LEAD: f32 = 20.0;
+pub(crate) const PILL_LEAD: f32 = SPACE_5X;
 /// After a pill's label: its rounded end, and a gap before what follows.
-pub(crate) const PILL_TAIL: f32 = 8.0;
+pub(crate) const PILL_TAIL: f32 = SPACE_2X;
 /// A pill's avatar: as far inside the pill's left edge as inside its top and bottom.
-fn pill_avatar(a: Rect) -> Rect { let d = a.height() - 6.0; Rect::from_center_size(pos2(a.left() - PILL_LEAD + 2.0 + d / 2.0, a.center().y), Vec2::splat(d)) }
+fn pill_avatar(a: Rect) -> Rect { let d = a.height() - SPACE_1_5X; Rect::from_center_size(pos2(a.left() - PILL_LEAD + SPACE_0_5X + d / 2.0, a.center().y), Vec2::splat(d)) }
 
 impl Text {
     pub(crate) fn plain(text: &str, size: f32, colour: Color32) -> Text {
@@ -387,12 +387,12 @@ impl Text {
                 let (r, o) = ui.horizontal_top(|ui| { ui.add_space(indent); b.block(ui, false, sense) }).inner;
                 if let Some((m, f)) = marker {
                     let g = ui.painter().layout_job(LayoutJob::single_section(m, f));
-                    ui.painter().galley(pos2(r.rect.left() - 6.0 - g.size().x, r.rect.top()), g, Color32::PLACEHOLDER);
+                    ui.painter().galley(pos2(r.rect.left() - SPACE_1_5X - g.size().x, r.rect.top()), g, Color32::PLACEHOLDER);
                 }
                 // A bar runs on through the gap from a block above in the same quote.
                 for (n, (x, _)) in bars.iter().enumerate() {
                     let top = r.rect.top() - if quoted.get(n) == Some(&bars[n]) { gap } else { 0.0 };
-                    ui.painter().rect_filled(Rect::from_min_max(pos2(left + x, top), pos2(left + x + 2.0, r.rect.bottom())), 1.0, c(TEXT_SECONDARY));
+                    ui.painter().rect_filled(Rect::from_min_max(pos2(left + x, top), pos2(left + x + SPACE_0_5X, r.rect.bottom())), 1.0, c(TEXT_SECONDARY));
                 }
                 quoted = bars;
                 opened |= o;
@@ -426,7 +426,7 @@ impl Text {
                 let (a, b) = (at(r.start).translate(off), at(r.end).translate(off));
                 let tex = KNOWN.with_borrow_mut(|k| p.avatar.as_ref().and_then(|u| k.tex.get(u).map(|t| t.0).or_else(|| { k.wants.push(Want::Avatar(u.clone())); None })));
                 paint_avatar(ui.painter(), pill_avatar(a), tex, &p.id, &p.name);
-                (a.top() == b.top()).then(|| egui::Shape::rect_filled(Rect::from_min_max(pos2(a.left() - PILL_LEAD, a.top()), b.right_bottom() - Vec2::new(2.0, 0.0)).shrink2(Vec2::new(0.0, 1.0)), 10.0, c(BORDER)))
+                (a.top() == b.top()).then(|| egui::Shape::rect_filled(Rect::from_min_max(pos2(a.left() - PILL_LEAD, a.top()), b.right_bottom() - Vec2::new(SPACE_0_5X, 0.0)).shrink2(Vec2::new(0.0, 1.0)), 10.0, c(BORDER)))
             }).collect();
             ui.painter().set(pill_bg, egui::Shape::Vec(shapes));
         }
@@ -456,7 +456,7 @@ impl Text {
                     if row.ends_with_newline { n += 1; }
                     if let Some((a, b, y)) = span {
                         let at = resp.rect.min + row.pos.to_vec2();
-                        ui.painter().hline((at.x + a)..=(at.x + b), at.y + y + 2.0, Stroke::new(1.0, colour));
+                        ui.painter().hline((at.x + a)..=(at.x + b), at.y + y + SPACE_0_5X, Stroke::new(1.0, colour));
                     }
                 }
             }

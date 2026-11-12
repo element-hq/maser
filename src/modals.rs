@@ -27,7 +27,7 @@ impl Maser {
         let win = egui::Window::new("switcher").title_bar(false).resizable(false).collapsible(false).fixed_size([480.0, 0.0])
             .anchor(egui::Align2::CENTER_TOP, [0.0, 80.0]).show(ctx, |ui| {
                 ui.set_width(480.0); // whatever the results: long names truncate
-                let edit = ui.add(egui::TextEdit::singleline(&mut q).margin(egui::Margin::symmetric(8, 6)).hint_text("Switch to room…").desired_width(f32::INFINITY));
+                let edit = ui.add(egui::TextEdit::singleline(&mut q).margin(FIELD).hint_text("Switch to room…").desired_width(f32::INFINITY));
                 if edit.changed() { sel = 0; }
                 edit.request_focus();
                 if hits.is_empty() { ui.label(RichText::new("No rooms").color(c(TEXT_SECONDARY))); }
@@ -45,7 +45,7 @@ impl Maser {
                     if resp.hovered() && ui.input(|i| i.pointer.is_moving()) { sel = i; } // else arrows win
                     if resp.clicked() { pick = Some(id.clone()); keep = false; }
                     if sel == i {
-                        ui.painter().set(bg, egui::Shape::rect_filled(resp.rect.expand(2.0), 6.0, c(SELECTED)));
+                        ui.painter().set(bg, egui::Shape::rect_filled(resp.rect.expand(SPACE_0_5X), 6.0, c(SELECTED)));
                         if up || down { resp.scroll_to_me(None); }
                     }
                 }
@@ -64,42 +64,42 @@ impl Maser {
         let (was, mut go, mut close) = ((s.q.clone(), s.all), None, ctx.input(|i| i.key_pressed(egui::Key::Escape)));
         let opening = !s.focused; // the click that opened it is not a click away from it
         // A sheet hung from the room header: as wide as the room (to a point), most of its height.
-        let width = (self.centre.width() - 32.0).clamp(320.0, 960.0);
-        let height = (ctx.content_rect().height() - HEADER - 64.0).max(240.0);
-        let area = egui::Area::new(egui::Id::unique("search")).order(egui::Order::Foreground).fixed_pos(pos2(self.centre.center().x - width / 2.0, HEADER - 1.0)).show(ctx, |ui| egui::Frame::popup(ui.style()).inner_margin(12).corner_radius(egui::CornerRadius { nw: 0, ne: 0, sw: 10, se: 10 }).show(ui, |ui| {
-            ui.set_width(width - 24.0);
+        let width = (self.centre.width() - SPACE_8X).clamp(320.0, 960.0);
+        let height = (ctx.content_rect().height() - HEADER - SPACE_16X).max(240.0);
+        let area = egui::Area::new(egui::Id::unique("search")).order(egui::Order::Foreground).fixed_pos(pos2(self.centre.center().x - width / 2.0, HEADER - 1.0)).show(ctx, |ui| egui::Frame::popup(ui.style()).inner_margin(SPACE_3X as i8).corner_radius(egui::CornerRadius { nw: 0, ne: 0, sw: 10, se: 10 }).show(ui, |ui| {
+            ui.set_width(width - SPACE_6X);
             ui.set_height(height);
             ui.horizontal(|ui| {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     close |= self.icon_button(ui, "close").clicked();
-                    let edit = ui.add(TextEdit::singleline(&mut s.q).margin(egui::Margin::symmetric(8, 6)).hint_text("Search messages…").desired_width(f32::INFINITY));
+                    let edit = ui.add(TextEdit::singleline(&mut s.q).margin(FIELD).hint_text("Search messages…").desired_width(f32::INFINITY));
                     if !std::mem::replace(&mut s.focused, true) { edit.request_focus(); }
                 });
             });
-            ui.add_space(4.0);
+            ui.add_space(SPACE_1X);
             ui.horizontal(|ui| {
                 ui.radio_value(&mut s.all, false, "This room");
                 ui.radio_value(&mut s.all, true, "All rooms");
                 if s.busy { ui.spinner(); }
             });
-            ui.add_space(8.0);
+            ui.add_space(SPACE_2X);
             egui::ScrollArea::vertical().id_salt("search").auto_shrink(false).show(ui, |ui| {
                 if s.hits.is_empty() && !s.busy && !s.q.trim().is_empty() { ui.label(RichText::new("Nothing found").color(c(TEXT_SECONDARY))); }
                 for (n, h) in s.hits.iter().enumerate() {
                     // Each as the timeline has it, between the messages either side (dimmed); hairlines between results.
                     if n > 0 { ui.painter().hline(ui.max_rect().x_range(), ui.cursor().top(), ui.visuals().widgets.noninteractive.bg_stroke); }
-                    ui.add_space(10.0);
+                    ui.add_space(SPACE_3X);
                     let bg = ui.painter().add(egui::Shape::Noop);
                     let row = ui.scope_builder(egui::UiBuilder::new().sense(Sense::click()), |ui| {
                         ui.set_width(ui.available_width());
-                        if s.all { ui.add(Label::new(RichText::new(&h.room_name).size(12.0).color(c(TEXT_SECONDARY))).truncate().selectable(false)); ui.add_space(4.0); }
-                        if let Some(b) = &h.before { ui.scope(|ui| { ui.set_opacity(0.45); self.said(ui, b, None); }); ui.add_space(6.0); }
+                        if s.all { ui.add(Label::new(RichText::new(&h.room_name).size(12.0).color(c(TEXT_SECONDARY))).truncate().selectable(false)); ui.add_space(SPACE_1X); }
+                        if let Some(b) = &h.before { ui.scope(|ui| { ui.set_opacity(0.45); self.said(ui, b, None); }); ui.add_space(SPACE_1_5X); }
                         self.said_with(ui, &h.hit, None, &s.q, 8);
-                        if let Some(a) = &h.after { ui.add_space(6.0); ui.scope(|ui| { ui.set_opacity(0.45); self.said(ui, a, None); }); }
+                        if let Some(a) = &h.after { ui.add_space(SPACE_1_5X); ui.scope(|ui| { ui.set_opacity(0.45); self.said(ui, a, None); }); }
                     }).response.on_hover_cursor(egui::CursorIcon::PointingHand);
-                    if row.hovered() { ui.painter().set(bg, egui::Shape::rect_filled(row.rect.expand2(Vec2::new(4.0, 6.0)), 6.0, veil(8))); }
+                    if row.hovered() { ui.painter().set(bg, egui::Shape::rect_filled(row.rect.expand2(Vec2::new(SPACE_1X, SPACE_1_5X)), 6.0, veil(8))); }
                     if row.clicked() { go = Some((h.room.clone(), h.id.clone())); }
-                    ui.add_space(10.0);
+                    ui.add_space(SPACE_3X);
                 }
             });
         })).response;
@@ -133,60 +133,60 @@ impl Maser {
         egui::Modal::new(egui::Id::new("verify")).show(ctx, |ui| {
             ui.set_width(380.0);
             ui.vertical_centered(|ui| {
-                ui.add_space(8.0);
+                ui.add_space(SPACE_2X);
                 ui.label(bold("Verify this session").size(18.0));
                 if self.accounts.len() > 1 && let Some(u) = &self.verify_as { ui.label(RichText::new(u.as_str()).size(12.0).color(c(TEXT_SECONDARY))); }
-                ui.add_space(8.0);
+                ui.add_space(SPACE_2X);
                 match self.verify.clone() {
                     Verify::Idle => {
                         ui.label(RichText::new("Prove it's you to read your encrypted messages: enter your recovery key, or confirm from another device.").color(c(TEXT_SECONDARY)));
-                        ui.add_space(12.0);
-                        ui.add(TextEdit::singleline(&mut self.recovery_key).margin(egui::Margin::symmetric(8, 6)).hint_text("Recovery key").desired_width(f32::INFINITY));
-                        ui.add_space(4.0);
+                        ui.add_space(SPACE_3X);
+                        ui.add(TextEdit::singleline(&mut self.recovery_key).margin(FIELD).hint_text("Recovery key").desired_width(f32::INFINITY));
+                        ui.add_space(SPACE_1X);
                         if ui.add_enabled(!self.recovery_key.trim().is_empty(), egui::Button::new("Recover")).clicked() {
                             self.verify = Verify::Busy("Recovering…".into());
                             send = Some(Cmd::Recover(self.recovery_key.trim().to_owned()));
                         }
-                        ui.add_space(12.0);
+                        ui.add_space(SPACE_3X);
                         if ui.button("Verify with another device").clicked() {
                             self.verify = Verify::Busy("Accept the request on your other device…".into());
                             send = Some(Cmd::Verify);
                         }
-                        ui.add_space(12.0);
+                        ui.add_space(SPACE_3X);
                         if ui.button(RichText::new("Log out").color(c(CRITICAL))).clicked() { self.logging_out = self.verify_as.clone(); }
                     }
-                    Verify::Busy(what) => { ui.spinner(); ui.add_space(8.0); ui.label(what); ui.add_space(12.0); if ui.button("Cancel").clicked() { self.verify = Verify::Idle; send = Some(Cmd::VerifyCancel); } }
+                    Verify::Busy(what) => { ui.spinner(); ui.add_space(SPACE_2X); ui.label(what); ui.add_space(SPACE_3X); if ui.button("Cancel").clicked() { self.verify = Verify::Idle; send = Some(Cmd::VerifyCancel); } }
                     Verify::Emoji(emoji) => {
                         ui.label(RichText::new("Confirm that the same emoji show on your other device, in the same order.").color(c(TEXT_SECONDARY)));
-                        ui.add_space(12.0);
+                        ui.add_space(SPACE_3X);
                         // A row of four and a row of three, each centred.
                         for row in emoji.chunks(4) {
                             ui.horizontal(|ui| {
                                 ui.add_space((ui.available_width() - 84.0 * row.len() as f32).max(0.0) / 2.0);
                                 for (sym, name) in row {
-                                    ui.allocate_ui_with_layout(Vec2::new(84.0, 64.0), Layout::top_down(Align::Center), |ui| {
+                                    ui.allocate_ui_with_layout(Vec2::new(84.0, SPACE_16X), Layout::top_down(Align::Center), |ui| {
                                         ui.label(RichText::new(*sym).size(30.0));
                                         ui.label(RichText::new(*name).size(11.0).color(c(TEXT_SECONDARY)));
                                     });
                                 }
                             });
                         }
-                        ui.add_space(12.0);
+                        ui.add_space(SPACE_3X);
                         ui.horizontal(|ui| {
                             ui.add_space((ui.available_width() - 230.0).max(0.0) / 2.0);
                             if ui.button("They match").clicked() { self.verify = Verify::Busy("Waiting for your other device…".into()); send = Some(Cmd::Sas(true)); }
                             if ui.button("They don't match").clicked() { self.verify = Verify::Idle; send = Some(Cmd::Sas(false)); }
                         });
                     }
-                    Verify::Done => { ui.label("Verified."); ui.add_space(12.0); if ui.button("Close").clicked() { self.verify = Verify::Idle; } }
+                    Verify::Done => { ui.label("Verified."); ui.add_space(SPACE_3X); if ui.button("Close").clicked() { self.verify = Verify::Idle; } }
                     Verify::Failed(e) => {
                         ui.label(RichText::new(e).color(Color32::LIGHT_RED));
-                        ui.add_space(12.0);
+                        ui.add_space(SPACE_3X);
                         let again = self.verified != Some(true);
                         if ui.button(if again { "Try again" } else { "Close" }).clicked() { self.verify = Verify::Idle; }
                     }
                 }
-                ui.add_space(8.0);
+                ui.add_space(SPACE_2X);
             });
         });
         if let Some(cmd) = send { self.send_as(self.verify_as.clone(), cmd); }

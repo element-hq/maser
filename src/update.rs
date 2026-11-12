@@ -135,16 +135,16 @@ impl Maser {
             ui.set_width(440.0);
             ui.label(bold(format!("maser {} is available", u.version)).size(16.0));
             ui.label(RichText::new(format!("You have {VERSION}.")).color(c(TEXT_SECONDARY)));
-            ui.add_space(8.0);
+            ui.add_space(SPACE_2X);
             if ui.link("Release notes on GitHub").on_hover_text("What changed (for those with access to the repository)").clicked() { open_external(&u.notes_url); }
-            ui.add_space(12.0);
+            ui.add_space(SPACE_3X);
             match &u.state {
                 Some(Ok(doing)) => {
                     ui.horizontal_wrapped(|ui| { ui.spinner(); ui.label(doing); });
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| cancel = ui.button("Cancel").clicked());
                 }
                 state => {
-                    if let Some(Err(why)) = state { ui.label(RichText::new(why).color(c(CRITICAL))); ui.add_space(8.0); }
+                    if let Some(Err(why)) = state { ui.label(RichText::new(why).color(c(CRITICAL))); ui.add_space(SPACE_2X); }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if ui.button(if state.is_some() { "Try again" } else { "Update and restart" }).clicked() { go = true; }
                         if ui.button("Later").clicked() { later = true; }

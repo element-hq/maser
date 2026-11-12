@@ -59,10 +59,10 @@ impl Maser {
     /// A Compound icon in a 32 px round button.
     pub(crate) fn icon_button(&mut self, ui: &mut egui::Ui, name: &'static str) -> egui::Response {
         let tex = self.icon(ui.ctx(), name);
-        let (rect, resp) = ui.allocate_exact_size(Vec2::splat(32.0), Sense::click());
+        let (rect, resp) = ui.allocate_exact_size(Vec2::splat(SPACE_8X), Sense::click());
         let v = ui.style().interact(&resp);
         ui.painter().circle_filled(rect.center(), 16.0, if resp.hovered() { v.bg_fill } else { ui.visuals().faint_bg_color });
-        egui::Image::from_texture((tex, Vec2::splat(48.0))).tint(v.text_color()).paint_at(ui, egui::Rect::from_center_size(rect.center(), Vec2::splat(20.0)));
+        egui::Image::from_texture((tex, Vec2::splat(SPACE_12X))).tint(v.text_color()).paint_at(ui, egui::Rect::from_center_size(rect.center(), Vec2::splat(SPACE_5X)));
         resp.on_hover_cursor(egui::CursorIcon::PointingHand)
     }
 
@@ -70,10 +70,10 @@ impl Maser {
     /// under it. Both the room header and the members header use it, so the lines coincide.
     pub(crate) fn header(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) -> f32 {
         let top = ui.clip_rect().top();
-        let h = HEADER - (ui.cursor().top() - top) - 8.0;
+        let h = HEADER - (ui.cursor().top() - top) - SPACE_2X;
         let inner = ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), h), Layout::left_to_right(Align::Center), add).response.rect;
         // A header grown past HEADER (an expanded topic) keeps a grid unit under its content.
-        let y = if inner.bottom() > top + HEADER - 8.0 { inner.bottom() + 8.0 } else { top + HEADER - 1.0 };
+        let y = if inner.bottom() > top + HEADER - SPACE_2X { inner.bottom() + SPACE_2X } else { top + HEADER - 1.0 };
         ui.painter().hline(ui.clip_rect().x_range(), y, ui.visuals().widgets.noninteractive.bg_stroke);
         ui.add_space((y - ui.cursor().top()).max(0.0)); // from the cursor, which is an item spacing past `inner`
         y
@@ -105,10 +105,10 @@ impl Maser {
         });
         if self.rings.is_empty() { return }
         ctx.request_repaint_after(Duration::from_secs(1)); // lapsing needs no event
-        egui::Area::new(egui::Id::unique("rings")).order(egui::Order::Foreground).anchor(egui::Align2::LEFT_TOP, Vec2::splat(12.0)).show(ctx, |ui| {
+        egui::Area::new(egui::Id::unique("rings")).order(egui::Order::Foreground).anchor(egui::Align2::LEFT_TOP, Vec2::splat(SPACE_3X)).show(ctx, |ui| {
             for ring in self.rings.clone() {
                 let name = self.rooms.iter().find(|s| s.id == ring.room).map(|s| s.name.clone()).unwrap_or_default();
-                egui::Frame::popup(ui.style()).inner_margin(12).show(ui, |ui| {
+                egui::Frame::popup(ui.style()).inner_margin(SPACE_3X as i8).show(ui, |ui| {
                     ui.set_width(260.0);
                     ui.horizontal(|ui| {
                         ui.vertical(|ui| {
@@ -118,13 +118,13 @@ impl Maser {
                         });
                         ui.with_layout(Layout::right_to_left(Align::Min), |ui| if self.icon_button(ui, "close").clicked() { self.rings.retain(|r| r.event != ring.event); });
                     });
-                    ui.add_space(8.0);
+                    ui.add_space(SPACE_2X);
                     ui.horizontal(|ui| {
                         if ui.add(egui::Button::new(RichText::new("Accept").color(Color32::WHITE)).fill(c(ACCENT))).clicked() { self.answer(&ring, true); }
                         if ui.button("Decline").clicked() { self.answer(&ring, false); }
                     });
                 });
-                ui.add_space(8.0);
+                ui.add_space(SPACE_2X);
             }
         });
     }
@@ -134,7 +134,7 @@ impl Maser {
         let Some(call) = self.call.clone() else { self.call_frames.clear(); self.call_tex.clear(); self.call_tile_h.clear(); return };
         if self.call_room != self.selected { return; } // it belongs to the room it is in
         // Resizable at its bottom edge; the tiles fill whatever height it has.
-        let panel = egui::Panel::top("call").resizable(true).default_size(320.0).min_size(60.0).frame(egui::Frame::NONE.inner_margin(8).fill(c(SELECTED))).show_separator_line(false).show(ui, |ui| {
+        let panel = egui::Panel::top("call").resizable(true).default_size(320.0).min_size(60.0).frame(egui::Frame::NONE.inner_margin(SPACE_2X as i8).fill(c(SELECTED))).show_separator_line(false).show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label(bold(&call.status));
                 if !call.participants.is_empty() { ui.label(RichText::new(call.participants.join(", ")).color(c(TEXT_SECONDARY))); }
@@ -224,7 +224,7 @@ impl Maser {
         let right_max = (ui.available_width() - Self::CENTRE_MIN).max(160.0);
         let right = egui::Panel::right(("right", self.selected.as_ref().map(|r| r.to_string()))).default_size(self.layout.right.unwrap_or(260.0)).min_size(160.0).max_size(right_max)
             // A thread fills the panel edge to edge, as the room does its own: composer, hairlines and all.
-            .frame(egui::Frame::side_top_panel(ui.style()).inner_margin(if self.panel == Panel::Thread { egui::Margin::ZERO } else { egui::Margin::symmetric(8, 2) })).show(ui, |ui| {
+            .frame(egui::Frame::side_top_panel(ui.style()).inner_margin(if self.panel == Panel::Thread { egui::Margin::ZERO } else { egui::Margin::symmetric(SPACE_2X as i8, SPACE_0_5X as i8) })).show(ui, |ui| {
             match self.panel.clone() {
                 Panel::None => {}
                 Panel::Threads => {
@@ -233,10 +233,10 @@ impl Maser {
                         ui.label(bold("Threads"));
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| if self.icon_button(ui, "close").clicked() { self.panel = Panel::None; });
                     });
-                    ui.add_space(8.0);
+                    ui.add_space(SPACE_2X);
                     match self.threads.clone() {
                         // Loading: the spinner where the newest thread will be.
-                        None => { let r = ui.available_rect_before_wrap(); egui::Spinner::new().paint_at(ui, Rect::from_center_size(pos2(r.center().x, r.bottom() - 20.0), Vec2::splat(20.0))); }
+                        None => { let r = ui.available_rect_before_wrap(); egui::Spinner::new().paint_at(ui, Rect::from_center_size(pos2(r.center().x, r.bottom() - SPACE_5X), Vec2::splat(SPACE_5X))); }
                         Some(rows) if rows.is_empty() => { ui.label(RichText::new("No threads in this room yet. Start one from a message's menu.").color(c(TEXT_SECONDARY))); }
                         // As a timeline: oldest at the top, newest at the bottom (where it opens), and
                         // a short list sits at the bottom (padded by its height as last measured).
@@ -248,18 +248,18 @@ impl Maser {
                                 let top = ui.cursor().top();
                                 for (n, t) in rows.iter().rev().enumerate() {
                                     // A hairline between one thread and the next, across the whole panel (through its 8 px margins).
-                                    if n > 0 { let (line, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 1.0), Sense::hover()); ui.painter().with_clip_rect(ui.clip_rect().expand2(Vec2::new(8.0, 0.0))).rect_filled(line.expand2(Vec2::new(8.0, 0.0)), 0.0, c(BORDER)); ui.add_space(8.0); }
+                                    if n > 0 { let (line, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 1.0), Sense::hover()); ui.painter().with_clip_rect(ui.clip_rect().expand2(Vec2::new(SPACE_2X, 0.0))).rect_filled(line.expand2(Vec2::new(SPACE_2X, 0.0)), 0.0, c(BORDER)); ui.add_space(SPACE_2X); }
                                     // The root as the timeline has it, then (past an ellipsis for what is between) the newest reply.
                                     let row = ui.scope_builder(egui::UiBuilder::new().sense(Sense::click()), |ui| {
                                         self.said(ui, &t.first, None);
                                         if let Some(l) = &t.latest {
-                                            if t.replies > 1 { ui.horizontal(|ui| { ui.add_space(AVATAR + 8.0); ui.label(RichText::new("…").color(c(TEXT_SECONDARY))); }); }
-                                            ui.add_space(4.0);
+                                            if t.replies > 1 { ui.horizontal(|ui| { ui.add_space(AVATAR + SPACE_2X); ui.label(RichText::new("…").color(c(TEXT_SECONDARY))); }); }
+                                            ui.add_space(SPACE_1X);
                                             self.said(ui, l, Some(t));
                                         }
                                     }).response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(format!("{} {}", t.replies, if t.replies == 1 { "reply" } else { "replies" }));
                                     if row.clicked() { self.open_thread(t.root.clone()); }
-                                    ui.add_space(8.0);
+                                    ui.add_space(SPACE_2X);
                                 }
                                 ui.cursor().top() - top
                             }).inner;
@@ -268,7 +268,7 @@ impl Maser {
                     }
                 }
                 Panel::Thread => {
-                    let bottom = egui::Frame::NONE.inner_margin(egui::Margin { left: 8, right: 8, top: 2, bottom: 0 }).show(ui, |ui| Self::header(ui, |ui| {
+                    let bottom = egui::Frame::NONE.inner_margin(egui::Margin { left: SPACE_2X as i8, right: SPACE_2X as i8, top: SPACE_0_5X as i8, bottom: 0 }).show(ui, |ui| Self::header(ui, |ui| {
                         // Back is to where we came from, else the room's threads.
                         if self.icon_button(ui, "back").on_hover_text("Back").clicked() { let to = self.panel_stack.pop().unwrap_or(Panel::Threads); self.panel_back = true; self.close_thread(to); }
                         ui.label(bold("Thread"));
@@ -300,18 +300,18 @@ impl Maser {
                     }
                     let power = self.power.clone().filter(|p| p.user == m.id);
                     egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| ui.vertical_centered(|ui| {
-                        ui.add_space(24.0);
+                        ui.add_space(SPACE_6X);
                         // The avatar fills the panel (less three grid units a side), up to 256 px.
-                        let size = (ui.available_width() - 48.0).clamp(64.0, 256.0);
+                        let size = (ui.available_width() - SPACE_12X).clamp(64.0, 256.0);
                         if self.big_avatar(ui, m.avatar.as_ref(), &m.id, &m.name, size).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && let Some(u) = &m.avatar {
                             self.open_lightbox(u.as_str(), MediaSource::Plain(u.clone()), (0, 0));
                         }
-                        ui.add_space(8.0);
+                        ui.add_space(SPACE_2X);
                         ui.label(bold(&m.name).size(16.0));
                         ui.label(RichText::new(&m.id).size(12.0).color(c(TEXT_SECONDARY)));
                         let (Some(room), Some(user)) = (room, user) else { return };
                         if let Some(p) = &power {
-                            ui.add_space(8.0);
+                            ui.add_space(SPACE_2X);
                             if p.promote {
                                 // Levels above our own cannot be given.
                                 egui::ComboBox::from_id_salt("power").selected_text(role(p.level)).show_ui(ui, |ui| {
@@ -325,7 +325,7 @@ impl Maser {
                                     if ui.selectable_label(self.custom_level.is_some(), "Custom…").clicked() { self.custom_level = Some(if p.level == i64::MAX { 0 } else { p.level }); }
                                 });
                                 if let Some(mut l) = self.custom_level {
-                                    ui.allocate_ui_with_layout(Vec2::new(140.0, 24.0), Layout::left_to_right(Align::Center), |ui| {
+                                    ui.allocate_ui_with_layout(Vec2::new(140.0, SPACE_6X), Layout::left_to_right(Align::Center), |ui| {
                                         ui.add(egui::DragValue::new(&mut l).range(-1000..=p.mine.min(1000)));
                                         self.custom_level = Some(l);
                                         if ui.button("Set level").clicked() { self.dialog_err = None; if let Some(x) = &mut self.power { x.level = l; } self.send(Cmd::Rooms(RoomCmd::Level(room.clone(), user.clone(), l))); }
@@ -342,15 +342,15 @@ impl Maser {
                                 let galley = ui.painter().layout_no_wrap(text, FontId::proportional(13.0), c(colour));
                                 let (rect, resp) = ui.allocate_exact_size(Vec2::new(20.0 + galley.size().x + if fold.is_some() { 18.0 } else { 0.0 }, 20.0), if fold.is_some() { Sense::click() } else { Sense::hover() });
                                 let tex = m.icon(ui.ctx(), icon);
-                                egui::Image::from_texture((tex, Vec2::splat(48.0))).tint(c(colour)).paint_at(ui, Rect::from_min_size(rect.min + Vec2::new(0.0, 2.0), Vec2::splat(16.0)));
+                                egui::Image::from_texture((tex, Vec2::splat(SPACE_12X))).tint(c(colour)).paint_at(ui, Rect::from_min_size(rect.min + Vec2::new(0.0, SPACE_0_5X), Vec2::splat(SPACE_4X)));
                                 if let Some(open) = fold {
                                     let chevron = m.icon(ui.ctx(), if open { "chevron-down" } else { "chevron-right" });
-                                    egui::Image::from_texture((chevron, Vec2::splat(48.0))).tint(c(TEXT_SECONDARY)).paint_at(ui, Rect::from_min_size(pos2(rect.right() - 16.0, rect.top() + 2.0), Vec2::splat(16.0)));
+                                    egui::Image::from_texture((chevron, Vec2::splat(SPACE_12X))).tint(c(TEXT_SECONDARY)).paint_at(ui, Rect::from_min_size(pos2(rect.right() - SPACE_4X, rect.top() + SPACE_0_5X), Vec2::splat(SPACE_4X)));
                                 }
-                                ui.painter().galley(pos2(rect.left() + 20.0, rect.center().y - galley.size().y / 2.0), galley, Color32::PLACEHOLDER);
+                                ui.painter().galley(pos2(rect.left() + SPACE_5X, rect.center().y - galley.size().y / 2.0), galley, Color32::PLACEHOLDER);
                                 resp.on_hover_cursor(if fold.is_some() { egui::CursorIcon::PointingHand } else { egui::CursorIcon::Default }).clicked()
                             };
-                            if t.verified { ui.add_space(8.0); line(self, ui, "verified", ACCENT, "Verified".into(), None); }
+                            if t.verified { ui.add_space(SPACE_2X); line(self, ui, "verified", ACCENT, "Verified".into(), None); }
                             // The devices: lines that start together, the block of them centred (as wide as its widest line).
                             let groups = [(&t.unverified, "error", CRITICAL, "unverified"), (&t.signed, "verified", ACCENT, "verified")].map(|(devices, icon, colour, kind)| {
                                 let names: Vec<String> = devices.iter().map(|(id, name)| if name.is_empty() { id.clone() } else { format!("{name} ({id})") }).collect();
@@ -363,7 +363,7 @@ impl Maser {
                             let width = groups.iter().filter(|g| !g.1.is_empty()).flat_map(|g| g.1.iter().filter(|_| shown(g.2)).map(|n| (n, 12.0, 0.0)).chain([(&g.0, 13.0, if g.2 == "verified" { 38.0 } else { 20.0 })]))
                                 .map(|(text, size, pad)| pad + ui.painter().layout_no_wrap(text.clone(), FontId::proportional(size), Color32::PLACEHOLDER).size().x).fold(0.0, f32::max).min(ui.available_width());
                             if width > 0.0 {
-                                ui.add_space(12.0);
+                                ui.add_space(SPACE_3X);
                                 ui.allocate_ui_with_layout(Vec2::new(width, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| for (head, names, icon, colour) in groups {
                                     if names.is_empty() { continue }
                                     if line(self, ui, icon, colour, head, (icon == "verified").then_some(open)) { ui.data_mut(|d| d.insert_temp(unfold, !open)); }
@@ -372,13 +372,13 @@ impl Maser {
                                 });
                             }
                         }
-                        ui.add_space(12.0);
+                        ui.add_space(SPACE_3X);
                         if self.acting.as_ref() != Some(&user) && ui.button("Message").on_hover_text("Open a chat with them").clicked() { self.dialog_err = None; self.send(Cmd::Rooms(RoomCmd::StartDm(vec![user.clone()]))); }
                         if let Some(p) = &power {
                             if p.kick && ui.button(RichText::new("Remove from room").color(c(CRITICAL))).clicked() { self.moderate = Some((false, user.clone(), String::new())); }
                             if p.ban && ui.button(RichText::new("Ban from room").color(c(CRITICAL))).clicked() { self.moderate = Some((true, user.clone(), String::new())); }
                         }
-                        if self.dialog.is_none() && let Some(e) = &self.dialog_err { ui.add_space(4.0); ui.label(RichText::new(e).color(c(CRITICAL))); }
+                        if self.dialog.is_none() && let Some(e) = &self.dialog_err { ui.add_space(SPACE_1X); ui.label(RichText::new(e).color(c(CRITICAL))); }
                     }));
                 }
                 Panel::Info => {
@@ -389,25 +389,25 @@ impl Maser {
                     });
                     let room = self.selected.as_ref().and_then(|id| self.rooms.iter().find(|r| &r.id == id)).cloned();
                     if let Some(r) = room { egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-                        ui.add_space(16.0);
+                        ui.add_space(SPACE_4X);
                         ui.vertical_centered(|ui| {
                             self.avatar(ui, r.avatar.as_ref(), r.id.as_str(), &r.name, 88.0);
-                            ui.add_space(8.0);
+                            ui.add_space(SPACE_2X);
                             ui.label(bold(&r.name).size(18.0));
                             if let Some(a) = &r.alias { ui.label(RichText::new(a).size(12.0).color(c(TEXT_SECONDARY))); }
                         });
                         if let Some((plain, html)) = self.topic.clone().filter(|(t, _)| !t.trim().is_empty()) {
-                            ui.add_space(12.0);
+                            ui.add_space(SPACE_3X);
                             match html { Some(h) => rich(&h, "", 13.0, c(TEXT_SECONDARY)), None => Text::plain(&plain, 13.0, c(TEXT_SECONDARY)) }.show(ui, false, Sense::hover());
                         }
-                        ui.add_space(16.0);
+                        ui.add_space(SPACE_4X);
                         // On to the other panels, and the room's settings.
                         for (icon, label) in [("members", "People"), ("threads", "Threads"), ("files", "Files"), ("settings", "Settings")] {
                             let (rect, row) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 40.0), Sense::click());
                             if row.hovered() { ui.painter().rect_filled(rect, 8.0, veil(8)); }
                             let tex = self.icon(ui.ctx(), icon);
-                            egui::Image::from_texture((tex, Vec2::splat(48.0))).tint(c(TEXT_SECONDARY)).paint_at(ui, Rect::from_center_size(pos2(rect.left() + 20.0, rect.center().y), Vec2::splat(20.0)));
-                            ui.painter().text(pos2(rect.left() + 44.0, rect.center().y), egui::Align2::LEFT_CENTER, label, FontId::proportional(14.0), ui.visuals().text_color());
+                            egui::Image::from_texture((tex, Vec2::splat(SPACE_12X))).tint(c(TEXT_SECONDARY)).paint_at(ui, Rect::from_center_size(pos2(rect.left() + SPACE_5X, rect.center().y), Vec2::splat(SPACE_5X)));
+                            ui.painter().text(pos2(rect.left() + SPACE_11X, rect.center().y), egui::Align2::LEFT_CENTER, label, FontId::proportional(14.0), ui.visuals().text_color());
                             if row.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                                 match icon {
                                     "members" => { self.panel = Panel::Members; self.send(Cmd::Members(r.id.clone())); }
@@ -425,11 +425,11 @@ impl Maser {
                         ui.label(bold("Files"));
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| if self.icon_button(ui, "close").clicked() { self.panel = Panel::None; });
                     });
-                    ui.add_space(8.0);
+                    ui.add_space(SPACE_2X);
                     // Asked for when the panel opens on a room (and again for each room it is open on).
                     if self.files.is_none() && let Some(room) = self.selected.clone() && self.files_asked.as_ref() != Some(&room) { self.files_asked = Some(room.clone()); self.send(Cmd::Files(room)); }
                     match self.files.clone() {
-                        None => { let r = ui.available_rect_before_wrap(); egui::Spinner::new().paint_at(ui, Rect::from_center_size(pos2(r.center().x, r.bottom() - 20.0), Vec2::splat(20.0))); }
+                        None => { let r = ui.available_rect_before_wrap(); egui::Spinner::new().paint_at(ui, Rect::from_center_size(pos2(r.center().x, r.bottom() - SPACE_5X), Vec2::splat(SPACE_5X))); }
                         Some(files) if files.is_empty() => { ui.label(RichText::new("No files in this room's recent history.").color(c(TEXT_SECONDARY))); }
                         // As a timeline: oldest at the top, newest at the bottom (where it opens), a short list at the bottom.
                         Some(files) => {
@@ -451,12 +451,12 @@ impl Maser {
                                             if when.clicked() { self.goto = Some(Goto { id: id.clone(), pages: 0, settle: 3 }); }
                                         });
                                     });
-                                    ui.add_space(4.0);
+                                    ui.add_space(SPACE_1X);
                                     if m.file { self.file_card(ui, m); } else { self.media(ui, m); }
                                     if let Some(cap) = &m.caption { ui.add(Label::new(plain_job(cap, 13.0, ui.visuals().text_color())).wrap()); }
                                     let size = if m.size > 0 { format!(" ({})", crate::media::human_size(m.size)) } else { String::new() };
                                     ui.add(Label::new(plain_job(&format!("{}{size}", m.name), 12.0, ui.visuals().text_color())).truncate());
-                                    ui.add_space(16.0);
+                                    ui.add_space(SPACE_4X);
                                 }
                                 ui.cursor().top() - top
                             }).inner;
@@ -473,13 +473,13 @@ impl Maser {
                         });
                     });
                     let room = self.selected.clone();
-                    ui.add_space(8.0);
+                    ui.add_space(SPACE_2X);
                     // The filter, with inviting people to its right.
                     ui.horizontal(|ui| ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if self.icon_button(ui, "user-add").on_hover_text("Invite people").clicked() && let Some(room) = self.selected.clone() { self.show_dialog(Dialog::Invite(room, Picker::default())); }
-                        ui.add(TextEdit::singleline(&mut self.member_filter).margin(egui::Margin::symmetric(8, 6)).hint_text("Filter members").desired_width(ui.available_width()));
+                        ui.add(TextEdit::singleline(&mut self.member_filter).margin(FIELD).hint_text("Filter members").desired_width(ui.available_width()));
                     }));
-                    ui.add_space(4.0);
+                    ui.add_space(SPACE_1X);
                     // ponytail: linear scan of ids + names per frame; index it if 7k members ever show up slow.
                     let q = self.member_filter.to_lowercase();
                     let mut shown: Vec<usize> = (0..self.members.len()).filter(|&i| q.is_empty() || { let m = &self.members[i]; m.name.to_lowercase().contains(&q) || m.id.to_lowercase().contains(&q) }).collect();
@@ -503,7 +503,7 @@ impl Maser {
                                 ui.set_height(MEMBER_ROW);
                                 ui.set_width(ui.available_width());
                                 let avatar = self.member_avatar(ui, &m, 32.0);
-                                self.trust_mark(ui, &m.id, avatar.right_bottom() - Vec2::splat(4.0), 14.0);
+                                self.trust_mark(ui, &m.id, avatar.right_bottom() - Vec2::splat(SPACE_1X), 14.0);
                                 // Under the name: their role when they have power here, and their id when the name alone does not say who.
                                 let role = match self.powers.0.get(&m.id).copied().unwrap_or(self.powers.1) { 0 => None, i64::MAX | 150 => Some("Owner".to_owned()), 100 => Some("Admin".to_owned()), 50 => Some("Mod".to_owned()), n => Some(format!("PL {n}")) };
                                 let under = role.into_iter().chain(shared.contains(&m.name).then(|| m.id.clone())).collect::<Vec<_>>().join(" · ");
@@ -533,7 +533,7 @@ impl Maser {
         self.right_panel(ui);
         self.composer(ui);
         let room = self.selected.as_ref().and_then(|id| self.rooms.iter().find(|r| &r.id == id)).cloned();
-        egui::Panel::top("header").frame(egui::Frame::NONE.inner_margin(egui::Margin { left: 8, right: 8, top: 8, bottom: 0 }).fill(ui.visuals().panel_fill)).show_separator_line(false).show(ui, |ui| self.hairline = Self::header(ui, |ui| {
+        egui::Panel::top("header").frame(egui::Frame::NONE.inner_margin(egui::Margin { left: SPACE_2X as i8, right: SPACE_2X as i8, top: SPACE_2X as i8, bottom: 0 }).fill(ui.visuals().panel_fill)).show_separator_line(false).show(ui, |ui| self.hairline = Self::header(ui, |ui| {
                 match &room {
                     Some(r) => {
                         // In the timeline's columns: the avatar over its avatars, name and topic over its message bodies.
@@ -543,7 +543,7 @@ impl Maser {
                         ui.add_space(gap - ui.spacing().item_spacing.x);
                         let topic = self.topic.clone().filter(|(t, _)| !t.trim().is_empty());
                         ui.vertical(|ui| {
-                            ui.set_max_width(ui.available_width() - (5.0 * 40.0 + 16.0)); // room for the five buttons and a gap before them, so the topic truncates (or wraps) short of them
+                            ui.set_max_width(ui.available_width() - (5.0 * 40.0 + SPACE_4X)); // room for the five buttons and a gap before them, so the topic truncates (or wraps) short of them
                             // The column fills the row's height, so without a topic centre the name by hand.
                             if topic.is_none() { ui.add_space((ui.available_height() - ui.fonts_mut(|f| f.row_height(&FontId::proportional(16.0)))).max(0.0) / 2.0); }
                             ui.add(Label::new(bold(&r.name).size(16.0)).truncate());
@@ -569,7 +569,7 @@ impl Maser {
                         let (notifs, unread) = (r.threads.iter().map(|t| t.notifs).sum::<u64>(), r.threads.iter().filter(|t| t.unread > 0).count() as u64);
                         if notifs + unread > 0 {
                             let n = ui.painter().layout_no_wrap((if notifs > 0 { notifs } else { unread }).to_string(), FontId::proportional(10.0), Color32::WHITE);
-                            let badge = Rect::from_center_size(b.rect.right_top() + Vec2::new(-5.0, 5.0), Vec2::new((n.size().x + 8.0).max(16.0), 16.0));
+                            let badge = Rect::from_center_size(b.rect.right_top() + Vec2::new(-5.0, 5.0), Vec2::new((n.size().x + SPACE_2X).max(16.0), 16.0));
                             ui.painter().rect_filled(badge, 8.0, c(if notifs > 0 { ACCENT } else { BORDER }));
                             ui.painter().galley(badge.center() - n.size() / 2.0, n, Color32::PLACEHOLDER);
                         }
@@ -620,11 +620,11 @@ impl Maser {
 pub(crate) fn thread_badge(ui: &mut egui::Ui, t: &ThreadRow) {
     if t.notifs > 0 {
         let count = ui.painter().layout_no_wrap(t.notifs.to_string(), FontId::proportional(10.0), Color32::WHITE);
-        let (b, _) = ui.allocate_exact_size(Vec2::new((count.size().x + 8.0).max(16.0), 16.0), Sense::hover());
+        let (b, _) = ui.allocate_exact_size(Vec2::new((count.size().x + SPACE_2X).max(16.0), 16.0), Sense::hover());
         ui.painter().rect_filled(b, 8.0, c(ACCENT));
         ui.painter().galley(b.center() - count.size() / 2.0, count, Color32::PLACEHOLDER);
     } else if t.unread > 0 {
-        let (b, _) = ui.allocate_exact_size(Vec2::new(16.0, 16.0), Sense::hover());
+        let (b, _) = ui.allocate_exact_size(Vec2::new(SPACE_4X, SPACE_4X), Sense::hover());
         ui.painter().circle_filled(b.center(), 3.5, c(TEXT_SECONDARY));
     }
 }

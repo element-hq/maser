@@ -17,11 +17,11 @@ impl Maser {
         let w = 320.0_f32.min(ui.available_width());
         let rect = Rect::from_min_max(pos2(ui.max_rect().center().x - w / 2.0, ui.max_rect().top()), pos2(ui.max_rect().center().x + w / 2.0, ui.max_rect().bottom()));
         ui.scope_builder(egui::UiBuilder::new().max_rect(rect).layout(Layout::top_down(Align::Center)), |ui| {
-            ui.add_space(40.0);
-            if let Some((tex, _)) = self.icon_tex(ui.ctx()) { ui.image((tex, Vec2::splat(96.0))); }
-            ui.add_space(8.0);
+            ui.add_space(SPACE_10X);
+            if let Some((tex, _)) = self.icon_tex(ui.ctx()) { ui.image((tex, Vec2::splat(SPACE_24X))); }
+            ui.add_space(SPACE_2X);
             ui.heading("maser");
-            ui.add_space(16.0);
+            ui.add_space(SPACE_4X);
             self.login_form(ui);
         });
     }
@@ -40,7 +40,7 @@ impl Maser {
             ui.set_width(320.0);
             ui.vertical_centered(|ui| {
                 ui.label(bold("Add another account").size(18.0));
-                ui.add_space(12.0);
+                ui.add_space(SPACE_3X);
                 self.login_form(ui);
                 if ui.button("Cancel").clicked() { self.adding = false; }
             });
@@ -54,10 +54,10 @@ impl Maser {
         let resp = egui::Modal::new(egui::Id::unique("log out")).show(ctx, |ui| {
             ui.set_width(360.0);
             ui.label(bold("Log out?").size(18.0));
-            ui.add_space(8.0);
+            ui.add_space(SPACE_2X);
             ui.label(format!("{user} will be logged out of maser on this device."));
             ui.label(RichText::new("Its encryption keys here are deleted: without a verified session elsewhere or your recovery key, its encrypted messages cannot be read again.").color(c(TEXT_SECONDARY)));
-            ui.add_space(12.0);
+            ui.add_space(SPACE_3X);
             ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), 28.0), Layout::right_to_left(Align::Center), |ui| {
                 if ui.add(egui::Button::new(RichText::new("Log out").color(Color32::WHITE)).fill(c(CRITICAL))).clicked() { self.send(Cmd::Logout(user.clone())); self.logging_out = None; }
                 if ui.button("Cancel").clicked() { self.logging_out = None; }
@@ -69,7 +69,7 @@ impl Maser {
     /// Homeserver, then what it takes to log in there: a password, or the browser (OAuth/MAS).
     fn login_form(&mut self, ui: &mut egui::Ui) {
         {
-            let hs = ui.add(TextEdit::singleline(&mut self.hs).margin(egui::Margin::symmetric(8, 6)).hint_text("Homeserver (matrix.org)").desired_width(f32::INFINITY));
+            let hs = ui.add(TextEdit::singleline(&mut self.hs).margin(FIELD).hint_text("Homeserver (matrix.org)").desired_width(f32::INFINITY));
             // Ask the server about OIDC once the homeserver has been typed (or at first paint for the default).
             if !hs.has_focus() && self.probed.as_ref().is_none_or(|(h, _)| *h != self.hs()) {
                 self.probed = Some((self.hs(), false));
@@ -77,8 +77,8 @@ impl Maser {
             }
             let oidc = self.probed.as_ref().is_some_and(|(_, o)| *o);
             if !oidc {
-                ui.add(TextEdit::singleline(&mut self.user).margin(egui::Margin::symmetric(8, 6)).hint_text("Username").desired_width(f32::INFINITY));
-                let pw = ui.add(TextEdit::singleline(&mut self.pass).margin(egui::Margin::symmetric(8, 6)).hint_text("Password").password(true).desired_width(f32::INFINITY));
+                ui.add(TextEdit::singleline(&mut self.user).margin(FIELD).hint_text("Username").desired_width(f32::INFINITY));
+                let pw = ui.add(TextEdit::singleline(&mut self.pass).margin(FIELD).hint_text("Password").password(true).desired_width(f32::INFINITY));
                 let enter = pw.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                 if !self.logging_in && (enter || ui.button("Log in").clicked()) { self.password_login(); }
             }
@@ -89,7 +89,7 @@ impl Maser {
             }
             // A server that does not answer (or a browser tab closed) need not be waited out.
             if self.logging_in && ui.button("Cancel").clicked() { LOGIN_CANCEL.notify_waiters(); }
-            ui.add_space(8.0);
+            ui.add_space(SPACE_2X);
             ui.small(&self.status);
         }
     }
