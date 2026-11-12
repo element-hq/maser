@@ -3949,6 +3949,7 @@ dependencies = [
  "blurhash",
  "chrono",
  "cpal",
+ "ed25519-dalek",
  "eframe",
  "egui",
  "env-libvpx-sys",

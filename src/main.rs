@@ -27,6 +27,7 @@ mod sdk;
 mod text;
 mod video;
 mod timeline;
+mod update;
 
 use {actions::*, backend::*, media::*, rooms::*, sdk::*, text::*, timeline::*};
 
@@ -481,6 +482,8 @@ enum Cmd {
     Edit(OwnedRoomId, String, String),
     /// Remove a message (timeline item id).
     Redact(OwnedRoomId, String),
+    /// Take this release: download, verify, swap the bundle, restart.
+    Update(update::Update),
     /// Fetch every version of an edited message for the history modal.
     History(OwnedRoomId, String),
     /// Find who sent an event, for the pill of a link to it.
@@ -741,6 +744,10 @@ struct Maser {
     inject_scroll: Option<f32>,
     /// The app settings dialog is open.
     settings: bool,
+    /// A newer release on offer (update.rs), the one that was declined, and the restart once one is in place.
+    update: Option<update::Update>,
+    update_skipped: Option<String>,
+    quit: bool,
     /// The room list's filter pill that is on (`Maser::PILLS`), while they are shown.
     list_filter: Option<usize>,
     /// Smoke hooks' pointer events, for the next frame's input.
