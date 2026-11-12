@@ -7,7 +7,7 @@ impl Maser {
         Maser {
             tx, rx, logged_in: false, restoring: data_dir().join("session.json").exists(),
             restore_room: std::fs::read_to_string(data_dir().join("last_room")).ok().and_then(|s| s.trim().parse().ok()), held: None, layout: Persisted::default(), seen: Persisted::default(), layout_dirty: None, probed: None, verified: None, verify: Verify::Idle, recovery_key: String::new(), verify_later: false, typing: vec![], typing_hole: false, marker: None, marker_done: false, uploading: None, power: None, power_asked: String::new(), trust: HashMap::new(), custom_level: None, moderate: None, verify_as: None, unverified: HashSet::new(), accounts: vec![], acting: None, adding: false, logging_out: None, rail_cache: None, files_asked: None, powers: Default::default(), panel_stack: vec![], panel_was: Panel::None, panel_back: false, hairline: 0.0, hs: std::env::var("MASER_HS").unwrap_or_default(), status: String::new(), user: String::new(), pass: String::new(),
-            rooms: vec![], selected: None, trail: (vec![], 0), items: vec![], draft: String::new(), draft_pills: vec![], drafts: HashMap::new(), compose: Compose::New, edit: None, focus_composer: false, menu: None, removing: None, history: None, search: None, source: None, spaces: vec![], space: None, space_filter: String::new(), space_open: false, room_menu: None, video: None, dialog: None, dialog_as: None, dialog_busy: false, dialog_err: None, goto: None, flash: None, can_redact: false, images: HashMap::new(), textures: HashMap::new(), lightbox: None, downloads: HashMap::new(), menu_react: false, bar: None, inject: vec![], settings: false, update: None, update_skipped: None, update_status: String::new(), quit: false, list_filter: None, tiles: None, map_mem: walkers::MapMemory::default(), inject_scroll: None, pad: 0.0, icons: HashMap::new(), member_filter: String::new(), switcher: None, call: None, call_room: None, logging_in: false, row_rects: vec![], centre: Rect::NOTHING, rings: vec![], call_devices: Default::default(), call_frames: HashMap::new(), call_tex: HashMap::new(), call_tile_h: HashMap::new(), geo: None,
+            rooms: vec![], selected: None, trail: (vec![], 0), items: vec![], draft: String::new(), draft_pills: vec![], drafts: HashMap::new(), compose: Compose::New, edit: None, focus_composer: false, menu: None, removing: None, history: None, search: None, source: None, spaces: vec![], space: None, space_filter: String::new(), space_open: false, room_menu: None, video: None, dialog: None, dialog_as: None, dialog_busy: false, dialog_err: None, goto: None, flash: None, can_redact: false, images: HashMap::new(), textures: HashMap::new(), lightbox: None, downloads: HashMap::new(), menu_react: false, bar: None, inject: vec![], settings: false, read_to: None, last_input: f64::MIN, update: None, update_skipped: None, update_status: String::new(), quit: false, list_filter: None, tiles: None, map_mem: walkers::MapMemory::default(), inject_scroll: None, pad: 0.0, icons: HashMap::new(), member_filter: String::new(), switcher: None, call: None, call_room: None, logging_in: false, row_rects: vec![], centre: Rect::NOTHING, rings: vec![], call_devices: Default::default(), call_frames: HashMap::new(), call_tex: HashMap::new(), call_tile_h: HashMap::new(), geo: None,
             topic: None, topic_open: false, panel: Panel::None, thread: None, in_thread: false, to_thread: false, dropped: None, ac_sel: 0, ac_off: None, ac_asked: None, threads: None, files: None, pending_open: None, thread_root: None, pending_goto: None, opened: false, members: vec![], shown: WINDOW, rescroll: 0, last: None, anchor: None,
             set_offset: None, last_off: 0.0, paginating: false, at_start: false, shot: None, shot_n: 0,
         }
@@ -34,7 +34,14 @@ impl Maser {
 
     fn swap_view(&mut self, v: &mut View) {
         macro_rules! swap { ($($f:ident),*) => { $(std::mem::swap(&mut self.$f, &mut v.$f);)* } }
-        swap!(items, shown, pad, last, last_off, anchor, set_offset, paginating, at_start, rescroll, goto, flash, marker, marker_done, typing, typing_hole, draft, draft_pills, compose, edit, focus_composer, menu, removing, hairline);
+        swap!(items, shown, pad, last, last_off, anchor, set_offset, paginating, at_start, rescroll, goto, flash, marker, marker_done, typing, typing_hole, draft, draft_pills, compose, edit, focus_composer, menu, removing, hairline, read_to);
+    }
+
+    /// A read receipt on the view's newest message, asked for once per message. Only called while
+    /// the user is here (the frame loop): a message that arrives unattended stays unread.
+    fn mark_seen(&mut self) {
+        let newest = self.items.iter().rev().find(|i| i.remote()).map(|i| i.id.clone());
+        if newest.is_some() && newest != self.read_to && let Some(room) = self.selected.clone() { self.read_to = newest; self.send(Cmd::Seen(room)); }
     }
 
     /// Show a thread of the open room in the right panel.
@@ -277,6 +284,7 @@ impl Maser {
         match &self.panel { Panel::None => {} Panel::Threads => self.send(Cmd::Threads(id.clone())), _ => self.send(Cmd::Members(id.clone())) }
         if let Panel::Member(m) = &self.panel && let Ok(uid) = m.id.parse::<OwnedUserId>() { self.send(Cmd::Profile(id.clone(), uid)); }
         self.rescroll = 3;
+        self.read_to = None;
         self.pad = 0.0;
         self.at_start = false;
         self.paginating = false;
@@ -319,6 +327,15 @@ impl eframe::App for Maser {
         let title = room.map_or_else(|| "maser".to_owned(), |r| format!("{} — maser", r.name));
         let key = egui::Id::unique("window title");
         if ctx.data(|d| d.get_temp::<String>(key)).as_ref() != Some(&title) { ctx.data_mut(|d| d.insert_temp(key, title.clone())); ctx.send_viewport_cmd(egui::ViewportCommand::Title(title)); }
+        // Here: the window focused and the user doing something (pointer, keys, wheel) just now.
+        // ponytail: "just now" is ACTIVE seconds; reading without touching anything for longer sends nothing until the next move.
+        const ACTIVE: f64 = 15.0;
+        let now = ctx.input(|i| i.time);
+        if ctx.input(|i| i.focused && !i.events.is_empty()) { self.last_input = now; }
+        if self.logged_in && now - self.last_input < ACTIVE && ctx.input(|i| i.focused) {
+            self.mark_seen();
+            if self.panel == Panel::Thread { self.within(true, |m| m.mark_seen()); }
+        }
         if self.logged_in {
             // Smoke test hooks: MASER_OPEN=<room name substring>, MASER_PANEL=members.
             if self.selected.is_none() && let Ok(want) = std::env::var("MASER_OPEN") && let Some(r) = self.rooms.iter().find(|r| r.name.contains(&want)) {

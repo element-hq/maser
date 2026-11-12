@@ -48,13 +48,6 @@ fn wipe(dir: &std::path::Path) {
 
 fn is(s: &Sdk, user: &OwnedUserId) -> bool { s.client.user_id() == Some(&**user) }
 
-/// Our other accounts in a room read it up to where this timeline is (no-op when they already have).
-async fn read_as(others: Vec<Room>, tl: &Timeline) {
-    use matrix_sdk::ruma::{api::client::receipt::create_receipt::v3::ReceiptType, events::receipt::ReceiptThread};
-    let Some(id) = tl.latest_event_id().await else { return };
-    for r in others { let _ = r.send_single_receipt(ReceiptType::Read, ReceiptThread::Main, id.clone()).await; }
-}
-
 /// Tell the view who is logged in (in order), then fill in each profile.
 fn announce(accounts: &[Sdk], ui: &UiSender) {
     let list: Vec<Account> = accounts.iter().filter_map(|s| {
@@ -117,7 +110,6 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
     let mut devices: rtc::Devices = Default::default();
     let mut cur = 0usize;
     // The open room as our other accounts have it: what one reads, all have read (it is one row).
-    let mut shared: Vec<Room> = vec![];
     let mut off: Vec<OwnedUserId> = vec![];
     let mut last_rooms: Vec<RoomSummary> = vec![];
     let (avatar_tx, mut avatar_rx) = tokio::sync::mpsc::unbounded_channel();
@@ -170,15 +162,7 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                 if std::env::var_os("MASER_TRACE").is_some() { eprintln!("diffs: t {:.3} {}", t(), diffs.iter().map(|d| match d { VectorDiff::PushBack { .. } => "push".to_owned(), VectorDiff::Set { index, .. } => format!("set {index}"), VectorDiff::Remove { index } => format!("remove {index}"), VectorDiff::Insert { index, .. } => format!("insert {index}"), VectorDiff::Reset { values } => format!("reset {}", values.len()), VectorDiff::PushFront { .. } => "pushfront".into(), VectorDiff::Clear => "clear".into(), VectorDiff::Append { values } => format!("append {}", values.len()), _ => "other".into() }).collect::<Vec<_>>().join(" ")); }
                 for d in diffs { d.apply(items); }
                 if std::env::var_os("MASER_TRACE").is_some() { eprintln!("items: {}", items.iter().filter_map(|i| i.as_event()).map(|e| format!("{}{}", if e.is_local_echo() { "L:" } else { "" }, format!("{:?}", e.identifier()))).collect::<Vec<_>>().join(" ")); }
-                // The open room is read: a receipt on the newest event (no-op when unchanged).
-                let (tl, others) = (tl.clone(), shared.clone());
-                tokio::spawn(async move {
-                    use matrix_sdk::ruma::api::client::receipt::create_receipt::v3::ReceiptType;
-                    // (In a thread's timeline this is a receipt on the thread.)
-                    let _ = tl.mark_as_read(ReceiptType::Read).await;
-                    // The read marker too: it is where the "new since you were here" line goes next time.
-                    if !threaded { let _ = tl.mark_as_read(ReceiptType::FullyRead).await; read_as(others, &tl).await; }
-                });
+                // (Read receipts are the view's to ask for, Cmd::Seen: only it knows the user is there.)
                 if threaded {
                     // Its row in the room list has changed: list the room's threads again.
                     if let Some((room, _)) = &s.thread_of { s.listed.remove(room); }
@@ -189,6 +173,16 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
               if let Some(s) = accounts.get_mut(cur) { s.in_thread = threaded; }
               match cmd {
                 Cmd::InThread(_) => {}
+                // The user is here and has the newest message in front of them: a receipt on it, as the
+                // account talking in the room (no-op when unchanged; in a thread, a receipt on the thread).
+                Cmd::Seen(id) => if let Some(s) = accounts.get_mut(cur) && let Some(tl) = s.timeline(&id).await {
+                    tokio::spawn(async move {
+                        use matrix_sdk::ruma::api::client::receipt::create_receipt::v3::ReceiptType;
+                        let _ = tl.mark_as_read(ReceiptType::Read).await;
+                        // The read marker too: it is where the "new since you were here" line goes next time.
+                        if !threaded { let _ = tl.mark_as_read(ReceiptType::FullyRead).await; }
+                    });
+                }
                 Cmd::OpenThread(room, root) => {
                     for s in &mut accounts { (s.thread, s.thread_of) = (None, None); }
                     if let Some(s) = accounts.get_mut(cur) && let Some(root) = root && let Some(r) = s.client.get_room(&room) && let Ok(id) = matrix_sdk::ruma::OwnedEventId::try_from(root.as_str()) {
@@ -317,7 +311,6 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                 Cmd::Video(muted) => if let Some(c) = accounts.iter().find_map(|s| s.call.as_ref()) { c.set_video_muted(muted); },
                 Cmd::Tile(member, w, h) => if let Some(c) = accounts.iter().find_map(|s| s.call.as_ref()) { c.set_tile(member, w, h); },
                 Cmd::Open(id) => { for s in &mut accounts { s.live = None; (s.thread, s.thread_of) = (None, None); if let Some(t) = s.typing.take() { t.abort(); } }
-                    shared = accounts.iter().enumerate().filter(|(i, _)| *i != cur).filter_map(|(_, s)| s.client.get_room(&id)).filter(|r| r.state() == matrix_sdk::RoomState::Joined).collect();
                     if let Some(s) = accounts.get_mut(cur) {
                     // Who is typing, by name, for as long as the room is open (listening before the
                     // room is subscribed to, whose first response says who is typing now).
@@ -347,15 +340,8 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                         }
                         s.live = Some((items, Box::pin(stream), tl.clone()));
                         // Paginated events only get sender names/avatars once the member list is known.
-                        // And opening it reads what is already there (later arrivals are read as they come).
-                        let (tl, others) = (tl.clone(), shared.clone());
-                        tokio::spawn(async move {
-                            use matrix_sdk::ruma::api::client::receipt::create_receipt::v3::ReceiptType;
-                            let _ = tl.mark_as_read(ReceiptType::Read).await;
-                            let _ = tl.mark_as_read(ReceiptType::FullyRead).await;
-                            read_as(others, &tl).await;
-                            tl.fetch_members().await
-                        });
+                        let tl = tl.clone();
+                        tokio::spawn(async move { tl.fetch_members().await });
                     }
                     if let Some(room) = s.client.get_room(&id) {
                         let topic = room_topic(&room).await;
@@ -730,7 +716,7 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                 // One list from every account that is on; a room several of them are in appears once.
                 let mut rooms: Vec<RoomSummary> = vec![];
                 let mut at: HashMap<OwnedRoomId, usize> = HashMap::new();
-                for s in accounts.iter_mut().filter(|s| !off.iter().any(|u| is(s, u))) {
+                for (n, s) in accounts.iter_mut().enumerate().filter(|(_, s)| !off.iter().any(|u| is(s, u))) {
                     let mut list = s.rooms();
                     s.threads(&mut list).await;
                     for r in list {
@@ -738,8 +724,8 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                             Some(&i) => {
                                 let o = &mut rooms[i];
                                 o.who.extend(r.who);
-                                o.notifs = o.notifs.max(r.notifs);
-                                o.mentions = o.mentions.max(r.mentions);
+                                // Unread as the account talking has it (each reads for itself); else as the first in the room does.
+                                if n == cur { (o.unread, o.notifs, o.mentions, o.marked) = (r.unread, r.notifs, r.mentions, r.marked); }
                                 // Previewed as the account that has seen the most has it (another may lag, or lack the keys).
                                 if r.at > o.at { (o.preview, o.rich, o.at, o.ts) = (r.preview, r.rich, r.at, o.ts.max(r.ts)); }
                             }
