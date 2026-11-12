@@ -116,6 +116,26 @@ fn pack_edits_keep_the_rest() {
 const COLS: usize = 9;
 const CELL: f32 = 34.0;
 
+/// `io.element.recent_emoji`'s content as the emoji used lately: `{"recent_emoji": [[emoji, times], …]}`, the last used first.
+pub(crate) fn recent_parse(v: &serde_json::Value) -> Vec<(String, u64)> {
+    v["recent_emoji"].as_array().into_iter().flatten().filter_map(|e| Some((e.get(0)?.as_str()?.to_owned(), e.get(1)?.as_u64()?))).collect()
+}
+
+/// The `n` quick reactions: the emoji used last, then the others used by how often (of a tie, the later used), then the usual ones.
+pub(crate) fn quick(recent: &[(String, u64)], n: usize) -> Vec<String> {
+    let mut rest: Vec<&(String, u64)> = recent.iter().skip(1).collect();
+    rest.sort_by_key(|e| std::cmp::Reverse(e.1));
+    let usual = QUICK_REACTIONS.iter().filter(|d| !recent.iter().any(|(e, _)| e == *d)).map(|d| d.to_string());
+    recent.first().into_iter().chain(rest).map(|e| e.0.clone()).chain(usual).take(n).collect()
+}
+
+#[test]
+fn quick_reactions_order() {
+    assert_eq!(quick(&[], 3), ["👍", "👎", "😄"]);
+    let recent = recent_parse(&serde_json::json!({ "recent_emoji": [["🦀", 1], ["👎", 2], ["mxc://x/y", 9], ["🎉", 2]] }));
+    assert_eq!(quick(&recent, 6), ["🦀", "mxc://x/y", "👎", "🎉", "👍", "😄"]);
+}
+
 impl Maser {
     /// A custom emoji (an mxc URI) fitted in `rect`, asked for until it is here.
     pub(crate) fn paint_emote(&mut self, ui: &egui::Ui, rect: Rect, uri: &str) {
@@ -132,9 +152,32 @@ impl Maser {
         self.emotes.iter().flat_map(|p| &p.1).find(|(_, u)| u == uri).map(|(code, _)| format!(":{code}:"))
     }
 
+    /// An emoji to pick, in a square `size` a side (a custom one as its image); hovering names it. True when clicked.
+    pub(crate) fn emoji_cell(&mut self, ui: &mut egui::Ui, key: &str, size: f32) -> bool {
+        let (r, resp) = ui.allocate_exact_size(Vec2::splat(size), Sense::click());
+        if resp.hovered() { ui.painter().rect_filled(r, 6.0, veil(16)); }
+        let name = if key.starts_with("mxc://") {
+            self.paint_emote(ui, r.shrink(size * 0.15), key);
+            self.emote_name(key).unwrap_or_else(|| "Custom emoji".to_owned())
+        } else {
+            let g = ui.painter().layout_job(Text::plain(key, size * 0.65, ui.visuals().text_color()).job);
+            ui.painter().galley(r.center() - g.size() / 2.0, g, Color32::PLACEHOLDER);
+            emojis::get(key).map_or(key, |e| e.name()).to_owned()
+        };
+        resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(name).clicked()
+    }
+
+    /// An emoji was picked: it goes to the front of those used lately, counted once more, and the account is told.
+    pub(crate) fn used_emoji(&mut self, key: &str) {
+        let n = self.recent.iter().position(|(e, _)| e == key).map_or(0, |i| self.recent.remove(i).1);
+        self.recent.insert(0, (key.to_owned(), n + 1));
+        self.recent.truncate(100); // (as Element keeps)
+        self.send(Cmd::Recent(self.recent.clone()));
+    }
+
     /// The emoji picker (`Maser::emoji`): the room's custom emoji by pack, then Unicode's by group, searched
     /// by name. A pick reacts to the message it was opened on, or goes into the composer.
-    // ponytail: no skin tones and no recently used; `emojis` has the tone variants when they are wanted.
+    // ponytail: no skin tones; `emojis` has the tone variants when they are wanted.
     pub(crate) fn emoji_picker(&mut self, ctx: &egui::Context) {
         let Some((target, pos)) = self.emoji.clone() else { return };
         let q = self.emoji_q.trim().to_lowercase();
@@ -167,20 +210,16 @@ impl Maser {
                 egui::ScrollArea::vertical().max_height(8.0 * CELL).auto_shrink([false, true]).show_rows(ui, CELL, rows.len(), |ui, range| for row in &rows[range] {
                     match row {
                         Err(name) => { ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), CELL), Layout::left_to_right(Align::Max), |ui| ui.add(Label::new(RichText::new(name).size(12.0).color(c(TEXT_SECONDARY))).selectable(false))); }
-                        Ok(cells) => { ui.horizontal(|ui| for (key, name) in cells {
-                            let (r, resp) = ui.allocate_exact_size(Vec2::splat(CELL), Sense::click());
-                            if resp.hovered() { ui.painter().rect_filled(r, 6.0, veil(16)); }
-                            if key.starts_with("mxc://") { self.paint_emote(ui, r.shrink(5.0), key); } else {
-                                let g = ui.painter().layout_job(Text::plain(key, 22.0, ui.visuals().text_color()).job);
-                                ui.painter().galley(r.center() - g.size() / 2.0, g, Color32::PLACEHOLDER);
-                            }
-                            if resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(name).clicked() { pick = Some(key.clone()); }
-                        }); }
+                        Ok(cells) => { ui.horizontal(|ui| for (key, _) in cells { if self.emoji_cell(ui, key, CELL) { pick = Some(key.clone()); } }); }
                     }
                 });
+                // The quick reactions: the one used last, then those used most.
+                ui.separator();
+                ui.horizontal(|ui| for key in quick(&self.recent, COLS) { if self.emoji_cell(ui, &key, CELL) { pick = Some(key); } });
             });
         if let Some(key) = pick {
             open = false;
+            self.used_emoji(&key);
             match target {
                 Some(item) => if let Some(room) = self.selected.clone() { self.send(Cmd::React(room, item, key)); },
                 // Into the composer where its cursor is: a custom one as its shortcode (`emote_expand` sends the image).

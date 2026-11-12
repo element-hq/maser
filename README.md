@@ -97,7 +97,7 @@ snapshots and timeline diffs to it.
 
 * PNG, JPEG and GIF images decode (no WebP: one shows as the server's still thumbnail). GIFs
   animate while pointed at, or always (Settings).
-* The emoji picker has no skin tones or recents; the pack editor handles one pack per room and
+* The emoji picker has no skin tones; the pack editor handles one pack per room and
   no per-image usage.
 * Verification has no QR codes, and recovery cannot be set up from the app.
 * Calls have no screen sharing.
