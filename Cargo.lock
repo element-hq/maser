@@ -3942,7 +3942,7 @@ dependencies = [
 
 [[package]]
 name = "maser"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "arboard",
  "async-trait",
