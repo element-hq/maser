@@ -58,6 +58,7 @@ pub(crate) struct Sdk {
     /// Member rows whose profile has been resolved (reset per member list).
     pub(crate) profiled: HashSet<OwnedUserId>,
     pub(crate) avatar_tx: UnboundedSender<(String, Arc<Image>)>,
+    pub(crate) ui: UiSender,
     /// The verification in progress (request, and SAS once started), for the modal's buttons.
     pub(crate) sas: Flow,
     pub(crate) call: Option<rtc::Call>,
@@ -78,6 +79,8 @@ pub(crate) struct Sdk {
 impl Sdk {
     pub(crate) async fn start(client: Client, dir: std::path::PathBuf, avatar_tx: UnboundedSender<(String, Arc<Image>)>, ui: UiSender) -> anyhow_lite::Result<Sdk> {
         let sas: Flow = Default::default();
+        // Attachments on their way up say how far they are (`Item::upload`).
+        client.send_queue().enable_upload_progress(true);
         // Our own device's cross-signing state feeds the verify modal.
         let mut vs = client.encryption().verification_state();
         let (ui2, me) = (ui.clone(), client.user_id().map(|u| u.to_owned()));
@@ -134,13 +137,13 @@ impl Sdk {
         } });
         let sync = SyncService::builder(client.clone()).build().await.map_err(|e| e.to_string())?;
         sync.start().await;
-        Ok(Sdk { client, sync, timelines: HashMap::new(), live: None, dir, fetched: HashSet::new(), profiled: HashSet::new(), replies_fetched: HashSet::new(), avatar_tx, sas, call: None, typing: None, thread: None, thread_of: None, in_thread: false, thread_rows: Default::default(), listed: HashMap::new(), reacted: Default::default() })
+        Ok(Sdk { client, sync, timelines: HashMap::new(), live: None, dir, fetched: HashSet::new(), profiled: HashSet::new(), replies_fetched: HashSet::new(), avatar_tx, ui, sas, call: None, typing: None, thread: None, thread_of: None, in_thread: false, thread_rows: Default::default(), listed: HashMap::new(), reacted: Default::default() })
     }
 
     /// Fetch + decode an avatar thumbnail once; the UI gets it through `avatar_tx`.
     /// Fetch + decode media once, downscaled to fit `max` (0 = as is); the UI gets it through `avatar_tx`.
     pub(crate) fn fetch_media(&mut self, key: String, source: MediaSource, format: MediaFormat, max: (u32, u32)) {
-        if self.fetched.insert(key.clone()) { fetch_image(self.client.media(), self.avatar_tx.clone(), key, source, format, max); }
+        if self.fetched.insert(key.clone()) { fetch_image(self.client.media(), self.ui.clone(), self.avatar_tx.clone(), key, source, format, max); }
     }
 
     pub(crate) fn fetch_avatar(&mut self, uri: Option<&OwnedMxcUri>) {
@@ -437,6 +440,11 @@ impl Sdk {
                 kind,
                 reactions: e.reactions().iter().map(|(k, by)| (k.clone(), by.len(), me.as_ref().is_some_and(|m| by.contains_key(m)))).collect(),
                 ts: e.timestamp().0.into(), own: e.is_own(), local: e.is_local_echo(),
+                upload: match e.send_state() {
+                    Some(EventSendState::NotSentYet { progress }) => Some(progress.as_ref().map_or(0.0, |p| p.progress.current as f32 / p.progress.total.max(1) as f32)),
+                    Some(EventSendState::SendingFailed { .. }) => Some(0.0),
+                    _ => None,
+                },
                 edited: e.content().as_message().is_some_and(|m| m.is_edited()),
                 fresh: std::mem::take(&mut fresh),
                 thread: e.content().thread_summary().map(|s| s.num_replies),
@@ -637,14 +645,39 @@ pub(crate) async fn verify_flow(req: VerificationRequest, ui: UiSender, slot: Fl
 }
 
 /// Fetch + decode an image off to the side, downscaled to fit `max` (0 = as is); the UI gets it through `tx`.
-pub(crate) fn fetch_image(media: matrix_sdk::Media, tx: UnboundedSender<(String, Arc<Image>)>, key: String, source: MediaSource, format: MediaFormat, max: (u32, u32)) {
+pub(crate) fn fetch_image(media: matrix_sdk::Media, ui: UiSender, tx: UnboundedSender<(String, Arc<Image>)>, key: String, source: MediaSource, format: MediaFormat, max: (u32, u32)) {
     tokio::spawn(async move {
-        let Ok(bytes) = media.get_media_content(&MediaRequestParameters { source, format }, true).await else { return };
+        // (The key is `t:` or `f:` and the attachment's own.)
+        let Ok(bytes) = download(&media, &ui, &key[2..], source, format).await else { return };
         let Ok(mut decoded) = image::load_from_memory(&bytes) else { return };
         if max.0 > 0 && (decoded.width() > max.0 || decoded.height() > max.1) { decoded = decoded.thumbnail(max.0, max.1); }
         let rgba = decoded.to_rgba8();
         let _ = tx.send((key, Arc::new(Image::from_rgba_unmultiplied([rgba.width() as usize, rgba.height() as usize], &rgba))));
     });
+}
+
+/// What an attachment is known by (`Media::key`): its URI.
+pub(crate) fn media_key(source: &MediaSource) -> String {
+    match source { MediaSource::Plain(u) => u.to_string(), MediaSource::Encrypted(f) => f.url.to_string() }
+}
+
+/// Media from the cache or the server; while it comes from the server, how much is here shows
+/// on the attachment known by `key` (`Maser::downloads`).
+pub(crate) async fn download(media: &matrix_sdk::Media, ui: &UiSender, key: &str, source: MediaSource, format: MediaFormat) -> matrix_sdk::Result<Vec<u8>> {
+    use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+    // The last percentage told (one message a percent, not a chunk); 0 until there is one to clear.
+    // ponytail: a response without a Content-Length (total 0) shows no bar; fall back to the event's size if servers omit it.
+    let told = Arc::new(AtomicU64::new(0));
+    let report: Arc<dyn Fn(u64, u64) + Send + Sync> = Arc::new({
+        let (ui, key, told) = (ui.clone(), key.to_owned(), told.clone());
+        move |got, total| {
+            let pct = (got * 100).checked_div(total).unwrap_or(0).max(1);
+            if total > 0 && told.swap(pct, Relaxed) != pct { let key = key.clone(); ui.send(move |m| { m.downloads.insert(key, pct as f32 / 100.0); }); }
+        }
+    });
+    let out = matrix_sdk::RECV_PROGRESS.scope(report, media.get_media_content(&MediaRequestParameters { source, format }, true)).await;
+    if told.load(Relaxed) > 0 { let key = key.to_owned(); ui.send(move |m| { m.downloads.remove(&key); }); }
+    out
 }
 
 /// A message's attachment (image, video, file, audio) as the UI has one; what to fetch for its
@@ -653,7 +686,7 @@ pub(crate) fn attachment(m: &matrix_sdk::ruma::events::room::message::MessageTyp
     use matrix_sdk::ruma::{UInt, events::room::message::MessageType};
     // Thumbnail: the sender's one for encrypted media (servers can't make one), else a server scale.
     let mut media = |source: &MediaSource, tsrc: Option<&MediaSource>, blurhash: Option<&String>, w: Option<UInt>, h: Option<UInt>, video: bool, body: &str, filename: Option<&String>, size: Option<UInt>| {
-        let key = match source { MediaSource::Plain(u) => u.to_string(), MediaSource::Encrypted(f) => f.url.to_string() };
+        let key = media_key(source);
         let fmt = MediaFormat::Thumbnail(MediaThumbnailSettings::with_method(Method::Scale, 800u32.into(), 600u32.into()));
         match (source, tsrc) {
             (_, Some(t @ MediaSource::Encrypted(_))) => thumbs.push((format!("t:{key}"), t.clone(), MediaFormat::File)),
@@ -678,7 +711,7 @@ pub(crate) fn attachment(m: &matrix_sdk::ruma::events::room::message::MessageTyp
 /// A room's attachments, oldest first: (the attachment, who sent it, when, its event).
 // ponytail: the newest 1000 events at most (decrypted here; a server's URL filter cannot see into
 // encrypted rooms), stopping at 60 files; page further back on demand if rooms need their whole history.
-pub(crate) async fn list_files(room: Room, tx: UnboundedSender<(String, Arc<Image>)>) -> Vec<(Media, Member, u64, String)> {
+pub(crate) async fn list_files(room: Room, ui: UiSender, tx: UnboundedSender<(String, Arc<Image>)>) -> Vec<(Media, Member, u64, String)> {
     use matrix_sdk::ruma::events::{AnySyncMessageLikeEvent, AnySyncTimelineEvent, SyncMessageLikeEvent};
     let (mut out, mut from, mut thumbs) = (vec![], None::<String>, vec![]);
     for _ in 0..10 {
@@ -695,7 +728,7 @@ pub(crate) async fn list_files(room: Room, tx: UnboundedSender<(String, Arc<Imag
         from = page.end;
         if from.is_none() || out.len() >= 60 { break; }
     }
-    for (key, src, fmt) in thumbs { fetch_image(room.client().media(), tx.clone(), key, src, fmt, (800, 600)); }
+    for (key, src, fmt) in thumbs { fetch_image(room.client().media(), ui.clone(), tx.clone(), key, src, fmt, (800, 600)); }
     out.reverse();
     out
 }
