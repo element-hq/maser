@@ -71,8 +71,16 @@ impl Maser {
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.y = 4.0;
             for (key, count, mine) in &i.reactions {
-                let chip = egui::Button::new(Text::plain(&format!("{key} {count}"), 12.0, ui.visuals().text_color()).job).corner_radius(10.0).selected(*mine);
-                if ui.add(chip).clicked() { self.send(Cmd::React(room.clone(), i.id.clone(), key.clone())); }
+                // A custom emoji (its key is the image's URI) is painted in the room left for it ahead of the count.
+                let custom = key.starts_with("mxc://");
+                let mut label = Text::plain(&if custom { count.to_string() } else { format!("{key} {count}") }, 12.0, ui.visuals().text_color()).job;
+                if custom { label.sections[0].leading_space = 20.0; }
+                let mut chip = ui.add(egui::Button::new(label).corner_radius(10.0).selected(*mine));
+                if custom {
+                    self.paint_emote(ui, Rect::from_center_size(pos2(chip.rect.left() + ui.spacing().button_padding.x + 8.0, chip.rect.center().y), Vec2::splat(16.0)), key);
+                    if let Some(name) = self.emote_name(key) { chip = chip.on_hover_text(name); }
+                }
+                if chip.clicked() { self.send(Cmd::React(room.clone(), i.id.clone(), key.clone())); }
             }
         });
         ui.add_space(4.0);
@@ -314,7 +322,7 @@ impl Maser {
                 } else if hovered || self.menu.as_ref().is_some_and(|(id, _)| *id == i.id) {
                     ui.painter().set(bg, egui::Shape::rect_filled(lit, 8.0, veil(6)));
                 }
-                if hovered && ui.input(|p| p.pointer.secondary_clicked()) && let Some(pos) = ui.input(|p| p.pointer.interact_pos()) { self.menu = Some((i.id.clone(), pos)); self.menu_react = false; ui.ctx().request_discard("menu"); }
+                if hovered && ui.input(|p| p.pointer.secondary_clicked()) && let Some(pos) = ui.input(|p| p.pointer.interact_pos()) { self.menu = Some((i.id.clone(), pos)); ui.ctx().request_discard("menu"); }
                 // Its actions, floating at its top right (as Element's): react, reply, thread, edit, and the rest in the menu.
                 if hovered && matches!(i.kind, Kind::Msg { removed: false, .. }) && self.edit.as_ref().is_none_or(|e| e.0 != i.id) {
                     let acts: Vec<(&'static str, &str)> = [("react", "React"), ("reply", "Reply"), ("threads", "Reply in thread"), ("edit", "Edit"), ("more", "Options")].into_iter()
@@ -334,8 +342,9 @@ impl Maser {
                             "reply" => self.start_reply(i),
                             "threads" => self.open_thread(i.id.clone()),
                             "edit" => self.start_edit(i),
-                            // The quick reactions, or the whole menu, under the button.
-                            _ => { self.menu = Some((i.id.clone(), r.left_bottom() + Vec2::new(0.0, 4.0))); self.menu_react = act == "react"; ui.ctx().request_discard("menu"); }
+                            // The emoji picker, or the menu, under the button.
+                            "react" => { self.emoji = Some((Some(i.id.clone()), r.left_bottom() + Vec2::new(0.0, 4.0))); ui.ctx().request_discard("menu"); }
+                            _ => { self.menu = Some((i.id.clone(), r.left_bottom() + Vec2::new(0.0, 4.0))); ui.ctx().request_discard("menu"); }
                         }
                     }
                 }

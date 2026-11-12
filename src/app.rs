@@ -7,7 +7,7 @@ impl Maser {
         Maser {
             tx, rx, logged_in: false, restoring: data_dir().join("session.json").exists(),
             restore_room: std::fs::read_to_string(data_dir().join("last_room")).ok().and_then(|s| s.trim().parse().ok()), held: None, layout: Persisted::default(), seen: Persisted::default(), layout_dirty: None, probed: None, verified: None, verify: Verify::Idle, recovery_key: String::new(), verify_later: false, typing: vec![], typing_hole: false, marker: None, marker_done: false, uploading: None, power: None, power_asked: String::new(), trust: HashMap::new(), custom_level: None, moderate: None, verify_as: None, unverified: HashSet::new(), accounts: vec![], acting: None, adding: false, logging_out: None, rail_cache: None, files_asked: None, powers: Default::default(), panel_stack: vec![], panel_was: Panel::None, panel_back: false, hairline: 0.0, hs: std::env::var("MASER_HS").unwrap_or_default(), status: String::new(), user: String::new(), pass: String::new(),
-            rooms: vec![], selected: None, trail: (vec![], 0), items: vec![], draft: String::new(), draft_pills: vec![], drafts: HashMap::new(), compose: Compose::New, edit: None, focus_composer: false, menu: None, removing: None, history: None, search: None, source: None, spaces: vec![], space: None, space_filter: String::new(), space_open: false, room_menu: None, video: None, dialog: None, dialog_as: None, dialog_busy: false, dialog_err: None, goto: None, flash: None, can_redact: false, images: HashMap::new(), textures: HashMap::new(), lightbox: None, downloads: HashMap::new(), menu_react: false, bar: None, inject: vec![], settings: false, read_to: None, last_input: f64::MIN, update: None, update_skipped: None, update_status: String::new(), quit: false, list_filter: None, tiles: None, map_mem: walkers::MapMemory::default(), inject_scroll: None, pad: 0.0, icons: HashMap::new(), member_filter: String::new(), switcher: None, call: None, call_room: None, logging_in: false, row_rects: vec![], centre: Rect::NOTHING, rings: vec![], call_devices: Default::default(), call_frames: HashMap::new(), call_tex: HashMap::new(), call_tile_h: HashMap::new(), geo: None,
+            rooms: vec![], selected: None, trail: (vec![], 0), items: vec![], draft: String::new(), draft_pills: vec![], drafts: HashMap::new(), compose: Compose::New, edit: None, focus_composer: false, menu: None, removing: None, history: None, search: None, source: None, spaces: vec![], space: None, space_filter: String::new(), space_open: false, room_menu: None, video: None, dialog: None, dialog_as: None, dialog_busy: false, dialog_err: None, goto: None, flash: None, can_redact: false, images: HashMap::new(), textures: HashMap::new(), lightbox: None, downloads: HashMap::new(), emotes: vec![], emoji_q: String::new(), emoji: None, bar: None, inject: vec![], settings: false, read_to: None, last_input: f64::MIN, update: None, update_skipped: None, update_status: String::new(), quit: false, list_filter: None, tiles: None, map_mem: walkers::MapMemory::default(), inject_scroll: None, pad: 0.0, icons: HashMap::new(), member_filter: String::new(), switcher: None, call: None, call_room: None, logging_in: false, row_rects: vec![], centre: Rect::NOTHING, rings: vec![], call_devices: Default::default(), call_frames: HashMap::new(), call_tex: HashMap::new(), call_tile_h: HashMap::new(), geo: None,
             topic: None, topic_open: false, panel: Panel::None, thread: None, in_thread: false, to_thread: false, dropped: None, ac_sel: 0, ac_bare: None, ac_off: None, ac_asked: None, threads: None, files: None, pending_open: None, thread_root: None, pending_goto: None, opened: false, members: vec![], shown: WINDOW, rescroll: 0, last: None, anchor: None,
             set_offset: None, last_off: 0.0, paginating: false, at_start: false, shot: None, shot_n: 0,
         }
@@ -34,7 +34,7 @@ impl Maser {
 
     fn swap_view(&mut self, v: &mut View) {
         macro_rules! swap { ($($f:ident),*) => { $(std::mem::swap(&mut self.$f, &mut v.$f);)* } }
-        swap!(items, shown, pad, last, last_off, anchor, set_offset, paginating, at_start, rescroll, goto, flash, marker, marker_done, typing, typing_hole, draft, draft_pills, compose, edit, focus_composer, menu, removing, hairline, read_to);
+        swap!(items, shown, pad, last, last_off, anchor, set_offset, paginating, at_start, rescroll, goto, flash, marker, marker_done, typing, typing_hole, draft, draft_pills, compose, edit, focus_composer, menu, emoji, removing, hairline, read_to);
     }
 
     /// A read receipt on the view's newest message, asked for once per message. Only called while
@@ -261,6 +261,8 @@ impl Maser {
         if let Some(old) = self.selected.clone() && !left.0.trim().is_empty() { self.drafts.insert(old, left); }
         (self.draft, self.draft_pills) = self.drafts.remove(&id).unwrap_or_default();
         (self.files, self.files_asked) = (None, None);
+        self.emoji = None;
+        self.emotes.clear();
         (self.menu, self.removing, self.history, self.source, self.goto, self.flash, self.can_redact) = (None, None, None, None, None, None, false);
         self.focus_composer = true; // typing goes to the room just opened
         (self.typing, self.typing_hole, self.marker, self.marker_done) = (vec![], false, None, false);
@@ -400,11 +402,12 @@ impl eframe::App for Maser {
                     // The first call on offer: accept, decline.
                     None if k == "accept" => if let Some(r) = self.rings.first().cloned() { self.answer(&r, true); },
                     None if k == "decline" => if let Some(r) = self.rings.first().cloned() { self.answer(&r, false); },
-                    // Message actions on the newest message they apply to: act:menu|reply|edit|remove|history|source|link|react,
+                    // Message actions on the newest message they apply to: act:menu|emoji (the picker)|reply|edit|remove|history|source|link|react,
                     // cancel (the reply or edit), goto:<matrix URI or matrix.to URL> (as clicking that link).
                     Some(("act", what)) => if let Some(i) = self.items.iter().rev().find(|i| i.remote() && matches!(i.kind, Kind::Msg { .. }) && match what { "edit" => i.editable, "history" => i.edited, "remove" => i.own, _ => true }).cloned() && let Some(room) = self.selected.clone() {
                         match what {
                             "menu" => self.menu = Some((i.id, ctx.content_rect().center())),
+                            "emoji" => self.emoji = Some((Some(i.id), ctx.content_rect().center() - Vec2::new(150.0, 200.0))),
                             "reply" => self.start_reply(&i),
                             "edit" => self.start_edit(&i),
                             "remove" => self.send(Cmd::Redact(room, i.id)),
@@ -553,6 +556,8 @@ impl eframe::App for Maser {
             if let Some(url) = ctx.data_mut(|d| d.remove_temp::<String>(egui::Id::unique("follow"))) { self.follow(&url); }
             self.message_menu(ctx);
             self.within(true, |m| m.message_menu(ctx));
+            self.emoji_picker(ctx);
+            self.within(true, |m| m.emoji_picker(ctx));
             self.room_menu(ctx);
             self.main(ui);
             self.remove_modal(ctx);
@@ -571,7 +576,8 @@ impl eframe::App for Maser {
             // What pills were drawn without this frame: textures we have go in next frame, the
             // rest is asked of the SDK (which fetches each thing once).
             for w in pill_wants() { match w {
-                Want::Avatar(u) => match self.tex(ctx, &u) { Some((t, _)) => { pill_tex(u, t); ctx.request_repaint(); } None => self.send(Cmd::Avatar(u.into())) },
+                Want::Avatar(u) => match self.tex(ctx, &u) { Some(t) => { pill_tex(u, t); ctx.request_repaint(); } None => self.send(Cmd::Avatar(u.into())) },
+                Want::Emote(u) => match self.tex(ctx, &format!("e:{u}")) { Some(t) => { pill_tex(format!("e:{u}"), t); ctx.request_repaint(); } None => self.send(Cmd::Emote(u.into())) },
                 Want::User(u) => if let (Some(room), Ok(u)) = (self.selected.clone(), matrix_sdk::ruma::OwnedUserId::try_from(u)) { self.send(Cmd::Profile(room, u)); },
                 Want::Sender(room, event) => if let Some(r) = self.rooms.iter().find(|r| r.id.as_str() == room || r.alias.as_deref() == Some(room.as_str())) { self.send(Cmd::Sender(r.id.clone(), event)); },
             } }

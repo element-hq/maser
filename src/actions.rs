@@ -19,10 +19,13 @@ impl Maser {
         egui::Popup::new(menu, ctx.clone(), egui::PopupAnchor::Position(pos), egui::LayerId::new(egui::Order::Foreground, menu))
             .kind(egui::PopupKind::Menu).layout(Layout::top_down_justified(Align::Min)).style(egui::containers::menu::menu_style).open_bool(&mut open)
             .show(|ui| {
-                ui.horizontal(|ui| for key in QUICK_REACTIONS {
-                    if ui.button(Text::plain(key, 18.0, ui.visuals().text_color()).job).clicked() { self.send(Cmd::React(room.clone(), id.clone(), key.to_owned())); }
+                ui.horizontal(|ui| {
+                    for key in QUICK_REACTIONS {
+                        if ui.button(Text::plain(key, 18.0, ui.visuals().text_color()).job).clicked() { self.send(Cmd::React(room.clone(), id.clone(), key.to_owned())); }
+                    }
+                    // Any other: the picker, where this menu was.
+                    if ui.button(RichText::new("…").size(18.0)).on_hover_text("More emoji").clicked() { self.emoji = Some((Some(id.clone()), pos)); }
                 });
-                if self.menu_react { return; }
                 ui.separator();
                 if ui.button("Reply").clicked() { self.start_reply(&i); }
                 if !self.in_thread && ui.button("Reply in thread").clicked() { self.open_thread(id.clone()); }

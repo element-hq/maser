@@ -153,6 +153,49 @@ impl Sdk {
         }
         fetch_avatar(self.client.media(), uri.clone(), self.avatar_tx.clone(), false);
     }
+
+    /// A custom emoji's image, once (keyed `e:<uri>`): the server's thumbnail (which also turns
+    /// formats we cannot decode into one we can), else the image itself.
+    pub(crate) fn fetch_emote(&mut self, uri: OwnedMxcUri) {
+        let key = format!("e:{uri}");
+        if !self.fetched.insert(key.clone()) { return; }
+        let (media, tx) = (self.client.media(), self.avatar_tx.clone());
+        tokio::spawn(async move {
+            for format in [MediaFormat::Thumbnail(MediaThumbnailSettings::with_method(Method::Scale, 96u32.into(), 96u32.into())), MediaFormat::File] {
+                let req = MediaRequestParameters { source: MediaSource::Plain(uri.clone()), format };
+                if let Ok(bytes) = media.get_media_content(&req, true).await && let Ok(mut img) = image::load_from_memory(&bytes) {
+                    if img.width() > 96 || img.height() > 96 { img = img.thumbnail(96, 96); }
+                    let rgba = img.to_rgba8();
+                    let _ = tx.send((key, Arc::new(Image::from_rgba_unmultiplied([rgba.width() as usize, rgba.height() as usize], &rgba))));
+                    return;
+                }
+            }
+        });
+    }
+
+    /// The MSC2545 image packs usable as emoji in `room`: the user's own, the room's, and those of the rooms they have enabled everywhere.
+    pub(crate) async fn emotes(&self, room: &matrix_sdk::ruma::RoomId) -> Packs {
+        let json = |raw: &str| serde_json::from_str::<serde_json::Value>(raw).ok();
+        let account = async |ty: &str| self.client.account().account_data_raw(ty.into()).await.ok().flatten().and_then(|r| json(r.json().get()));
+        // A room's packs (one per state key), or the one named.
+        let of = async |id: &matrix_sdk::ruma::RoomId, key: Option<&str>| -> Packs {
+            let Some(r) = self.client.get_room(id) else { return vec![] };
+            let ty = matrix_sdk::ruma::events::StateEventType::from("im.ponies.room_emotes");
+            let events = match key { Some(k) => r.get_state_event(ty, k).await.ok().flatten().into_iter().collect(), None => r.get_state_events(ty).await.unwrap_or_default() };
+            events.iter().filter_map(|e| json(match e { matrix_sdk::deserialized_responses::RawAnySyncOrStrippedState::Sync(e) => e.json().get(), matrix_sdk::deserialized_responses::RawAnySyncOrStrippedState::Stripped(e) => e.json().get() }))
+                .filter_map(|e| emote_pack(e["state_key"].as_str().filter(|k| !k.is_empty()).unwrap_or(r.name().as_deref().unwrap_or("Room emoji")), &e["content"])).collect()
+        };
+        let mut packs: Packs = account("im.ponies.user_emotes").await.and_then(|c| emote_pack("My emoji", &c)).into_iter().collect();
+        packs.extend(of(room, None).await);
+        if let Some(rooms) = account("im.ponies.emote_rooms").await && let Some(rooms) = rooms["rooms"].as_object() {
+            for (id, keys) in rooms {
+                let Ok(id) = <&matrix_sdk::ruma::RoomId>::try_from(id.as_str()) else { continue };
+                if id == room { continue; }
+                for key in keys.as_object().into_iter().flat_map(|k| k.keys()) { packs.extend(of(id, Some(key)).await); }
+            }
+        }
+        packs
+    }
 }
 
 /// An avatar thumbnail to the UI through `tx`: cropped round or, for a space (`square`, keyed
@@ -211,7 +254,7 @@ impl Sdk {
                 LatestEventValue::Remote(ev) => content(ev)
                     // A reaction is "who reacted with what" (`threads` adds what to); anything else "who: its body".
                     .and_then(|c| match c.get("m.relates_to").and_then(|r| r.get("key")?.as_str()) {
-                        Some(key) => Some((" reacted ", key.to_owned())),
+                        Some(key) => Some((" reacted ", if key.starts_with("mxc://") { "with a custom emoji".to_owned() } else { key.to_owned() })),
                         None => c.get("body")?.as_str().map(|s| (": ", clip(s, 80).to_owned())),
                     })
                     // ponytail: the author by username; resolve display names (async) if that reads badly.

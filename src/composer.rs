@@ -65,7 +65,7 @@ impl Maser {
         ui.ctx().data_mut(|d| d.insert_temp(input, if focus { (true, true) } else { (row(at) == 0, row(at) == row(end)) }));
         self.edit = Some((id.clone(), text.clone(), false, pills.clone()));
         if esc || enter {
-            if enter && !text.trim().is_empty() && let Some(room) = self.selected.clone() { self.send(Cmd::Edit(room, id, pill_expand(&text, &pills))); }
+            if enter && !text.trim().is_empty() && let Some(room) = self.selected.clone() { self.send(Cmd::Edit(room, id, emote_expand(&pill_expand(&text, &pills), &self.emotes))); }
             self.edit = None;
             self.focus_composer = true;
         } else if up { self.edit_step(-1); } else if down { self.edit_step(1); }
@@ -77,7 +77,7 @@ impl Maser {
     pub(crate) fn send_draft(&mut self) {
         let Some(room) = self.selected.clone() else { return };
         if self.draft.trim().is_empty() { return; }
-        let body = pill_expand(&std::mem::take(&mut self.draft), &std::mem::take(&mut self.draft_pills));
+        let body = emote_expand(&pill_expand(&std::mem::take(&mut self.draft), &std::mem::take(&mut self.draft_pills)), &self.emotes);
         self.send(Cmd::Typing(room.clone(), false));
         match std::mem::take(&mut self.compose) {
             Compose::Reply(id, ..) => { self.rescroll = 3; self.send(Cmd::Send(room, body, Some(id))); }
@@ -358,12 +358,13 @@ impl Maser {
                         }
                     });
                 });
+                if enabled { let b = self.icon_button(ui, "react").on_hover_text("Emoji"); if b.clicked() { self.emoji = Some((None, b.rect.left_top())); } }
                 // The input, as an edit's is: mentions completed over it, pills in it (the list's keys go first).
                 let input = egui::Id::unique(("composer input", self.in_thread));
                 let (mut draft, mut pills) = (std::mem::take(&mut self.draft), std::mem::take(&mut self.draft_pills));
                 let m = self.mention_keys(ui, input, &mut draft, &mut pills, enabled);
                 // A reply is abandoned here (or with Esc), not by sending.
-                let esc = self.lightbox.is_none() && self.menu.is_none() && self.history.is_none() && self.switcher.is_none() && ui.input(|i| i.key_pressed(egui::Key::Escape));
+                let esc = self.lightbox.is_none() && self.menu.is_none() && self.emoji.is_none() && self.history.is_none() && self.switcher.is_none() && ui.input(|i| i.key_pressed(egui::Key::Escape));
                 if self.compose != Compose::New && (self.icon_button(ui, "close").on_hover_text("Cancel").clicked() || esc) {
                     self.cancel_compose();
                 }
