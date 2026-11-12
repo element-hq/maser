@@ -243,6 +243,7 @@ impl Sdk {
                 encrypted: r.encryption_state().is_encrypted(),
                 section: if invite { Section::Invite } else if r.is_favourite() { Section::Fav } else if r.is_low_priority() { Section::Low } else if r.direct_targets_length() > 0 { Section::Dm } else { Section::Room },
                 notifs: r.num_unread_notifications(),
+                mentions: r.num_unread_mentions(),
                 marked: r.is_marked_unread(),
                 who: me.clone().into_iter().collect(),
                 threads: vec![],
