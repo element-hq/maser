@@ -90,6 +90,12 @@ impl Maser {
             ui.checkbox(&mut self.layout.pills, "Filter pills (Unread, People, Rooms, Mentions)");
             ui.checkbox(&mut self.layout.combined, "People and rooms in one section");
             ui.add_space(12.0);
+            ui.label(RichText::new("Calls").color(c(TEXT_SECONDARY)));
+            ui.horizontal(|ui| {
+                ui.label("SFU");
+                ui.add(egui::TextEdit::singleline(&mut self.layout.sfu).hint_text(crate::rtc::SFU).desired_width(f32::INFINITY))
+            });
+            ui.add_space(12.0);
             ui.label(RichText::new(format!("maser {}", crate::update::VERSION)).color(c(TEXT_SECONDARY)));
             // (Builds that update themselves: releases, run from the app bundle.)
             if crate::update::source().is_some() {

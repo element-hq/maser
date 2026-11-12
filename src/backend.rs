@@ -254,7 +254,7 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                     }).await;
                     add(r, &dir, &mut accounts, &ui).await;
                 }
-                Cmd::Call(id) => if let Some(s) = accounts.get_mut(cur) {
+                Cmd::Call(id, sfu) => if let Some(s) = accounts.get_mut(cur) {
                     let encrypted = match s.client.get_room(&id) {
                         Some(r) => {
                             let cached = r.latest_encryption_state().await.map(|e| e.is_encrypted()).unwrap_or(false);
@@ -271,6 +271,7 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                     if !encrypted {
                         ui.send(|m| m.call = Some(rtc::CallState { status: "Calls need an encrypted room".into(), ended: true, ..Default::default() }));
                     } else {
+                        let sfu = std::env::var("MASER_SFU").unwrap_or(sfu);
                         let ui2 = ui.clone();
                         // Starting a call tells the room (a DM rings); joining one that is going on is quiet.
                         // (The call library sends nothing either way once someone else is in.)

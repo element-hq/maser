@@ -282,6 +282,9 @@ struct Persisted {
     /// People and rooms are one section of it ("Chats"), not two.
     #[serde(default)]
     combined: bool,
+    /// The SFU our side of a call publishes on, host:port (empty: `rtc::SFU`).
+    #[serde(default)]
+    sfu: String,
     /// The microphone and camera calls capture from, by name (none: the system's default).
     #[serde(default)]
     mic: Option<String>,
@@ -543,8 +546,8 @@ enum Cmd {
     /// Smoke hook: first device of an account sets up cross-signing (UIA password) and recovery,
     /// printing the recovery key on stderr.
     Bootstrap(String),
-    /// Join the room's voice call (needs an encrypted room and an SFU, `MASER_SFU`).
-    Call(OwnedRoomId),
+    /// Join the room's call (needs an encrypted room), publishing on that SFU (settings; `MASER_SFU` overrides).
+    Call(OwnedRoomId, String),
     Hangup,
     /// The microphone and camera to capture from (this call and the next).
     Devices(Option<String>, Option<String>),

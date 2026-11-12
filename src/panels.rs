@@ -83,7 +83,8 @@ impl Maser {
         (self.call, self.call_room) = (Some(rtc::CallState { status: "Joining…".into(), ..Default::default() }), Some(id.clone()));
         self.rings.retain(|r| r.room != id);
         self.send(Cmd::Devices(self.layout.mic.clone(), self.layout.cam.clone()));
-        self.send(Cmd::Call(id));
+        let sfu = self.layout.sfu.trim();
+        self.send(Cmd::Call(id, if sfu.is_empty() { rtc::SFU } else { sfu }.to_owned()));
     }
 
     /// Take the call on offer (open its room and join) or decline it.
