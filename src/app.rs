@@ -138,10 +138,12 @@ impl Maser {
     /// (`size` along each edge); several accounts share it as wedges fanned from the corner.
     pub(crate) fn account_ear(&self, ui: &egui::Ui, corner: egui::Pos2, size: f32, who: &[OwnedUserId]) {
         if who.is_empty() || self.accounts.iter().filter(|a| self.account_on(&a.user)).count() < 2 { return; }
+        // (It sits in the scroll area's margin: hence the wider clip.)
+        let p = ui.painter().with_clip_rect(ui.clip_rect().union(Rect::from_min_max(pos2(corner.x, ui.clip_rect().top()), ui.clip_rect().left_bottom())));
         // Where the ray `n` of `who.len()` equal turns from the top edge to the left one meets the ear's long side.
         let at = |n: usize| { let a = n as f32 / who.len() as f32 * std::f32::consts::FRAC_PI_2; corner + Vec2::angled(a) * size / (a.cos() + a.sin()) };
         for (n, u) in who.iter().enumerate() {
-            ui.painter().add(egui::Shape::convex_polygon(vec![corner, at(n), at(n + 1)], self.account_colour(u), Stroke::NONE));
+            p.add(egui::Shape::convex_polygon(vec![corner, at(n), at(n + 1)], self.account_colour(u), Stroke::NONE));
         }
     }
 
