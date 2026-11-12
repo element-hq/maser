@@ -45,7 +45,7 @@ pub(crate) async fn build_client(hs: &str, dir: &std::path::Path) -> anyhow_lite
 
 pub(crate) struct Sdk {
     pub(crate) client: Client,
-    pub(crate) sync: SyncService,
+    pub(crate) sync: Arc<SyncService>,
     pub(crate) timelines: HashMap<OwnedRoomId, Arc<Timeline>>,
     /// The open room's live timeline: current items + the diff stream feeding them.
     pub(crate) live: Option<(Vector<Arc<TimelineItem>>, Pin<Box<dyn Stream<Item = Vec<VectorDiff<Arc<TimelineItem>>>> + Send>>, Arc<Timeline>)>,
@@ -193,8 +193,27 @@ impl Sdk {
             let ring = Ring { room: room.room_id().to_owned(), event: ev.event_id().to_string(), who, ring: c["notification_type"] == "ring", until, seen: false };
             ui.send(move |m| if !m.rings.iter().any(|r| r.event == ring.event) { m.rings.push(ring); });
         } });
-        let sync = SyncService::builder(client.clone()).build().await.map_err(|e| e.to_string())?;
+        let sync = Arc::new(SyncService::builder(client.clone()).build().await.map_err(|e| e.to_string())?);
         sync.start().await;
+        // A sync that fails (the network gone, the laptop asleep) stops for good unless started again: so it is,
+        // every few seconds until it runs. Each change of state is logged.
+        tokio::spawn({ let (sync, who) = (sync.clone(), client.user_id().map(|u| u.to_string()).unwrap_or_default()); async move {
+            use matrix_sdk_ui::sync_service::State;
+            let mut states = sync.state();
+            let mut state = states.get();
+            loop {
+                crate::note(&format!("sync {who}: {state:?}"));
+                // (Stopped by us, on logging out or switching the account off: Idle or Terminated, left alone.)
+                while matches!(state, State::Error(_)) {
+                    tokio::time::sleep(Duration::from_secs(5)).await;
+                    sync.start().await;
+                    state = states.get();
+                    if matches!(state, State::Error(_)) { let _ = states.next().await; state = states.get(); }
+                }
+                let Some(next) = states.next().await else { return };
+                state = next;
+            }
+        } });
         Ok(Sdk { client, sync, timelines: HashMap::new(), live: None, dir, fetched: HashSet::new(), profiled: HashSet::new(), replies_fetched: HashSet::new(), avatar_tx, ui, sas, call: None, typing: None, thread: None, thread_of: None, in_thread: false, thread_rows: Default::default(), listed: HashMap::new(), reacted: Default::default(), senders: HashMap::new() })
     }
 
