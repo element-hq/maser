@@ -396,12 +396,10 @@ impl Maser {
         let (clicked, secondary) = preview.map_or((resp.clicked(), resp.secondary_clicked()), |(p, opened)| (resp.clicked() || (p.clicked() && !opened), resp.secondary_clicked() || p.secondary_clicked()));
         if sel || resp.contains_pointer() {
             let colour = if sel { c(SELECTED) } else { veil(8) };
-            // (Square at the top left while that corner has a dog-ear.)
-            let ears = self.accounts.iter().filter(|a| self.account_on(&a.user)).count() > 1;
-            ui.painter().set(bg, egui::Shape::rect_filled(resp.rect.expand2(Vec2::new(4.0, 4.0)), egui::CornerRadius { nw: if ears { 0 } else { 8 }, ne: 8, sw: 8, se: 8 }, colour));
+            ui.painter().set(bg, egui::Shape::rect_filled(resp.rect.expand2(Vec2::new(4.0, 4.0)), 8.0, colour));
         }
-        // With several accounts on, whose room this is: their colours in a dog-ear at the row's top left corner.
-        self.account_ear(ui, resp.rect.left_top() - Vec2::splat(4.0), 5.0, &r.who);
+        // With several accounts on, whose room this is: their colours in a dog-ear at the row's top, against the list's left edge.
+        self.account_ear(ui, resp.rect.left_top() - Vec2::new(8.0, 4.0), 6.0, &r.who);
         let invite = r.section == Section::Invite;
         // An invitation is answered from its menu; any other room opens.
         if secondary || (invite && clicked) { self.room_menu = ui.ctx().pointer_latest_pos().map(|p| (r.id.clone(), p)); ui.ctx().request_discard("menu"); }
