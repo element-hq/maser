@@ -1,5 +1,6 @@
-# A tag v* builds the macOS bundle, signs it for the in-app updater (src/update.rs) and publishes
-# it with its manifest to the public ara4n/maser-releases (this repository stays private).
+# A tag v* builds the macOS bundle, signs it for the in-app updater (src/update.rs) and releases it
+# here (private: the updater has the user's browser fetch it); only the manifest the app polls
+# goes to the public ara4n/maser-releases.
 # Secrets: DEPS_KEY (read-only deploy key of maser-deps, the sibling checkouts release.sh pushes),
 # RELEASES_KEY (write deploy key of ara4n/maser-releases), UPDATE_KEY (the ed25519 key updates are signed with).
 name: release
@@ -46,21 +47,24 @@ jobs:
           prev=$(git -C maser describe --tags --abbrev=0 "$GITHUB_REF_NAME^" 2>/dev/null || true)
           if [ -n "$prev" ]; then range="$prev..$GITHUB_REF_NAME"; else range="-n30 $GITHUB_REF_NAME"; fi
           git -C maser log --format='- %s' $range > notes.md
-      - name: Publish (one commit, the newest build and the manifest the app polls)
+      - name: Release here (the build and its notes, for those with access)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # (.update: the same zip under a name Safari will not unpack on download; it is what the updater takes.)
+        run: |
+          cp "maser-$MASER_VERSION.zip" "maser-$MASER_VERSION.update"
+          gh release create "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --notes-file notes.md "maser-$MASER_VERSION.zip" "maser-$MASER_VERSION.update"
+      - name: Publish the manifest the app polls (public, the build is not)
         env:
           RELEASES_KEY: ${{ secrets.RELEASES_KEY }}
         run: |
           raw=https://raw.githubusercontent.com/ara4n/maser-releases/main
           curl -fsS "$raw/latest.json" -o old.json || echo '{"releases":[]}' > old.json
-          mkdir pub && mv "maser-$MASER_VERSION.zip" pub/
-          jq -n --arg v "$MASER_VERSION" --arg url "$raw/maser-$MASER_VERSION.zip" --arg sig "$(cat sig)" \
+          mkdir pub
+          jq -n --arg v "$MASER_VERSION" --arg url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/maser-$MASER_VERSION.update" --arg sig "$(cat sig)" \
             --arg notes_url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$GITHUB_REF_NAME" --rawfile notes notes.md --slurpfile old old.json \
             '{version: $v, url: $url, sig: $sig, notes_url: $notes_url, releases: ([{version: $v, notes: $notes}] + ($old[0].releases | map(select(.version != $v))))[:50]}' > pub/latest.json
           (umask 077; echo "$RELEASES_KEY" > "$RUNNER_TEMP/releases")
           export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/releases -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
           cd pub && git init -q -b main && git add . && git -c user.name=maser -c user.email=maser@users.noreply.github.com commit -qm "maser $MASER_VERSION"
           git push -f git@github.com:ara4n/maser-releases.git main
-      - name: Release notes here (for those with access)
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --notes-file notes.md "pub/maser-$MASER_VERSION.zip"
