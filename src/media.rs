@@ -128,7 +128,7 @@ pub(crate) fn pin(p: &egui::Painter, at: egui::Pos2, live: Option<bool>) {
 
 /// OSM's attribution, bottom-right of a map.
 pub(crate) fn credit(p: &egui::Painter, rect: Rect) {
-    let galley = p.layout_no_wrap("© OpenStreetMap".to_owned(), FontId::proportional(9.0), Color32::from_gray(60));
+    let galley = p.layout_no_wrap("© OpenStreetMap".to_owned(), FontId::proportional(FONT_SIZE_BODY_XS), Color32::from_gray(60));
     let r = Rect::from_min_max(rect.right_bottom() - galley.size() - Vec2::new(SPACE_1_5X, SPACE_0_5X), rect.right_bottom());
     p.rect_filled(r, 0.0, Color32::from_white_alpha(200));
     p.galley(r.min + Vec2::new(3.0, 1.0), galley, Color32::PLACEHOLDER);
@@ -174,7 +174,7 @@ impl Maser {
                     ui.set_width(size.x.max(320.0));
                     ui.vertical_centered(|ui| ui.add(egui::Image::from_texture((t, size)).corner_radius(4.0)));
                 }
-                None => { ui.set_width(320.0); ui.label(bold(&name).size(16.0)); }
+                None => { ui.set_width(320.0); ui.label(bold(&name).size(FONT_SIZE_HEADING_SM)); }
             }
             ui.add_space(SPACE_2X);
             let edit = ui.add(TextEdit::singleline(&mut caption).margin(FIELD).hint_text(format!("Caption for {name}…")).desired_width(f32::INFINITY));
@@ -187,7 +187,7 @@ impl Maser {
                 send |= ui.add(egui::Button::new(RichText::new("Send").color(Color32::WHITE)).fill(c(ACCENT))).clicked();
                 cancel |= ui.button("Cancel").clicked();
                 // With a thread open: which of the two it goes to (where it was picked from or dropped).
-                if self.thread.is_some() { ui.with_layout(Layout::left_to_right(Align::Center), |ui| ui.label(RichText::new(if self.to_thread { "To the thread" } else { "To the room" }).size(12.0).color(c(TEXT_SECONDARY)))); }
+                if self.thread.is_some() { ui.with_layout(Layout::left_to_right(Align::Center), |ui| ui.label(RichText::new(if self.to_thread { "To the thread" } else { "To the room" }).size(FONT_SIZE_BODY_SM).color(c(TEXT_SECONDARY)))); }
             });
         });
         self.uploading = if cancel || resp.should_close() { None } else { Some((path, caption)) };
@@ -276,7 +276,7 @@ impl Maser {
             None => { ui.painter().rect_filled(rect, 4.0, veil(16)); }
         }
         if gif && anim.is_none() {
-            let g = ui.painter().layout_no_wrap("GIF".to_owned(), FontId::new(11.0, bold_family()), Color32::WHITE);
+            let g = ui.painter().layout_no_wrap("GIF".to_owned(), FontId::new(FONT_SIZE_BODY_XS, bold_family()), Color32::WHITE);
             let tag = Rect::from_min_size(rect.left_bottom() + Vec2::new(8.0, -8.0 - g.size().y - SPACE_1X), g.size() + Vec2::new(10.0, SPACE_1X));
             ui.painter().rect_filled(tag, 4.0, Color32::from_black_alpha(160));
             ui.painter().galley(tag.min + Vec2::new(5.0, SPACE_0_5X), g, Color32::PLACEHOLDER);
@@ -314,8 +314,8 @@ impl Maser {
         let text = Rect::from_min_max(pos2(rect.left() + SPACE_14X, rect.top() + 9.0), pos2(rect.right() - SPACE_12X, rect.bottom() - 9.0));
         let mut col = ui.new_child(egui::UiBuilder::new().max_rect(text).layout(Layout::top_down(Align::Min)));
         col.spacing_mut().item_spacing.y = SPACE_0_5X;
-        col.add(Label::new(RichText::new(&m.name).size(14.0)).truncate().selectable(false));
-        col.add(Label::new(RichText::new(detail).size(12.0).color(c(TEXT_SECONDARY))).truncate().selectable(false));
+        col.add(Label::new(RichText::new(&m.name).size(FONT_SIZE_BODY_SM)).truncate().selectable(false));
+        col.add(Label::new(RichText::new(detail).size(FONT_SIZE_BODY_SM).color(c(TEXT_SECONDARY))).truncate().selectable(false));
         let mut right = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_center_size(pos2(rect.right() - 26.0, rect.center().y), Vec2::splat(SPACE_8X))));
         if self.icon_button(&mut right, "download").on_hover_text("Download").clicked() { self.download(m); }
         else if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() { self.send(Cmd::OpenExternal(m.source.clone(), m.name.clone())); }
@@ -338,7 +338,7 @@ impl Maser {
                 credit(p, r.rect);
                 if let Some(live) = l.live {
                     let (text, fill) = if live { ("LIVE", c(ACCENT)) } else { ("ENDED", c(TEXT_SECONDARY)) };
-                    let galley = p.layout_no_wrap(text.to_owned(), FontId::new(10.0, bold_family()), Color32::WHITE);
+                    let galley = p.layout_no_wrap(text.to_owned(), FontId::new(FONT_SIZE_BODY_XS, bold_family()), Color32::WHITE);
                     let b = Rect::from_min_size(r.rect.min + Vec2::splat(SPACE_2X), galley.size() + Vec2::new(10.0, SPACE_1X));
                     p.rect_filled(b, 4.0, fill);
                     p.galley(b.min + Vec2::new(5.0, SPACE_0_5X), galley, Color32::PLACEHOLDER);

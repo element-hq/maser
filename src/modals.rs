@@ -39,7 +39,7 @@ impl Maser {
                             ui.set_min_width(ui.available_width());
                             self.avatar(ui, avatar.as_ref(), id.as_str(), name, 28.0);
                             ui.add(Label::new(bold(name)).truncate().selectable(false));
-                            if let Some(a) = alias { ui.add(Label::new(RichText::new(a).size(12.0).color(c(TEXT_SECONDARY))).truncate().selectable(false)); }
+                            if let Some(a) = alias { ui.add(Label::new(RichText::new(a).size(FONT_SIZE_BODY_SM).color(c(TEXT_SECONDARY))).truncate().selectable(false)); }
                         });
                     }).response;
                     if resp.hovered() && ui.input(|i| i.pointer.is_moving()) { sel = i; } // else arrows win
@@ -92,7 +92,7 @@ impl Maser {
                     let bg = ui.painter().add(egui::Shape::Noop);
                     let row = ui.scope_builder(egui::UiBuilder::new().sense(Sense::click()), |ui| {
                         ui.set_width(ui.available_width());
-                        if s.all { ui.add(Label::new(RichText::new(&h.room_name).size(12.0).color(c(TEXT_SECONDARY))).truncate().selectable(false)); ui.add_space(SPACE_1X); }
+                        if s.all { ui.add(Label::new(RichText::new(&h.room_name).size(FONT_SIZE_BODY_SM).color(c(TEXT_SECONDARY))).truncate().selectable(false)); ui.add_space(SPACE_1X); }
                         if let Some(b) = &h.before { ui.scope(|ui| { ui.set_opacity(0.45); self.said(ui, b, None); }); ui.add_space(SPACE_1_5X); }
                         self.said_with(ui, &h.hit, None, &s.q, 8);
                         if let Some(a) = &h.after { ui.add_space(SPACE_1_5X); ui.scope(|ui| { ui.set_opacity(0.45); self.said(ui, a, None); }); }
@@ -134,8 +134,8 @@ impl Maser {
             ui.set_width(380.0);
             ui.vertical_centered(|ui| {
                 ui.add_space(SPACE_2X);
-                ui.label(bold("Verify this session").size(18.0));
-                if self.accounts.len() > 1 && let Some(u) = &self.verify_as { ui.label(RichText::new(u.as_str()).size(12.0).color(c(TEXT_SECONDARY))); }
+                ui.label(bold("Verify this session").size(FONT_SIZE_HEADING_SM));
+                if self.accounts.len() > 1 && let Some(u) = &self.verify_as { ui.label(RichText::new(u.as_str()).size(FONT_SIZE_BODY_SM).color(c(TEXT_SECONDARY))); }
                 ui.add_space(SPACE_2X);
                 match self.verify.clone() {
                     Verify::Idle => {
@@ -165,8 +165,8 @@ impl Maser {
                                 ui.add_space((ui.available_width() - 84.0 * row.len() as f32).max(0.0) / 2.0);
                                 for (sym, name) in row {
                                     ui.allocate_ui_with_layout(Vec2::new(84.0, SPACE_16X), Layout::top_down(Align::Center), |ui| {
-                                        ui.label(RichText::new(*sym).size(30.0));
-                                        ui.label(RichText::new(*name).size(11.0).color(c(TEXT_SECONDARY)));
+                                        ui.label(RichText::new(*sym).size(FONT_SIZE_HEADING_XL));
+                                        ui.label(RichText::new(*name).size(FONT_SIZE_BODY_XS).color(c(TEXT_SECONDARY)));
                                     });
                                 }
                             });

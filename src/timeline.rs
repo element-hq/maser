@@ -43,7 +43,7 @@ fn thread_margin(readers: usize) -> f32 {
 pub(crate) fn stamp(ui: &egui::Ui, row: Rect, indent: f32, y: f32, ts: u64, always: bool) {
     let full = Rect::from_min_max(pos2(ui.max_rect().left(), row.top()), pos2(ui.max_rect().right(), row.bottom()));
     if always || ui.rect_contains_pointer(full) {
-        ui.painter().text(pos2(row.left() + indent + AVATAR / 2.0, y), egui::Align2::CENTER_CENTER, clock(ts), FontId::proportional(11.0), c(TEXT_DISABLED));
+        ui.painter().text(pos2(row.left() + indent + AVATAR / 2.0, y), egui::Align2::CENTER_CENTER, clock(ts), FontId::proportional(FONT_SIZE_BODY_XS), c(TEXT_DISABLED));
     }
 }
 
@@ -57,7 +57,7 @@ pub(crate) fn day_pill(ui: &mut egui::Ui, label: &str) -> Rect {
 }
 
 pub(crate) fn paint_day_pill(p: &egui::Painter, band: Rect, label: &str, alpha: f32) {
-    let galley = p.layout_no_wrap(label.to_owned(), FontId::new(11.0, bold_family()), c(TEXT_SECONDARY).gamma_multiply(alpha));
+    let galley = p.layout_no_wrap(label.to_owned(), FontId::new(FONT_SIZE_BODY_XS, bold_family()), c(TEXT_SECONDARY).gamma_multiply(alpha));
     let pill = Rect::from_center_size(band.center(), Vec2::new(galley.size().x + SPACE_6X, DAY_PILL));
     p.rect_filled(pill, DAY_PILL / 2.0, c(SELECTED).gamma_multiply(alpha));
     p.galley(pill.center() - galley.size() / 2.0, galley, Color32::PLACEHOLDER);
@@ -75,7 +75,7 @@ impl Maser {
             for (key, count, mine) in &i.reactions {
                 // A custom emoji (its key is the image's URI) is painted in the room left for it ahead of the count.
                 let custom = key.starts_with("mxc://");
-                let mut label = Text::plain(&if custom { count.to_string() } else { format!("{key} {count}") }, 12.0, ui.visuals().text_color()).job;
+                let mut label = Text::plain(&if custom { count.to_string() } else { format!("{key} {count}") }, FONT_SIZE_BODY_SM, ui.visuals().text_color()).job;
                 if custom { label.sections[0].leading_space = 20.0; }
                 let mut chip = ui.add(egui::Button::new(label).corner_radius(SPACE_3X).selected(*mine));
                 if custom {
@@ -109,7 +109,7 @@ impl Maser {
             x -= FACE - SPACE_1X;
         }
         if who.len() > shown {
-            let more = ui.painter().layout_no_wrap(format!("+{}", who.len() - shown), FontId::proportional(11.0), c(TEXT_SECONDARY));
+            let more = ui.painter().layout_no_wrap(format!("+{}", who.len() - shown), FontId::proportional(FONT_SIZE_BODY_XS), c(TEXT_SECONDARY));
             x -= 8.0 + more.size().x;
             ui.painter().galley(pos2(x, rect.center().y - more.size().y / 2.0), more, Color32::PLACEHOLDER);
             names.push(format!("and {} more", who.len() - shown));
@@ -124,11 +124,11 @@ impl Maser {
                 // Today's by the clock, older ones by their day too.
                 let when = match (brief(*ts), clock(*ts)) { _ if *ts == 0 => String::new(), (day, at) if day == at => at, (day, at) => format!("{day} {at}") };
                 let row = ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), 28.0), Layout::right_to_left(Align::Center), |ui| {
-                    ui.add(Label::new(RichText::new(when).size(11.0).color(c(TEXT_SECONDARY))).selectable(false));
+                    ui.add(Label::new(RichText::new(when).size(FONT_SIZE_BODY_XS).color(c(TEXT_SECONDARY))).selectable(false));
                     ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                         let (r, _) = ui.allocate_exact_size(Vec2::splat(SPACE_6X), Sense::hover());
                         paint_avatar(ui.painter(), r, tex, id, &name);
-                        ui.add(Label::new(RichText::new(&name).size(13.0)).truncate().selectable(false));
+                        ui.add(Label::new(RichText::new(&name).size(FONT_SIZE_BODY_SM)).truncate().selectable(false));
                     });
                 }).response.rect;
                 // Who they are: their page in the right panel.
@@ -187,7 +187,7 @@ impl Maser {
                 let row = ui.horizontal(|ui| {
                     ui.add_space(indent + AVATAR + gap);
                     // (As message text is, so it wraps and the link is in reach however long the line.)
-                    let text = Text::plain(t, 13.0, c(TEXT_SECONDARY)).leading(LINE);
+                    let text = Text::plain(t, FONT_SIZE_BODY_SM, c(TEXT_SECONDARY)).leading(LINE);
                     clicked = if link.is_empty() { text } else { text.note(link, "maser:fold") }.show(ui, false, Sense::hover()).1;
                 }).response.rect;
                 ui.add_space(LINE_PAD.1);
@@ -281,10 +281,10 @@ impl Maser {
                             let quote = ui.horizontal_top(|ui| {
                                 ui.add_space(SPACE_3X);
                                 ui.vertical(|ui| {
-                                    if !who.is_empty() { ui.add(Label::new(bold(who).size(12.0).color(c(TEXT_SECONDARY))).truncate().selectable(false)); }
+                                    if !who.is_empty() { ui.add(Label::new(bold(who).size(FONT_SIZE_BODY_SM).color(c(TEXT_SECONDARY))).truncate().selectable(false)); }
                                     // (An image or video: its thumbnail in small, not its caption or name.)
                                     if let Some(m) = to_media { self.thumb(ui, m, 48.0); return; }
-                                    let text = match to_html { Some(h) => rich(h, "", 13.0, c(TEXT_SECONDARY)), None => Text::plain(what, 13.0, c(TEXT_SECONDARY)) }.leading(18.0);
+                                    let text = match to_html { Some(h) => rich(h, "", FONT_SIZE_BODY_SM, c(TEXT_SECONDARY)), None => Text::plain(what, FONT_SIZE_BODY_SM, c(TEXT_SECONDARY)) }.leading(18.0);
                                     egui::ScrollArea::vertical().id_salt(("quote", &i.id)).max_height(54.0).scroll_source(egui::scroll_area::ScrollSource::NONE).scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(ui, |ui| text.show(ui, false, Sense::hover()));
                                 });
                             }).response.rect;
@@ -318,7 +318,7 @@ impl Maser {
                         self.reactions(ui, i);
                         // A thread hangs off it: into the thread panel.
                         if let Some(n) = i.thread && !self.in_thread {
-                            let label = RichText::new(match n { 0 => "Thread".to_owned(), 1 => "1 reply in thread".to_owned(), n => format!("{n} replies in thread") }).size(12.0).color(c(ACCENT));
+                            let label = RichText::new(match n { 0 => "Thread".to_owned(), 1 => "1 reply in thread".to_owned(), n => format!("{n} replies in thread") }).size(FONT_SIZE_BODY_SM).color(c(ACCENT));
                             if ui.add(Label::new(label).selectable(false).sense(Sense::click())).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() { self.open_thread(i.id.clone()); }
                             ui.add_space(SPACE_1X);
                         }
@@ -400,7 +400,7 @@ impl Maser {
                         let a = 0.35 + 0.65 * (0.5 + 0.5 * ((now * 4.0 - n as f64 * 0.9).sin() as f32));
                         ui.painter().circle_filled(pos2(bubble.left() + SPACE_2X + 7.0 * n as f32, bubble.center().y), 2.0, c(TEXT_SECONDARY).gamma_multiply(a));
                     }
-                    ui.painter().text(pos2(bubble.right() + SPACE_2X, rect.center().y), egui::Align2::LEFT_CENTER, typing_text(&self.typing), FontId::proportional(12.0), c(TEXT_SECONDARY));
+                    ui.painter().text(pos2(bubble.right() + SPACE_2X, rect.center().y), egui::Align2::LEFT_CENTER, typing_text(&self.typing), FontId::proportional(FONT_SIZE_BODY_SM), c(TEXT_SECONDARY));
                     ui.ctx().request_repaint_after(Duration::from_millis(80));
                 }
             }

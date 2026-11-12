@@ -198,7 +198,7 @@ impl Maser {
                         ui.vertical(|ui| {
                             ui.set_width(tw);
                             ui.add(egui::Image::from_texture((tex.0.id(), Vec2::new(tw, th))).corner_radius(6.0));
-                            ui.add(Label::new(RichText::new(if id == "you" { "you" } else { id.rsplit_once(':').map_or(id.as_str(), |(u, _)| u) }).size(11.0).color(c(TEXT_SECONDARY))).truncate());
+                            ui.add(Label::new(RichText::new(if id == "you" { "you" } else { id.rsplit_once(':').map_or(id.as_str(), |(u, _)| u) }).size(FONT_SIZE_BODY_XS).color(c(TEXT_SECONDARY))).truncate());
                         });
                     }
                 });
@@ -307,8 +307,8 @@ impl Maser {
                             self.open_lightbox(u.as_str(), MediaSource::Plain(u.clone()), (0, 0));
                         }
                         ui.add_space(SPACE_2X);
-                        ui.label(bold(&m.name).size(16.0));
-                        ui.label(RichText::new(&m.id).size(12.0).color(c(TEXT_SECONDARY)));
+                        ui.label(bold(&m.name).size(FONT_SIZE_BODY_LG));
+                        ui.label(RichText::new(&m.id).size(FONT_SIZE_BODY_SM).color(c(TEXT_SECONDARY)));
                         let (Some(room), Some(user)) = (room, user) else { return };
                         if let Some(p) = &power {
                             ui.add_space(SPACE_2X);
@@ -339,7 +339,7 @@ impl Maser {
                         if let Some(t) = self.trust_of(&m.id) {
                             // (`fold`: a chevron after it, down while what it heads is showing; a click turns it.)
                             let mut line = |m: &mut Maser, ui: &mut egui::Ui, icon: &'static str, colour: Tok, text: String, fold: Option<bool>| {
-                                let galley = ui.painter().layout_no_wrap(text, FontId::proportional(13.0), c(colour));
+                                let galley = ui.painter().layout_no_wrap(text, FontId::proportional(FONT_SIZE_BODY_SM), c(colour));
                                 let (rect, resp) = ui.allocate_exact_size(Vec2::new(20.0 + galley.size().x + if fold.is_some() { 18.0 } else { 0.0 }, 20.0), if fold.is_some() { Sense::click() } else { Sense::hover() });
                                 let tex = m.icon(ui.ctx(), icon);
                                 egui::Image::from_texture((tex, Vec2::splat(SPACE_12X))).tint(c(colour)).paint_at(ui, Rect::from_min_size(rect.min + Vec2::new(0.0, SPACE_0_5X), Vec2::splat(SPACE_4X)));
@@ -368,7 +368,7 @@ impl Maser {
                                     if names.is_empty() { continue }
                                     if line(self, ui, icon, colour, head, (icon == "verified").then_some(open)) { ui.data_mut(|d| d.insert_temp(unfold, !open)); }
                                     if !shown(icon) { continue }
-                                    for n in names { ui.add(Label::new(RichText::new(n).size(12.0).color(c(TEXT_SECONDARY))).wrap()); }
+                                    for n in names { ui.add(Label::new(RichText::new(n).size(FONT_SIZE_BODY_SM).color(c(TEXT_SECONDARY))).wrap()); }
                                 });
                             }
                         }
@@ -393,12 +393,12 @@ impl Maser {
                         ui.vertical_centered(|ui| {
                             self.avatar(ui, r.avatar.as_ref(), r.id.as_str(), &r.name, 88.0);
                             ui.add_space(SPACE_2X);
-                            ui.label(bold(&r.name).size(18.0));
-                            if let Some(a) = &r.alias { ui.label(RichText::new(a).size(12.0).color(c(TEXT_SECONDARY))); }
+                            ui.label(bold(&r.name).size(FONT_SIZE_HEADING_SM));
+                            if let Some(a) = &r.alias { ui.label(RichText::new(a).size(FONT_SIZE_BODY_SM).color(c(TEXT_SECONDARY))); }
                         });
                         if let Some((plain, html)) = self.topic.clone().filter(|(t, _)| !t.trim().is_empty()) {
                             ui.add_space(SPACE_3X);
-                            match html { Some(h) => rich(&h, "", 13.0, c(TEXT_SECONDARY)), None => Text::plain(&plain, 13.0, c(TEXT_SECONDARY)) }.show(ui, false, Sense::hover());
+                            match html { Some(h) => rich(&h, "", FONT_SIZE_BODY_SM, c(TEXT_SECONDARY)), None => Text::plain(&plain, FONT_SIZE_BODY_SM, c(TEXT_SECONDARY)) }.show(ui, false, Sense::hover());
                         }
                         ui.add_space(SPACE_4X);
                         // On to the other panels, and the room's settings.
@@ -407,7 +407,7 @@ impl Maser {
                             if row.hovered() { ui.painter().rect_filled(rect, 8.0, veil(8)); }
                             let tex = self.icon(ui.ctx(), icon);
                             egui::Image::from_texture((tex, Vec2::splat(SPACE_12X))).tint(c(TEXT_SECONDARY)).paint_at(ui, Rect::from_center_size(pos2(rect.left() + SPACE_5X, rect.center().y), Vec2::splat(SPACE_5X)));
-                            ui.painter().text(pos2(rect.left() + SPACE_11X, rect.center().y), egui::Align2::LEFT_CENTER, label, FontId::proportional(14.0), ui.visuals().text_color());
+                            ui.painter().text(pos2(rect.left() + SPACE_11X, rect.center().y), egui::Align2::LEFT_CENTER, label, FontId::proportional(FONT_SIZE_BODY_SM), ui.visuals().text_color());
                             if row.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                                 match icon {
                                     "members" => { self.panel = Panel::Members; self.send(Cmd::Members(r.id.clone())); }
@@ -445,17 +445,17 @@ impl Maser {
                                     ui.horizontal(|ui| {
                                         self.member_avatar(ui, who, 32.0);
                                         ui.vertical(|ui| {
-                                            ui.add(Label::new(bold(&who.name).size(13.0).color(c(decorative(&who.id).1))).truncate().selectable(false));
-                                            let when = ui.add(Label::new(RichText::new(dated(*ts)).size(11.0).color(c(TEXT_SECONDARY))).truncate().selectable(false).sense(Sense::click())).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Show in the room");
+                                            ui.add(Label::new(bold(&who.name).size(FONT_SIZE_BODY_SM).color(c(decorative(&who.id).1))).truncate().selectable(false));
+                                            let when = ui.add(Label::new(RichText::new(dated(*ts)).size(FONT_SIZE_BODY_XS).color(c(TEXT_SECONDARY))).truncate().selectable(false).sense(Sense::click())).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Show in the room");
                                             if when.hovered() { ui.painter().hline(when.rect.x_range(), when.rect.bottom() - 1.0, Stroke::new(1.0, c(TEXT_SECONDARY))); }
                                             if when.clicked() { self.goto = Some(Goto { id: id.clone(), pages: 0, settle: 3 }); }
                                         });
                                     });
                                     ui.add_space(SPACE_1X);
                                     if m.file { self.file_card(ui, m); } else { self.media(ui, m); }
-                                    if let Some(cap) = &m.caption { ui.add(Label::new(plain_job(cap, 13.0, ui.visuals().text_color())).wrap()); }
+                                    if let Some(cap) = &m.caption { ui.add(Label::new(plain_job(cap, FONT_SIZE_BODY_SM, ui.visuals().text_color())).wrap()); }
                                     let size = if m.size > 0 { format!(" ({})", crate::media::human_size(m.size)) } else { String::new() };
-                                    ui.add(Label::new(plain_job(&format!("{}{size}", m.name), 12.0, ui.visuals().text_color())).truncate());
+                                    ui.add(Label::new(plain_job(&format!("{}{size}", m.name), FONT_SIZE_BODY_SM, ui.visuals().text_color())).truncate());
                                     ui.add_space(SPACE_4X);
                                 }
                                 ui.cursor().top() - top
@@ -507,11 +507,11 @@ impl Maser {
                                 // Under the name: their role when they have power here, and their id when the name alone does not say who.
                                 let role = match self.powers.0.get(&m.id).copied().unwrap_or(self.powers.1) { 0 => None, i64::MAX | 150 => Some("Owner".to_owned()), 100 => Some("Admin".to_owned()), 50 => Some("Mod".to_owned()), n => Some(format!("PL {n}")) };
                                 let under = role.into_iter().chain(shared.contains(&m.name).then(|| m.id.clone())).collect::<Vec<_>>().join(" · ");
-                                let name = Label::new(RichText::new(&m.name).size(14.0)).truncate().selectable(false);
+                                let name = Label::new(RichText::new(&m.name).size(FONT_SIZE_BODY_SM)).truncate().selectable(false);
                                 // (A name alone goes straight in the row, which centres it against the avatar.)
                                 if under.is_empty() { ui.add(name); } else { ui.vertical(|ui| {
                                     ui.add(name);
-                                    ui.add(Label::new(RichText::new(under).size(11.0).color(c(TEXT_SECONDARY))).truncate().selectable(false));
+                                    ui.add(Label::new(RichText::new(under).size(FONT_SIZE_BODY_XS).color(c(TEXT_SECONDARY))).truncate().selectable(false));
                                 }); }
                             }).response.interact(Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
                             if row.clicked() { self.panel = Panel::Member(m.clone()); }
@@ -545,10 +545,10 @@ impl Maser {
                         ui.vertical(|ui| {
                             ui.set_max_width(ui.available_width() - (5.0 * 40.0 + SPACE_4X)); // room for the five buttons and a gap before them, so the topic truncates (or wraps) short of them
                             // The column fills the row's height, so without a topic centre the name by hand.
-                            if topic.is_none() { ui.add_space((ui.available_height() - ui.fonts_mut(|f| f.row_height(&FontId::proportional(16.0)))).max(0.0) / 2.0); }
-                            ui.add(Label::new(bold(&r.name).size(16.0)).truncate());
+                            if topic.is_none() { ui.add_space((ui.available_height() - ui.fonts_mut(|f| f.row_height(&FontId::proportional(FONT_SIZE_BODY_LG)))).max(0.0) / 2.0); }
+                            ui.add(Label::new(bold(&r.name).size(FONT_SIZE_BODY_LG)).truncate());
                             if let Some((plain, html)) = topic {
-                                let text = match html { Some(h) => rich(&h, "", 12.0, c(TEXT_SECONDARY)), None => Text::plain(&plain, 12.0, c(TEXT_SECONDARY)) };
+                                let text = match html { Some(h) => rich(&h, "", FONT_SIZE_BODY_SM, c(TEXT_SECONDARY)), None => Text::plain(&plain, FONT_SIZE_BODY_SM, c(TEXT_SECONDARY)) };
                                 // ponytail: collapsed = one truncated line; click (not on a link) toggles the full topic
                                 let (resp, opened) = text.show(ui, !self.topic_open, Sense::click());
                                 if resp.clicked() && !opened { self.topic_open = !self.topic_open; }
@@ -568,7 +568,7 @@ impl Maser {
                         // What is unread in its threads, on the button: notifications missed (green), else how many threads have something new (grey).
                         let (notifs, unread) = (r.threads.iter().map(|t| t.notifs).sum::<u64>(), r.threads.iter().filter(|t| t.unread > 0).count() as u64);
                         if notifs + unread > 0 {
-                            let n = ui.painter().layout_no_wrap((if notifs > 0 { notifs } else { unread }).to_string(), FontId::proportional(10.0), Color32::WHITE);
+                            let n = ui.painter().layout_no_wrap((if notifs > 0 { notifs } else { unread }).to_string(), FontId::proportional(FONT_SIZE_BODY_XS), Color32::WHITE);
                             let badge = Rect::from_center_size(b.rect.right_top() + Vec2::new(-5.0, 5.0), Vec2::new((n.size().x + SPACE_2X).max(16.0), 16.0));
                             ui.painter().rect_filled(badge, 8.0, c(if notifs > 0 { ACCENT } else { BORDER }));
                             ui.painter().galley(badge.center() - n.size() / 2.0, n, Color32::PLACEHOLDER);
@@ -605,11 +605,11 @@ impl Maser {
                 ui.horizontal(|ui| {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if let Some(t) = badge { thread_badge(ui, t); }
-                        ui.label(RichText::new(brief(s.ts)).size(11.0).color(c(TEXT_SECONDARY)));
+                        ui.label(RichText::new(brief(s.ts)).size(FONT_SIZE_BODY_XS).color(c(TEXT_SECONDARY)));
                         ui.with_layout(Layout::left_to_right(Align::Center), |ui| ui.add(Label::new(bold(&s.who).size(BODY).color(c(decorative(&s.id).1))).truncate().selectable(false)));
                     });
                 });
-                let mut body = marked_job(&s.body, marked, 13.0, ui.visuals().text_color());
+                let mut body = marked_job(&s.body, marked, FONT_SIZE_BODY_SM, ui.visuals().text_color());
                 body.wrap.max_rows = rows;
                 ui.add(Label::new(body).selectable(false));
             });
@@ -619,7 +619,7 @@ impl Maser {
 
 pub(crate) fn thread_badge(ui: &mut egui::Ui, t: &ThreadRow) {
     if t.notifs > 0 {
-        let count = ui.painter().layout_no_wrap(t.notifs.to_string(), FontId::proportional(10.0), Color32::WHITE);
+        let count = ui.painter().layout_no_wrap(t.notifs.to_string(), FontId::proportional(FONT_SIZE_BODY_XS), Color32::WHITE);
         let (b, _) = ui.allocate_exact_size(Vec2::new((count.size().x + SPACE_2X).max(16.0), 16.0), Sense::hover());
         ui.painter().rect_filled(b, 8.0, c(ACCENT));
         ui.painter().galley(b.center() - count.size() / 2.0, count, Color32::PLACEHOLDER);

@@ -209,7 +209,7 @@ impl Maser {
                 if rows.is_empty() { ui.label(RichText::new("No emoji found").color(c(TEXT_SECONDARY))); }
                 egui::ScrollArea::vertical().max_height(8.0 * CELL).auto_shrink([false, true]).show_rows(ui, CELL, rows.len(), |ui, range| for row in &rows[range] {
                     match row {
-                        Err(name) => { ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), CELL), Layout::left_to_right(Align::Max), |ui| ui.add(Label::new(RichText::new(name).size(12.0).color(c(TEXT_SECONDARY))).selectable(false))); }
+                        Err(name) => { ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), CELL), Layout::left_to_right(Align::Max), |ui| ui.add(Label::new(RichText::new(name).size(FONT_SIZE_BODY_SM).color(c(TEXT_SECONDARY))).selectable(false))); }
                         Ok(cells) => { ui.horizontal(|ui| for (key, _) in cells { if self.emoji_cell(ui, key, CELL) { pick = Some(key.clone()); } }); }
                     }
                 });
@@ -255,7 +255,7 @@ impl Maser {
         };
         let resp = egui::Modal::new(egui::Id::unique("pack")).show(ctx, |ui| {
             ui.set_width(420.0);
-            ui.label(bold("Custom emoji").size(16.0));
+            ui.label(bold("Custom emoji").size(FONT_SIZE_HEADING_SM));
             ui.label(RichText::new(whose).color(c(TEXT_SECONDARY)));
             ui.add_space(SPACE_3X);
             if p.content.is_none() { ui.spinner(); return; }

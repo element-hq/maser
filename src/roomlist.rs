@@ -86,7 +86,7 @@ impl Maser {
             ui.spacing_mut().item_spacing = Vec2::new(SPACE_1_5X, SPACE_1_5X);
             for (n, label) in Self::PILLS.into_iter().enumerate() {
                 let on = self.list_filter == Some(n);
-                let text = ui.painter().layout_no_wrap(label.to_owned(), FontId::proportional(13.0), c(if on { BG_CANVAS } else { TEXT_PRIMARY }));
+                let text = ui.painter().layout_no_wrap(label.to_owned(), FontId::proportional(FONT_SIZE_BODY_SM), c(if on { BG_CANVAS } else { TEXT_PRIMARY }));
                 let (rect, resp) = ui.allocate_exact_size(text.size() + Vec2::new(SPACE_5X, 10.0), Sense::click());
                 ui.painter().rect(rect, rect.height() / 2.0, if on { c(TEXT_PRIMARY) } else if resp.hovered() { veil(12) } else { Color32::TRANSPARENT }, Stroke::new(1.0, c(BORDER)), egui::StrokeKind::Inside);
                 ui.painter().galley(rect.center() - text.size() / 2.0, text, Color32::PLACEHOLDER);
@@ -104,7 +104,7 @@ impl Maser {
         if hairline { ui.painter().with_clip_rect(ui.clip_rect().expand2(Vec2::new(SPACE_2X, 0.0))).hline((rect.left() - SPACE_2X)..=(rect.right() + SPACE_2X), rect.top(), Stroke::new(1.0, c(BORDER))); }
         let chevron = self.icon(ui.ctx(), if open { "chevron-down" } else { "chevron-right" });
         egui::Image::from_texture((chevron, Vec2::splat(SPACE_12X))).tint(c(TEXT_SECONDARY)).paint_at(ui, Rect::from_center_size(pos2(rect.left() + SPACE_2X, rect.center().y), Vec2::splat(SPACE_4X)));
-        ui.painter().text(pos2(rect.left() + SPACE_5X, rect.center().y), egui::Align2::LEFT_CENTER, label, FontId::proportional(12.0), c(TEXT_SECONDARY));
+        ui.painter().text(pos2(rect.left() + SPACE_5X, rect.center().y), egui::Align2::LEFT_CENTER, label, FontId::proportional(FONT_SIZE_BODY_SM), c(TEXT_SECONDARY));
         if head.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() { self.toggle_section(label); }
         if !open {
             // Collapsed, it still says what waits in it: how many invitations, or rooms not read
@@ -112,7 +112,7 @@ impl Maser {
             let waiting = |r: &RoomSummary| r.section == Section::Invite || r.unread > 0 || r.notifs > 0 || r.marked;
             let (count, loud) = list.iter().map(|(i, _)| &self.rooms[*i]).filter(|r| waiting(r)).fold((0, false), |(k, loud), r| (k + 1, loud || r.notifs > 0 || r.section == Section::Invite));
             if count > 0 {
-                let text = ui.painter().layout_no_wrap(count.to_string(), FontId::proportional(11.0), if loud { Color32::WHITE } else { ui.visuals().text_color() });
+                let text = ui.painter().layout_no_wrap(count.to_string(), FontId::proportional(FONT_SIZE_BODY_XS), if loud { Color32::WHITE } else { ui.visuals().text_color() });
                 let b = Rect::from_center_size(pos2(0.0, rect.center().y), Vec2::new((text.size().x + 10.0).max(18.0), 18.0));
                 let b = b.translate(Vec2::new(rect.right() - SPACE_2X - b.right(), 0.0));
                 ui.painter().rect_filled(b, 9.0, if loud { c(ACCENT) } else { veil(24) });
@@ -192,7 +192,7 @@ impl Maser {
                     // (The one showing: Element's 3 px border, a pixel clear of it.)
                     if self.space == id { ui.painter().rect_stroke(resp.rect.expand(1.0), 12.0, Stroke::new(3.0, c(TEXT_PRIMARY)), egui::StrokeKind::Outside); }
                     if n > 0 {
-                        let count = ui.painter().layout_no_wrap(n.to_string(), FontId::proportional(10.0), Color32::WHITE);
+                        let count = ui.painter().layout_no_wrap(n.to_string(), FontId::proportional(FONT_SIZE_BODY_XS), Color32::WHITE);
                         let b = Rect::from_center_size(resp.rect.right_top() + Vec2::new(-2.0, SPACE_0_5X), Vec2::new((count.size().x + SPACE_2X).max(16.0), 16.0));
                         ui.painter().rect_filled(b, 8.0, c(ACCENT));
                         ui.painter().galley(b.center() - count.size() / 2.0, count, Color32::PLACEHOLDER);
@@ -267,7 +267,7 @@ impl Maser {
             self.avatar(ui, a.avatar.as_ref(), a.user.as_str(), &a.name, 40.0);
             ui.vertical(|ui| {
                 ui.add(Label::new(bold(&a.name)).selectable(false));
-                ui.add(Label::new(RichText::new(a.user.as_str()).size(12.0).color(c(TEXT_SECONDARY))));
+                ui.add(Label::new(RichText::new(a.user.as_str()).size(FONT_SIZE_BODY_SM).color(c(TEXT_SECONDARY))));
             });
         });
         ui.add_space(SPACE_1X);
@@ -303,7 +303,7 @@ impl Maser {
             let title = ui.scope_builder(egui::UiBuilder::new().sense(Sense::click()), |ui| {
                 ui.set_max_width(ui.available_width() - 84.0); // room for the two buttons
                 if let Some(s) = &space { self.space_avatar(ui, s.avatar.as_ref(), Some(s.id.as_str()), &s.name, 24.0); }
-                ui.add(Label::new(bold(space.as_ref().map_or("All chats", |s| &s.name)).size(16.0)).truncate().selectable(false));
+                ui.add(Label::new(bold(space.as_ref().map_or("All chats", |s| &s.name)).size(FONT_SIZE_BODY_LG)).truncate().selectable(false));
                 let chevron = self.icon(ui.ctx(), "chevron-down");
                 ui.add(egui::Image::from_texture((chevron, Vec2::splat(SPACE_4X))).tint(c(TEXT_SECONDARY)));
             }).response.on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -355,7 +355,7 @@ impl Maser {
                     ui.horizontal(|ui| {
                         let (dot, _) = ui.allocate_exact_size(Vec2::new(14.0, 14.0), Sense::hover());
                         ui.painter().circle_filled(dot.center(), 3.5, self.account_colour(&a.user));
-                        ui.add(Label::new(RichText::new(a.user.as_str()).size(11.0).color(c(TEXT_SECONDARY))).truncate().selectable(false));
+                        ui.add(Label::new(RichText::new(a.user.as_str()).size(FONT_SIZE_BODY_XS).color(c(TEXT_SECONDARY))).truncate().selectable(false));
                     });
                 }
                 for (depth, s) in rows {
@@ -397,7 +397,7 @@ impl Maser {
                 ui.set_min_width(ui.available_width());
                 ui.add_space(4.0 + depth as f32 * 16.0);
                 self.space_avatar(ui, avatar, id, name, 24.0);
-                ui.add(Label::new(RichText::new(name).size(14.0)).truncate().selectable(false));
+                ui.add(Label::new(RichText::new(name).size(FONT_SIZE_BODY_SM)).truncate().selectable(false));
             });
         }).response;
         // (`cursor`: the keyboard is on this row, and has just moved to it.)
@@ -444,8 +444,8 @@ impl Maser {
             ui.allocate_ui_with_layout(Vec2::new(ui.available_width() - SPACE_2X, 40.0), Layout::right_to_left(Align::Center), |ui| {
                 // Right column: when the previewed message was sent, over a count of missed
                 // notifications (green) or, for a room that is merely unread, a grey dot.
-                let when = ui.painter().layout_no_wrap(if r.at > 0 { brief(r.at) } else { String::new() }, FontId::proportional(11.0), c(TEXT_SECONDARY));
-                let count = ui.painter().layout_no_wrap(if r.notifs > 0 { r.notifs.to_string() } else { String::new() }, FontId::proportional(11.0), Color32::WHITE);
+                let when = ui.painter().layout_no_wrap(if r.at > 0 { brief(r.at) } else { String::new() }, FontId::proportional(FONT_SIZE_BODY_XS), c(TEXT_SECONDARY));
+                let count = ui.painter().layout_no_wrap(if r.notifs > 0 { r.notifs.to_string() } else { String::new() }, FontId::proportional(FONT_SIZE_BODY_XS), Color32::WHITE);
                 let badge = Vec2::new((count.size().x + 10.0).max(18.0), 18.0);
                 // A call going on: a camera at the far right, the badge to its left.
                 let cam = if r.call { 22.0 } else { 0.0 };
@@ -470,8 +470,8 @@ impl Maser {
                         // Formatted as the timeline has it (its first line's worth), links and all.
                         // ponytail: parsed afresh each frame for each row on screen; cache per room if a long list of formatted previews shows in a profile.
                         match &r.rich {
-                            Some((lead, html)) => preview = Some(rich(html, lead, 12.0, c(TEXT_SECONDARY)).inline(12.0).show(ui, true, Sense::hover())),
-                            None => preview = Some(Text::plain(r.preview.as_deref().unwrap_or(""), 12.0, c(TEXT_SECONDARY)).inline(12.0).show(ui, true, Sense::hover())),
+                            Some((lead, html)) => preview = Some(rich(html, lead, FONT_SIZE_BODY_SM, c(TEXT_SECONDARY)).inline(FONT_SIZE_BODY_SM).show(ui, true, Sense::hover())),
+                            None => preview = Some(Text::plain(r.preview.as_deref().unwrap_or(""), FONT_SIZE_BODY_SM, c(TEXT_SECONDARY)).inline(FONT_SIZE_BODY_SM).show(ui, true, Sense::hover())),
                         }
                     });
                 });
@@ -504,7 +504,7 @@ impl Maser {
             ui.painter().hline(x..=(x + 14.0), y, line);
             let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(text).layout(Layout::right_to_left(Align::Center)));
             // Right column, as a room's: when it was last replied to, over what we have missed in it.
-            let when = inner.painter().layout_no_wrap(brief(t.ts), FontId::proportional(11.0), c(TEXT_SECONDARY));
+            let when = inner.painter().layout_no_wrap(brief(t.ts), FontId::proportional(FONT_SIZE_BODY_XS), c(TEXT_SECONDARY));
             inner.allocate_ui_with_layout(Vec2::new(when.size().x.max(16.0), THREAD_ROW), Layout::top_down(Align::RIGHT), |ui| {
                 ui.add_space(SPACE_1X);
                 let (r, _) = ui.allocate_exact_size(when.size(), Sense::hover());
@@ -514,12 +514,12 @@ impl Maser {
             // As a room's row in small: its name (the root message) over its newest reply.
             // (Each formatted as a room's preview is: its first line's worth, links and all.)
             let line = |rich_: &Option<(String, String)>, plain: &str, size: f32, colour: Color32| match rich_ { Some((lead, html)) => rich(html, lead, size, colour), None => Text::plain(plain, size, colour) }.inline(size);
-            let name = line(&t.name_rich, &t.name, 13.0, inner.visuals().text_color()).strong();
+            let name = line(&t.name_rich, &t.name, FONT_SIZE_BODY_SM, inner.visuals().text_color()).strong();
             let size = inner.available_size();
             let (said, opened) = inner.allocate_ui_with_layout(size, Layout::top_down(Align::LEFT), |ui| {
                 ui.add_space(SPACE_0_5X);
                 let (name, on_link) = name.show(ui, true, Sense::hover());
-                let (said, opened) = line(&t.rich, t.preview.as_deref().unwrap_or(""), 12.0, c(TEXT_SECONDARY)).show(ui, true, Sense::hover());
+                let (said, opened) = line(&t.rich, t.preview.as_deref().unwrap_or(""), FONT_SIZE_BODY_SM, c(TEXT_SECONDARY)).show(ui, true, Sense::hover());
                 (name.clicked() || said.clicked(), on_link || opened)
             }).inner;
             if row.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() || (said && !opened) { self.open(r.id.clone()); self.open_thread(t.root.clone()); }

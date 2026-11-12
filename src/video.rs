@@ -575,9 +575,9 @@ impl Maser {
             toggle |= button(ui, bar.left() + 22.0, "play", icons[if playing { 1 } else { 0 }]);
             if button(ui, bar.right() - 22.0, "mute", icons[if v.muted { 3 } else { 2 }]) { v.muted = !v.muted; p.set_muted(v.muted); }
             // The position is left-aligned in a slot as wide as the duration: its start and "/ duration" both stay put as it ticks.
-            let [now, total] = [mmss(pos), format!(" / {}", mmss(dur))].map(|s| paint.layout_no_wrap(s, FontId::proportional(12.0), Color32::WHITE));
+            let [now, total] = [mmss(pos), format!(" / {}", mmss(dur))].map(|s| paint.layout_no_wrap(s, FontId::proportional(FONT_SIZE_BODY_SM), Color32::WHITE));
             // (As wide as the duration could be in the widest digit: digits are not all one width in this font.)
-            let slot = ('0'..='9').map(|d| paint.layout_no_wrap(mmss(dur.max(pos)).chars().map(|ch| if ch.is_ascii_digit() { d } else { ch }).collect(), FontId::proportional(12.0), Color32::WHITE).size().x).fold(0.0, f32::max);
+            let slot = ('0'..='9').map(|d| paint.layout_no_wrap(mmss(dur.max(pos)).chars().map(|ch| if ch.is_ascii_digit() { d } else { ch }).collect(), FontId::proportional(FONT_SIZE_BODY_SM), Color32::WHITE).size().x).fold(0.0, f32::max);
             let (x, y) = (bar.left() + SPACE_11X, bar.center().y - now.size().y / 2.0);
             let track = Rect::from_min_max(pos2(x + slot + total.size().x + SPACE_3X, bar.center().y - SPACE_0_5X), pos2(bar.right() - SPACE_11X, bar.center().y + SPACE_0_5X));
             paint.galley(pos2(x, y), now, Color32::PLACEHOLDER);

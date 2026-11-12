@@ -317,13 +317,13 @@ impl Maser {
                             if !url.starts_with("emoji:") {
                                 self.avatar(ui, c_.avatar.as_ref(), &c_.id, &c_.name, 24.0);
                                 ui.add(Label::new(RichText::new(&c_.name)).selectable(false));
-                                ui.add(Label::new(RichText::new(&c_.id).size(11.0).color(c(TEXT_SECONDARY))).truncate().selectable(false));
+                                ui.add(Label::new(RichText::new(&c_.id).size(FONT_SIZE_BODY_XS).color(c(TEXT_SECONDARY))).truncate().selectable(false));
                             } else if c_.id.starts_with("mxc://") {
                                 let (r, _) = ui.allocate_exact_size(Vec2::splat(SPACE_6X), Sense::hover());
                                 self.paint_emote(ui, r, &c_.id);
                                 ui.add(Label::new(RichText::new(&c_.name)).selectable(false));
                             } else {
-                                ui.add(Label::new(Text::plain(&c_.name, 18.0, ui.visuals().text_color()).job).selectable(false));
+                                ui.add(Label::new(Text::plain(&c_.name, FONT_SIZE_HEADING_SM, ui.visuals().text_color()).job).selectable(false));
                                 ui.add(Label::new(RichText::new(&c_.id)).selectable(false));
                             }
                         })).response;
@@ -352,11 +352,11 @@ impl Maser {
             if let Some((title, quote, media)) = context {
                 let row = ui.horizontal(|ui| {
                     ui.add_space(SPACE_3X);
-                    ui.add(Label::new(bold(title).size(12.0).color(c(TEXT_SECONDARY))).selectable(false));
+                    ui.add(Label::new(bold(title).size(FONT_SIZE_BODY_SM).color(c(TEXT_SECONDARY))).selectable(false));
                     // An image or video as its thumbnail (once that is here: it is, for one on screen), else its first line.
                     match media.filter(|m| self.tex(ui.ctx(), &format!("t:{}", m.key)).is_some()) {
                         Some(m) => self.thumb(ui, &m, 32.0),
-                        None => { ui.add(Label::new(plain_job(quote.lines().next().unwrap_or(""), 12.0, c(TEXT_SECONDARY))).truncate().selectable(false)); }
+                        None => { ui.add(Label::new(plain_job(quote.lines().next().unwrap_or(""), FONT_SIZE_BODY_SM, c(TEXT_SECONDARY))).truncate().selectable(false)); }
                     }
                 }).response.rect;
                 ui.painter().rect_filled(Rect::from_min_size(row.left_top(), Vec2::new(2.0, row.height())), 1.0, c(ACCENT));
