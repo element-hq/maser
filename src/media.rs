@@ -150,7 +150,8 @@ impl Maser {
         // ponytail: decodes (or, for a video, asks Quick Look for a frame) on the UI thread; move to a task if big files stall a frame.
         let preview = load_image(&path).or_else(|| image::load_from_memory(&video_thumbnail(&path)?.1.data).ok());
         if let Some(img) = preview {
-            let rgba = img.thumbnail(1600, 1200).to_rgba8();
+            // (`thumbnail` would scale a small one up to this.)
+            let rgba = if img.width() > 1600 || img.height() > 1200 { img.thumbnail(1600, 1200) } else { img }.to_rgba8();
             self.images.insert(format!("u:{}", path.display()), Arc::new(Image::from_rgba_unmultiplied([rgba.width() as usize, rgba.height() as usize], &rgba)));
         }
         self.uploading = Some((path, String::new()));
@@ -168,8 +169,8 @@ impl Maser {
             let max = Vec2::new(800.0, 600.0).min(ctx.content_rect().size() - Vec2::new(64.0, 180.0));
             match tex {
                 Some((t, size)) => {
-                    // Previews are kept at twice the size they show at most, for sharp displays.
-                    let size = size * (max.x / size.x).min(max.y / size.y).min(0.5);
+                    // At its pixel size at most (as the timeline will show it), never scaled up.
+                    let size = size * (max.x / size.x).min(max.y / size.y).min(1.0 / ctx.pixels_per_point());
                     ui.set_width(size.x.max(320.0));
                     ui.vertical_centered(|ui| ui.add(egui::Image::from_texture((t, size)).corner_radius(4.0)));
                 }
