@@ -27,7 +27,7 @@ pub(crate) const AVATAR: f32 = 30.0;
 pub(crate) fn columns(thread: bool) -> (f32, f32) { if thread { (0.0, 8.0) } else { (8.0, 16.0) } }
 /// Element Web's group layout (EventTileView.module.css): body-md text on a 22 px line with
 /// 1 px above and 3 px below, so single lines pitch at 26 px and wrapped ones at 22 px.
-pub(crate) const BODY: f32 = 15.0;
+pub(crate) const BODY: f32 = cpd::FONT_SIZE_BODY_MD;
 pub(crate) const LINE: f32 = 22.0;
 pub(crate) const LINE_PAD: (f32, f32) = (1.0, 3.0);
 /// Kept clear at the right of message text: where the read receipts go (three faces and a count).
@@ -69,13 +69,15 @@ impl Maser {
         let Some(room) = self.selected.clone() else { return };
         ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing.y = 4.0;
+            // Chips: smaller than buttons, and pills.
+            let s = ui.spacing_mut();
+            (s.item_spacing, s.button_padding, s.interact_size.y) = (Vec2::splat(cpd::SPACE_1X), Vec2::new(cpd::SPACE_2X, cpd::SPACE_0_5X), cpd::SPACE_6X);
             for (key, count, mine) in &i.reactions {
                 // A custom emoji (its key is the image's URI) is painted in the room left for it ahead of the count.
                 let custom = key.starts_with("mxc://");
                 let mut label = Text::plain(&if custom { count.to_string() } else { format!("{key} {count}") }, 12.0, ui.visuals().text_color()).job;
                 if custom { label.sections[0].leading_space = 20.0; }
-                let mut chip = ui.add(egui::Button::new(label).corner_radius(10.0).selected(*mine));
+                let mut chip = ui.add(egui::Button::new(label).corner_radius(cpd::SPACE_3X).selected(*mine));
                 if custom {
                     self.paint_emote(ui, Rect::from_center_size(pos2(chip.rect.left() + ui.spacing().button_padding.x + 8.0, chip.rect.center().y), Vec2::splat(16.0)), key);
                     if let Some(name) = self.emote_name(key) { chip = chip.on_hover_text(name); }

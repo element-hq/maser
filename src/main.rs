@@ -407,6 +407,9 @@ const SELECTED: Tok = cpd::BG_SUBTLE_PRIMARY;
 const ACCENT: Tok = cpd::BG_ACCENT_REST;
 const CRITICAL: Tok = cpd::TEXT_CRITICAL_PRIMARY;
 const LINK: Tok = cpd::TEXT_LINK_EXTERNAL;
+/// Corner radii (Compound has no tokens for them: these are the values its components use).
+const RADIUS: u8 = 8;
+const RADIUS_LARGE: u8 = 12;
 /// `--cpd-color-bg-decorative-N` / `--cpd-color-text-decorative-N`, N = 1..=6.
 const DECORATIVE: [(Tok, Tok); 6] = [
     (cpd::BG_DECORATIVE_1, cpd::TEXT_DECORATIVE_1), (cpd::BG_DECORATIVE_2, cpd::TEXT_DECORATIVE_2), (cpd::BG_DECORATIVE_3, cpd::TEXT_DECORATIVE_3),
@@ -646,6 +649,28 @@ fn apply_theme(ctx: &egui::Context, on_light: bool) {
         v.widgets.active.bg_fill = c(BORDER);
         v.widgets.active.weak_bg_fill = c(BORDER);
         v.selection.bg_fill = c(ACCENT).linear_multiply(0.4);
+        // Compound's type scale: chrome in body-sm, captions in body-xs, titles in heading-sm semibold
+        // (message text is body-md: `BODY`).
+        use egui::TextStyle as T;
+        s.text_styles = [
+            (T::Small, FontId::proportional(cpd::FONT_SIZE_BODY_XS)),
+            (T::Body, FontId::proportional(cpd::FONT_SIZE_BODY_SM)),
+            (T::Button, FontId::proportional(cpd::FONT_SIZE_BODY_SM)),
+            (T::Monospace, FontId::monospace(cpd::FONT_SIZE_BODY_SM)),
+            (T::Heading, FontId::new(cpd::FONT_SIZE_HEADING_SM, bold_family())),
+        ].into();
+        // Its 4 px grid, and its shapes: inputs and inline buttons 8, menus and dialogs 12.
+        s.spacing.item_spacing = Vec2::new(cpd::SPACE_2X, cpd::SPACE_1X);
+        s.spacing.button_padding = Vec2::new(cpd::SPACE_3X, cpd::SPACE_1X);
+        s.spacing.interact_size.y = cpd::SPACE_7X;
+        s.spacing.menu_margin = egui::Margin::same(cpd::SPACE_2X as i8);
+        s.spacing.window_margin = egui::Margin::same(cpd::SPACE_6X as i8);
+        for w in [&mut v.widgets.noninteractive, &mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active, &mut v.widgets.open] { w.corner_radius = RADIUS.into(); }
+        v.menu_corner_radius = RADIUS_LARGE.into();
+        v.window_corner_radius = RADIUS_LARGE.into();
+        v.window_stroke = Stroke::new(cpd::BORDER_WIDTH_1, c(BORDER));
+        v.popup_shadow = egui::Shadow { offset: [0, 4], blur: 24, spread: 0, color: Color32::from_black_alpha(if on_light { 26 } else { 96 }) };
+        v.window_shadow = v.popup_shadow;
     });
 }
 

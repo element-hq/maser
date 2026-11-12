@@ -728,16 +728,16 @@ fn rich_blocks() {
 pub(crate) fn bold_family() -> egui::FontFamily { egui::FontFamily::Name("bold".into()) }
 pub(crate) fn bold(text: impl Into<String>) -> RichText { RichText::new(text).family(bold_family()) }
 
-/// Inter, bundled (Regular as the proportional family, Bold as "bold"; ~690 KB of binary), and Hack
+/// Inter, bundled (Regular as the proportional family, SemiBold (the weight Compound sets titles and buttons in) as "bold"; ~690 KB of binary), and Hack
 /// (Regular, ~310 KB) as the monospace one, in place of egui's own fonts: the `default_fonts`
 /// feature is off, and other scripts and emoji come from the system font provider.
 pub(crate) fn install_fonts(ctx: &egui::Context) {
     use egui::{FontData, FontFamily};
     let mut defs = egui::FontDefinitions::empty();
     defs.font_data.insert("Inter".into(), std::sync::Arc::new(FontData::from_static(include_bytes!("../assets/fonts/Inter-Regular.ttf"))));
-    defs.font_data.insert("Inter-Bold".into(), std::sync::Arc::new(FontData::from_static(include_bytes!("../assets/fonts/Inter-Bold.ttf"))));
+    defs.font_data.insert("Inter-SemiBold".into(), std::sync::Arc::new(FontData::from_static(include_bytes!("../assets/fonts/Inter-SemiBold.ttf"))));
     defs.families.insert(FontFamily::Proportional, vec!["Inter".into()]);
-    defs.families.insert(bold_family(), vec!["Inter-Bold".into(), "Inter".into()]);
+    defs.families.insert(bold_family(), vec!["Inter-SemiBold".into(), "Inter".into()]);
     defs.font_data.insert("Hack".into(), std::sync::Arc::new(FontData::from_static(include_bytes!("../assets/fonts/Hack-Regular.ttf"))));
     defs.families.insert(FontFamily::Monospace, vec!["Hack".into()]);
     // No configured fonts: eframe's system font provider then discovers the platform's
