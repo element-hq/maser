@@ -722,6 +722,13 @@ struct Maser {
     pad: f32,
     /// Smoke hook: scroll the timeline by this many logical px this frame.
     inject_scroll: Option<f32>,
+    /// Smoke hooks' pointer events, for the next frame's input.
+    inject: Vec<egui::Event>,
+    /// The message menu is the one its actions' react button opens: the quick reactions alone.
+    menu_react: bool,
+    /// The actions floating over the hovered message: whose they are, where, and the frame they were last drawn in
+    /// (the pointer over them is over that message, not the one they overlap).
+    bar: Option<(String, Rect, u64)>,
     /// Media being downloaded, by `Media::key`: how much of it is here (0 to 1).
     // ponytail: one figure per attachment; its thumbnail and original arriving together share (and end) it.
     downloads: HashMap<String, f32>,

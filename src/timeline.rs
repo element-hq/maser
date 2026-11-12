@@ -304,14 +304,41 @@ impl Maser {
                     ui.ctx().request_repaint();
                 }
                 let flash = self.flash.as_ref().filter(|(id, _)| *id == i.id).map(|(_, until)| ((until - t()) as f32).clamp(0.0, 1.0)).filter(|a| *a > 0.0);
-                let hovered = i.remote() && ui.rect_contains_pointer(full);
+                // (The pointer on the actions is on the message they are for, though they reach over the one above.)
+                let frame = ui.ctx().cumulative_frame_nr();
+                let on_bar = self.bar.as_ref().filter(|(_, r, f)| *f + 1 >= frame && ui.rect_contains_pointer(*r)).map(|(id, ..)| *id == i.id);
+                let hovered = i.remote() && on_bar.unwrap_or_else(|| ui.rect_contains_pointer(full));
                 if let Some(a) = flash {
                     ui.painter().set(bg, egui::Shape::rect_filled(lit, 8.0, c(ACCENT).gamma_multiply(0.35 * a)));
                     ui.ctx().request_repaint();
                 } else if hovered || self.menu.as_ref().is_some_and(|(id, _)| *id == i.id) {
                     ui.painter().set(bg, egui::Shape::rect_filled(lit, 8.0, veil(6)));
                 }
-                if hovered && ui.input(|p| p.pointer.secondary_clicked()) && let Some(pos) = ui.input(|p| p.pointer.interact_pos()) { self.menu = Some((i.id.clone(), pos)); ui.ctx().request_discard("menu"); }
+                if hovered && ui.input(|p| p.pointer.secondary_clicked()) && let Some(pos) = ui.input(|p| p.pointer.interact_pos()) { self.menu = Some((i.id.clone(), pos)); self.menu_react = false; ui.ctx().request_discard("menu"); }
+                // Its actions, floating at its top right (as Element's): react, reply, thread, edit, and the rest in the menu.
+                if hovered && matches!(i.kind, Kind::Msg { removed: false, .. }) && self.edit.as_ref().is_none_or(|e| e.0 != i.id) {
+                    let acts: Vec<(&'static str, &str)> = [("react", "React"), ("reply", "Reply"), ("threads", "Reply in thread"), ("edit", "Edit"), ("more", "Options")].into_iter()
+                        .filter(|(a, _)| match *a { "threads" => !self.in_thread, "edit" => i.editable, _ => true }).collect();
+                    let bar = Rect::from_min_size(pos2(full.right() - 12.0 - (acts.len() as f32 * 30.0 + 4.0), full.top() - 22.0), Vec2::new(acts.len() as f32 * 30.0 + 4.0, 32.0));
+                    self.bar = Some((i.id.clone(), bar, frame));
+                    ui.painter().rect(bar, 8.0, c(BG_CANVAS), Stroke::new(1.0, c(BORDER)), egui::StrokeKind::Inside);
+                    let mut side = ui.new_child(egui::UiBuilder::new().max_rect(bar.shrink(3.0)).layout(Layout::left_to_right(Align::Center)));
+                    side.spacing_mut().item_spacing.x = 2.0;
+                    for (act, hint) in acts {
+                        let tex = self.icon(side.ctx(), act);
+                        let (r, resp) = side.allocate_exact_size(Vec2::new(28.0, 26.0), Sense::click());
+                        if resp.hovered() { side.painter().rect_filled(r, 6.0, veil(16)); }
+                        egui::Image::from_texture((tex, Vec2::splat(48.0))).tint(c(if resp.hovered() { TEXT_PRIMARY } else { TEXT_SECONDARY })).paint_at(&side, Rect::from_center_size(r.center(), Vec2::splat(20.0)));
+                        if !resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(hint).clicked() { continue }
+                        match act {
+                            "reply" => self.start_reply(i),
+                            "threads" => self.open_thread(i.id.clone()),
+                            "edit" => self.start_edit(i),
+                            // The quick reactions, or the whole menu, under the button.
+                            _ => { self.menu = Some((i.id.clone(), r.left_bottom() + Vec2::new(0.0, 4.0))); self.menu_react = act == "react"; ui.ctx().request_discard("menu"); }
+                        }
+                    }
+                }
                 // Beside the first line of the body: under the name (4 + 20 + 5) and so the avatar, when
                 // the row has them (an emote has no name line: its body is beside the avatar, so no time).
                 let at = row.top() + LINE_PAD.0 + LINE / 2.0 + if grouped { 0.0 } else { 29.0 };
