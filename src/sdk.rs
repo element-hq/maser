@@ -78,6 +78,62 @@ pub(crate) struct Sdk {
     senders: HashMap<(OwnedRoomId, OwnedUserId), Option<String>>,
 }
 
+/// A change of room state in words, with what it was changed to (`name`: a user id as people call them).
+fn state_text(sender: &str, o: &matrix_sdk_ui::timeline::AnyOtherStateEventContentChange, name: &dyn Fn(&str) -> String) -> String {
+    use matrix_sdk::ruma::events::StateEventContentChange as Ch;
+    use matrix_sdk_ui::timeline::AnyOtherStateEventContentChange as S;
+    use serde_json::{Value, to_value};
+    // (As JSON: the new content, and the one before it.)
+    macro_rules! json { ($c:expr) => { match $c { Ch::Original { content, prev_content } => (to_value(content).unwrap_or_default(), prev_content.as_ref().and_then(|p| to_value(p).ok()).unwrap_or_default()), _ => (Value::Null, Value::Null) } } }
+    let set = |what: &str, to: Option<&str>| match to.filter(|t| !t.is_empty()) { Some(t) => format!("{sender} changed the {what} to {t}"), None => format!("{sender} removed the {what}") };
+    match o {
+        S::RoomCreate(_) => format!("{sender} created the room"),
+        S::RoomName(c) => set("room name", json!(c).0["name"].as_str()),
+        S::RoomTopic(c) => set("topic", json!(c).0["topic"].as_str()),
+        S::RoomCanonicalAlias(c) => set("room address", json!(c).0["alias"].as_str()),
+        S::RoomAvatar(_) => format!("{sender} changed the room avatar"),
+        S::RoomEncryption(_) => format!("{sender} enabled encryption"),
+        S::RoomJoinRules(c) => format!("{sender} {}", match json!(c).0["join_rule"].as_str() {
+            Some("public") => "made the room public",
+            Some("invite") => "made the room invite-only",
+            Some("knock" | "knock_restricted") => "made the room one to ask to join",
+            Some("restricted") => "let members of a space join the room",
+            _ => "changed who can join",
+        }),
+        S::RoomHistoryVisibility(c) => format!("{sender} {}", match json!(c).0["history_visibility"].as_str() {
+            Some("world_readable") => "made the history readable by anyone",
+            Some("shared") => "made the history visible to all members",
+            Some("invited") => "made the history visible to members from when they were invited",
+            Some("joined") => "made the history visible to members from when they joined",
+            _ => "changed history visibility",
+        }),
+        S::RoomPowerLevels(c) => {
+            let (new, old) = json!(c);
+            let level = |v: &Value, u: &str| v["users"][u].as_i64().or(v["users_default"].as_i64()).unwrap_or(0);
+            let users: std::collections::BTreeSet<&String> = [&new, &old].into_iter().filter_map(|v| v["users"].as_object()).flat_map(|m| m.keys()).collect();
+            let made: Vec<String> = users.into_iter().filter(|u| level(&new, u) != level(&old, u)).map(|u| match level(&new, u) {
+                100 => format!("made {} an Admin", name(u)),
+                50 => format!("made {} a Moderator", name(u)),
+                0 => format!("made {} a regular user", name(u)),
+                n => format!("set {}'s power level to {n}", name(u)),
+            }).collect();
+            if made.is_empty() { format!("{sender} changed the room's permissions") } else { format!("{sender} {}", made.join(", ")) }
+        }
+        S::RoomPinnedEvents(_) => format!("{sender} changed pinned messages"),
+        S::RoomTombstone(_) => format!("{sender} upgraded the room"),
+        _ => format!("{sender} changed {}", o.event_type()),
+    }
+}
+
+#[test]
+fn power_levels_in_words() {
+    use matrix_sdk::ruma::events::{StateEventContentChange as Ch, room::power_levels::RoomPowerLevelsEventContent as P};
+    let content = |j: serde_json::Value| serde_json::from_value::<P>(j).unwrap();
+    let c = Ch::Original { content: content(serde_json::json!({"users": {"@a:x": 100, "@b:x": 100, "@c:x": 7}})), prev_content: Some(serde_json::from_value(serde_json::json!({"users": {"@b:x": 100, "@d:x": 50}})).unwrap()) };
+    let said = state_text("M", &matrix_sdk_ui::timeline::AnyOtherStateEventContentChange::RoomPowerLevels(c), &|u| u[1..2].to_uppercase());
+    assert_eq!(said, "M made A an Admin, set C's power level to 7, made D a regular user");
+}
+
 impl Sdk {
     pub(crate) async fn start(client: Client, dir: std::path::PathBuf, avatar_tx: UnboundedSender<(String, Arc<Image>)>, ui: UiSender) -> anyhow_lite::Result<Sdk> {
         let sas: Flow = Default::default();
@@ -387,6 +443,9 @@ impl Sdk {
         let mut thumbs: Vec<(String, MediaSource, MediaFormat)> = Vec::new();
         // Set by the read marker, for the item after it.
         let mut fresh = false;
+        // Those a power level change names, by the names their own events here go under.
+        // ponytail: someone with nothing in the loaded timeline is their username; ask the store if that grates.
+        let names: HashMap<String, String> = items.iter().filter_map(|i| { let e = i.as_event()?; match e.sender_profile() { TimelineDetails::Ready(p) => Some((e.sender().to_string(), p.display_name.clone()?)), _ => None } }).collect();
         let out: Vec<Item> = items.iter().filter_map(|i| {
             let Some(e) = i.as_event() else {
                 if matches!(i.as_virtual(), Some(matrix_sdk_ui::timeline::VirtualTimelineItem::ReadMarker)) { fresh = true; }
@@ -454,25 +513,16 @@ impl Sdk {
                         _ => format!("{who}'s membership changed"),
                     })
                 }
-                C::ProfileChange(p) => Kind::State(match (p.displayname_change().is_some(), p.avatar_url_change().is_some()) {
-                    (true, _) => format!("{sender} changed their display name"),
-                    (_, true) => format!("{sender} changed their avatar"),
-                    _ => format!("{sender} changed their profile"),
-                }),
-                C::OtherState(o) => Kind::State(match o.content() {
-                    S::RoomCreate(_) => format!("{sender} created the room"),
-                    S::RoomName(_) => format!("{sender} changed the room name"),
-                    S::RoomTopic(_) => format!("{sender} changed the topic"),
-                    S::RoomAvatar(_) => format!("{sender} changed the room avatar"),
-                    S::RoomEncryption(_) => format!("{sender} enabled encryption"),
-                    S::RoomJoinRules(_) => format!("{sender} changed who can join"),
-                    S::RoomHistoryVisibility(_) => format!("{sender} changed history visibility"),
-                    S::RoomPowerLevels(_) => format!("{sender} changed power levels"),
-                    S::RoomCanonicalAlias(_) => format!("{sender} changed the room address"),
-                    S::RoomPinnedEvents(_) => format!("{sender} changed pinned messages"),
-                    S::RoomTombstone(_) => format!("{sender} upgraded the room"),
-                    _ => format!("{sender} changed {}", o.content().event_type()),
-                }),
+                C::ProfileChange(p) => {
+                    let avatar = p.avatar_url_change().is_some();
+                    Kind::State(match p.displayname_change().map(|c| (c.old.as_deref(), c.new.as_deref())) {
+                        Some((old, Some(new))) => format!("{} {} their name to {new}{}", old.unwrap_or(p.user_id().localpart()), if old.is_some() { "changed" } else { "set" }, if avatar { " and changed their avatar" } else { "" }),
+                        Some((old, None)) => format!("{} removed their name", old.unwrap_or(p.user_id().localpart())),
+                        None if avatar => format!("{sender} changed their avatar"),
+                        None => format!("{sender} changed their profile"),
+                    })
+                }
+                C::OtherState(o) => Kind::State(state_text(&sender, o.content(), &|u| names.get(u).cloned().unwrap_or_else(|| u.split(':').next().unwrap_or(u).trim_start_matches('@').to_owned()))),
                 _ => return None,
             };
             Some(Item {
