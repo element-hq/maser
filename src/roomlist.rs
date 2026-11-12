@@ -90,6 +90,10 @@ impl Maser {
     /// we are in and those with notifications missed in their rooms (the count is their badge),
     /// in tree order; click to switch to one. The rest are in the switcher.
     pub(crate) fn space_panel(&mut self, ui: &mut egui::Ui) {
+        // Element Web's collapsed space panel (_SpacePanel.pcss): 68 px wide, its 32 px buttons 16 px apart (ours after
+        // the layout's own spacing), the user's avatar at the top a little larger.
+        const RAIL: f32 = 68.0;
+        let gap = 16.0 - ui.spacing().item_spacing.y;
         let missed = |m: &Maser, within: Option<&HashSet<OwnedRoomId>>| m.rooms.iter().filter(|r| within.is_none_or(|w| w.contains(&r.id))).map(|r| r.notifs).sum::<u64>();
         let mut entries = vec![];
         if !self.spaces.is_empty() { entries.push((None, "All chats".to_owned(), None, missed(self, None))); }
@@ -100,30 +104,31 @@ impl Maser {
         // What can be dragged to another place among its kind (accounts 0, spaces 1): its id,
         // where it is, and whether it is being dragged or was just dropped.
         let mut rail: Vec<(String, u8, Rect, bool, bool)> = vec![];
-        egui::Panel::left("spaces").resizable(false).default_size(56.0).min_size(56.0).max_size(56.0).show(ui, |ui| {
+        egui::Panel::left("spaces").resizable(false).default_size(RAIL).min_size(RAIL).max_size(RAIL).show(ui, |ui| {
             egui::ScrollArea::vertical().auto_shrink(false).scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(ui, |ui| ui.vertical_centered(|ui| {
-                ui.add_space(6.0);
-                self.account_rail(ui, &mut rail);
+                ui.add_space(12.0);
+                self.account_rail(ui, &mut rail, gap);
                 for (id, name, avatar, n) in entries {
-                    let resp = self.space_avatar(ui, avatar.as_ref(), id.as_ref().map(|i| i.as_str()), &name, 36.0).on_hover_cursor(egui::CursorIcon::PointingHand);
+                    let resp = self.space_avatar(ui, avatar.as_ref(), id.as_ref().map(|i| i.as_str()), &name, 32.0).on_hover_cursor(egui::CursorIcon::PointingHand);
                     let resp = match &id { Some(i) => { let r = resp.interact(Sense::drag()); rail.push((i.to_string(), 1, r.rect, r.dragged(), r.drag_stopped())); r } None => resp };
                     // Its name at once (not after the usual pause): the rail is all initials and avatars.
                     if resp.hovered() && !resp.dragged() { egui::Tooltip::always_open(ui.ctx().clone(), resp.layer_id, resp.id, &resp).gap(4.0).show(|ui| ui.label(&name)); }
-                    if self.space == id { ui.painter().rect_stroke(resp.rect.expand(2.0), 11.0, Stroke::new(2.0, c(ACCENT)), egui::StrokeKind::Outside); }
+                    // (The one showing: Element's 3 px border, a pixel clear of it.)
+                    if self.space == id { ui.painter().rect_stroke(resp.rect.expand(1.0), 12.0, Stroke::new(3.0, c(TEXT_PRIMARY)), egui::StrokeKind::Outside); }
                     if n > 0 {
                         let count = ui.painter().layout_no_wrap(n.to_string(), FontId::proportional(10.0), Color32::WHITE);
-                        let b = Rect::from_center_size(resp.rect.right_top() + Vec2::new(-4.0, 4.0), Vec2::new((count.size().x + 8.0).max(16.0), 16.0));
+                        let b = Rect::from_center_size(resp.rect.right_top() + Vec2::new(-2.0, 2.0), Vec2::new((count.size().x + 8.0).max(16.0), 16.0));
                         ui.painter().rect_filled(b, 8.0, c(ACCENT));
                         ui.painter().galley(b.center() - count.size() / 2.0, count, Color32::PLACEHOLDER);
                     }
                     if resp.clicked() { self.space = id; }
-                    ui.add_space(10.0);
+                    ui.add_space(gap);
                 }
                 // One being dragged: a line where it would go, among its kind, and on release it goes there.
                 if let Some((key, kind, _, _, dropped)) = rail.iter().find(|r| r.3 || r.4).cloned() && let Some(p) = ui.input(|i| i.pointer.interact_pos()) {
                     let peers: Vec<_> = rail.iter().filter(|r| r.1 == kind && r.0 != key).collect();
                     let before = peers.iter().find(|r| p.y < r.2.center().y);
-                    if let Some(y) = before.map(|r| r.2.top() - 5.0).or(peers.last().map(|r| r.2.bottom() + 5.0)) {
+                    if let Some(y) = before.map(|r| r.2.top() - 8.0).or(peers.last().map(|r| r.2.bottom() + 8.0)) {
                         ui.painter().hline(ui.max_rect().x_range().shrink(6.0), y, Stroke::new(2.0, c(ACCENT)));
                     }
                     ui.output_mut(|o| o.cursor_icon = egui::CursorIcon::Grabbing);
@@ -141,7 +146,7 @@ impl Maser {
 
     /// Our accounts, at the top of the rail: a click of either button opens that account's menu.
     /// One that is off is greyed out; while several are on, each has its colour as a line to its left.
-    fn account_rail(&mut self, ui: &mut egui::Ui, rail: &mut Vec<(String, u8, Rect, bool, bool)>) {
+    fn account_rail(&mut self, ui: &mut egui::Ui, rail: &mut Vec<(String, u8, Rect, bool, bool)>, gap: f32) {
         let mut accounts: Vec<(usize, Account)> = self.accounts.clone().into_iter().enumerate().collect();
         accounts.sort_by_key(|(_, a)| self.rail_rank(a.user.as_str()));
         for (n, a) in accounts {
@@ -157,12 +162,12 @@ impl Maser {
                 egui::Popup::open_id(ui.ctx(), egui::Popup::default_response_id(&resp));
             }
             egui::Popup::menu(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| self.account_menu(ui, &a, on));
-            ui.add_space(10.0);
+            ui.add_space(gap);
         }
         if !self.accounts.is_empty() && !self.spaces.is_empty() {
             let (line, _) = ui.allocate_exact_size(Vec2::new(24.0, 1.0), Sense::hover());
             ui.painter().rect_filled(line, 0.0, c(BORDER));
-            ui.add_space(10.0);
+            ui.add_space(gap);
         }
     }
 
@@ -287,7 +292,7 @@ impl Maser {
         let Some(id) = id else {
             ui.painter().rect_filled(rect, size / 4.0, c(BORDER));
             let home = self.icon(ui.ctx(), "home");
-            egui::Image::from_texture((home, Vec2::splat(48.0))).tint(c(TEXT_PRIMARY)).paint_at(ui, Rect::from_center_size(rect.center(), Vec2::splat(size * 0.6)));
+            egui::Image::from_texture((home, Vec2::splat(48.0))).tint(c(TEXT_PRIMARY)).paint_at(ui, Rect::from_center_size(rect.center(), Vec2::splat(size * 0.5625)));
             return resp;
         };
         match avatar.and_then(|u| self.tex(ui.ctx(), &format!("sq:{u}"))) {
