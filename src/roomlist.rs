@@ -336,10 +336,19 @@ impl Maser {
             (a, rows)
         }).filter(|(_, rows)| !rows.is_empty()).collect();
         let mut pick = None;
-        if edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && let Some((_, s)) = groups.first().and_then(|g| g.1.first()) { pick = Some(Some(s.id.clone())); }
+        // Up and Down move through the rows (from the first, again whenever the filter changes) and Enter takes the one they are on.
+        let rows = groups.iter().map(|g| g.1.len()).sum::<usize>() + q.is_empty() as usize;
+        let at_id = egui::Id::unique("space cursor");
+        let (was, mut at) = ui.data(|d| d.get_temp::<(String, usize)>(at_id)).filter(|(was, _)| *was == q).unwrap_or_default();
+        let step = ui.input(|i| i.key_pressed(egui::Key::ArrowDown) as isize - i.key_pressed(egui::Key::ArrowUp) as isize);
+        at = at.saturating_add_signed(step).min(rows.saturating_sub(1));
+        let moved = step != 0 || was != q;
+        ui.data_mut(|d| d.insert_temp(at_id, (q.clone(), at)));
+        let enter = ui.input(|i| i.key_pressed(egui::Key::Enter)); // (the field is refocused every frame, so it never reports losing focus)
+        let mut n = 0;
         ui.add_space(SPACE_1X);
         egui::ScrollArea::vertical().max_height(360.0).min_scrolled_height(360.0).show(ui, |ui| {
-            if q.is_empty() && self.space_row(ui, 0, None, None, "All chats", self.space.is_none()) { pick = Some(None); }
+            if q.is_empty() { if self.space_row(ui, 0, None, None, "All chats", self.space.is_none(), (at == n).then_some(moved)) || (enter && at == n) { pick = Some(None); } n += 1; }
             for (a, rows) in &groups {
                 if let Some(a) = a {
                     ui.add_space(SPACE_1_5X);
@@ -350,12 +359,13 @@ impl Maser {
                     });
                 }
                 for (depth, s) in rows {
-                    if self.space_row(ui, *depth, s.avatar.as_ref(), Some(s.id.as_str()), &s.name, self.space.as_ref() == Some(&s.id)) { pick = Some(Some(s.id.clone())); }
+                    if self.space_row(ui, *depth, s.avatar.as_ref(), Some(s.id.as_str()), &s.name, self.space.as_ref() == Some(&s.id), (at == n).then_some(moved)) || (enter && at == n) { pick = Some(Some(s.id.clone())); }
+                    n += 1;
                 }
             }
             if groups.is_empty() { ui.label(RichText::new(if q.is_empty() { "You are not in any spaces" } else { "No spaces match" }).color(c(TEXT_SECONDARY))); }
         });
-        if let Some(space) = pick { self.space = space; self.space_filter.clear(); ui.close(); }
+        if let Some(space) = pick { self.space = space; self.space_filter.clear(); ui.data_mut(|d| d.remove_temp::<(String, usize)>(at_id)); ui.close(); }
     }
 
     /// A space's avatar: a square with rounded corners (people and rooms are round), its
@@ -380,7 +390,7 @@ impl Maser {
         resp
     }
 
-    fn space_row(&mut self, ui: &mut egui::Ui, depth: usize, avatar: Option<&OwnedMxcUri>, id: Option<&str>, name: &str, selected: bool) -> bool {
+    fn space_row(&mut self, ui: &mut egui::Ui, depth: usize, avatar: Option<&OwnedMxcUri>, id: Option<&str>, name: &str, selected: bool, cursor: Option<bool>) -> bool {
         let bg = ui.painter().add(egui::Shape::Noop);
         let resp = ui.scope_builder(egui::UiBuilder::new().sense(Sense::click()), |ui| {
             ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), 32.0), Layout::left_to_right(Align::Center), |ui| {
@@ -390,7 +400,9 @@ impl Maser {
                 ui.add(Label::new(RichText::new(name).size(14.0)).truncate().selectable(false));
             });
         }).response;
-        if selected || resp.hovered() { ui.painter().set(bg, egui::Shape::rect_filled(resp.rect, 6.0, if selected { c(SELECTED) } else { veil(8) })); }
+        // (`cursor`: the keyboard is on this row, and has just moved to it.)
+        if cursor == Some(true) { resp.scroll_to_me(None); }
+        if selected || resp.hovered() || cursor.is_some() { ui.painter().set(bg, egui::Shape::rect_filled(resp.rect, 6.0, if cursor.is_some() { c(BORDER) } else if selected { c(SELECTED) } else { veil(8) })); }
         resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
     }
 
