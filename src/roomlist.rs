@@ -374,7 +374,7 @@ impl Maser {
                 let (bg, fg) = decorative(id);
                 ui.painter().rect_filled(rect, size / 4.0, c(bg));
                 let initial = name.chars().next().map(|ch| ch.to_uppercase().to_string()).unwrap_or_default();
-                ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, initial, FontId::proportional((size * 0.4).max(9.0)), c(fg));
+                ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, initial, FontId::new((size * 0.4).max(9.0), bold_family()), c(fg));
             }
         }
         resp

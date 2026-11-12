@@ -444,7 +444,7 @@ pub(crate) fn paint_avatar(p: &egui::Painter, rect: Rect, tex: Option<egui::Text
         let (bg, fg) = decorative(id);
         p.circle_filled(rect.center(), rect.width() / 2.0, c(bg));
         let initial = name.trim_start_matches(['@', '#', '!']).chars().next().map(|ch| ch.to_uppercase().to_string()).unwrap_or_default();
-        p.text(rect.center(), egui::Align2::CENTER_CENTER, initial, FontId::proportional((rect.width() * 0.4).max(9.0)), c(fg));
+        p.text(rect.center(), egui::Align2::CENTER_CENTER, initial, FontId::new((rect.width() * 0.4).max(9.0), bold_family()), c(fg));
         return;
     };
     p.image(tex, rect, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
