@@ -292,7 +292,8 @@ impl Maser {
                     });
                     let (room, user) = (self.selected.clone(), m.id.parse::<OwnedUserId>().ok());
                     if self.power_asked != m.id && let (Some(room), Some(user)) = (room.clone(), user.clone()) {
-                        (self.power, self.custom_level, self.power_asked) = (None, None, m.id.clone());
+                        // (What is shown stays until the answer, if it is theirs: a level just set is not blanked while it is read back.)
+                        (self.custom_level, self.power_asked) = (None, m.id.clone());
                         self.send(Cmd::Power(room, user));
                         self.trust.remove(&m.id); // asked afresh
 
@@ -317,6 +318,7 @@ impl Maser {
                                     for l in [150, 100, 50, 0] {
                                         if ui.add_enabled(l <= p.mine, egui::Button::selectable(l == p.level, role(l))).clicked() && l != p.level {
                                             self.dialog_err = None;
+                                            if let Some(x) = &mut self.power { x.level = l; } // shown at once
                                             self.send(Cmd::Rooms(RoomCmd::Level(room.clone(), user.clone(), l)));
                                         }
                                     }
@@ -326,7 +328,7 @@ impl Maser {
                                     ui.allocate_ui_with_layout(Vec2::new(140.0, 24.0), Layout::left_to_right(Align::Center), |ui| {
                                         ui.add(egui::DragValue::new(&mut l).range(-1000..=p.mine.min(1000)));
                                         self.custom_level = Some(l);
-                                        if ui.button("Set level").clicked() { self.dialog_err = None; self.send(Cmd::Rooms(RoomCmd::Level(room.clone(), user.clone(), l))); }
+                                        if ui.button("Set level").clicked() { self.dialog_err = None; if let Some(x) = &mut self.power { x.level = l; } self.send(Cmd::Rooms(RoomCmd::Level(room.clone(), user.clone(), l))); }
                                     });
                                 }
                             } else {
