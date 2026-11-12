@@ -246,7 +246,11 @@ impl Maser {
     /// Thumbnail (or blurhash, or grey) fitted into 800x600 and the column; click opens the viewer.
     /// Returns where it was drawn.
     pub(crate) fn media(&mut self, ui: &mut egui::Ui, m: &Media) -> Rect {
-        let (w, h) = if m.w > 0 && m.h > 0 { (m.w as f32, m.h as f32) } else { (800.0, 600.0) };
+        // An image's pixels are the screen's (a retina screenshot is not drawn twice its size).
+        // ponytail: nothing in the event says what scale an image was made at, so a small 1x image is small on a
+        // retina screen; GIFs and video (never screenshots) keep a point per pixel.
+        let k = if m.video || m.mime == "image/gif" { 1.0 } else { ui.ctx().pixels_per_point() };
+        let (w, h) = if m.w > 0 && m.h > 0 { (m.w as f32 / k, m.h as f32 / k) } else { (800.0, 600.0) };
         let s = (800.0 / w).min(600.0 / h).min(ui.available_width() / w).min(1.0);
         let (rect, resp) = ui.allocate_exact_size(Vec2::new(w * s, h * s), Sense::click());
         let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
