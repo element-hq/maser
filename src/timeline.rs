@@ -173,24 +173,48 @@ impl Maser {
             let items = self.items[self.items.len().saturating_sub(self.shown)..].to_vec();
             first = items.first().map(|i| i.id.clone());
             let mut prev: Option<(String, u64)> = None;
-            let mut run: Vec<(String, u64, bool)> = Vec::new();
+            // The state changes in a row so far: (text, time, the newest item, id).
+            let mut run: Vec<(String, u64, bool, String)> = Vec::new();
             // Read receipts on the state changes of a run: shown at the end of its last line.
             let mut run_read: Vec<(String, u64)> = Vec::new();
             let last_id = items.last().map(|i| i.id.clone());
-            let system = |ui: &mut egui::Ui, t: &str, ts: u64, last: bool| {
+            // A line of what happened, and after it a link (if any): where it was drawn, and whether the link was clicked.
+            let system = |ui: &mut egui::Ui, t: &str, ts: u64, last: bool, link: &str| {
                 ui.add_space(LINE_PAD.0);
-                let row = ui.horizontal(|ui| { ui.add_space(indent + AVATAR + gap); ui.label(RichText::new(t).size(13.0).line_height(Some(LINE)).color(c(TEXT_SECONDARY))); }).response.rect;
+                let mut clicked = false;
+                let row = ui.horizontal(|ui| {
+                    ui.add_space(indent + AVATAR + gap);
+                    // (As message text is, so it wraps and the link is in reach however long the line.)
+                    let text = Text::plain(t, 13.0, c(TEXT_SECONDARY)).leading(LINE);
+                    clicked = if link.is_empty() { text } else { text.note(link, "maser:fold") }.show(ui, false, Sense::hover()).1;
+                }).response.rect;
                 ui.add_space(LINE_PAD.1);
                 stamp(ui, row, indent, row.center().y, ts, last);
-                row
+                (row, clicked)
             };
-            let flush = |ui: &mut egui::Ui, run: &mut Vec<(String, u64, bool)>| {
-                let row = match run.len() { 0 => None, 1..=3 => run.iter().map(|(t, ts, last)| system(ui, t, *ts, *last)).last(), n => Some(system(ui, &format!("{}, and {} more changes", run[0].0, n - 1), run[0].1, run[n - 1].2)) };
-                run.clear();
-                row
+            // More than three in a row are one line ("show all" opens them out, "collapse" on the first puts them
+            // back): where the last line was drawn, and the run whose link was clicked.
+            let flush = |ui: &mut egui::Ui, run: &mut Vec<(String, u64, bool, String)>, open: &HashSet<String>| {
+                let (many, opened) = (run.len() > 3, run.iter().any(|r| open.contains(&r.3)));
+                let (mut row, mut toggled) = (None, false);
+                if many && !opened {
+                    let (r, hit) = system(ui, &format!("{}, and {} more changes", run[0].0, run.len() - 1), run[0].1, run[run.len() - 1].2, "show all");
+                    (row, toggled) = (Some(r), hit);
+                } else {
+                    for (n, (t, ts, last, _)) in run.iter().enumerate() {
+                        let (r, hit) = system(ui, t, *ts, *last, if many && n == 0 { "collapse" } else { "" });
+                        (row, toggled) = (Some(r), toggled || hit);
+                    }
+                }
+                let ids = std::mem::take(run).into_iter().map(|r| r.3);
+                (row, toggled.then(|| (!opened, ids.collect::<Vec<_>>())))
             };
             // The run of state changes so far, and who has read up to it.
-            macro_rules! flush { ($ui:expr) => { if let Some(row) = flush($ui, &mut run) && !run_read.is_empty() { let who = std::mem::take(&mut run_read); self.facepile($ui, row.center().y, &who); } } }
+            macro_rules! flush { ($ui:expr) => { {
+                let (row, toggled) = flush($ui, &mut run, &self.unfolded);
+                if let Some((open, ids)) = toggled { for id in ids { if open { self.unfolded.insert(id); } else { self.unfolded.remove(&id); } } }
+                if let Some(row) = row && !run_read.is_empty() { let who = std::mem::take(&mut run_read); self.facepile($ui, row.center().y, &who); }
+            } } }
             // Day pills (laser's rule): above the first item of each day, and above the very first
             // only once the room start is loaded, so a partial load doesn't begin with one.
             let mut last_day: Option<i32> = None;
@@ -207,7 +231,7 @@ impl Maser {
                 }
                 last_day = Some(d);
                 let last = last_id.as_ref() == Some(&i.id);
-                if let Kind::State(t) = &i.kind { run.push((t.clone(), i.ts, last)); run_read.extend(i.receipts.iter().cloned()); prev = None; continue; }
+                if let Kind::State(t) = &i.kind { run.push((t.clone(), i.ts, last, i.id.clone())); run_read.extend(i.receipts.iter().cloned()); prev = None; continue; }
                 flush!(ui);
                 let Kind::Msg { body, html, media, loc, emote, removed } = &i.kind else { continue };
                 let grouped = prev.as_ref().is_some_and(|(s, t)| *s == i.sender_id && i.ts.saturating_sub(*t) < 5 * 60_000);

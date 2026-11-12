@@ -739,6 +739,8 @@ struct Maser {
     /// The account the dialog acts as.
     dialog_as: Option<OwnedUserId>,
     dialog_err: Option<String>,
+    /// State changes shown one by one, where a run of them would be summed up in a line (by id).
+    unfolded: HashSet<String>,
     /// The image pack being edited (settings, room settings).
     pack: Option<PackEdit>,
     /// The source viewer: the event and its JSON (None while loading).
