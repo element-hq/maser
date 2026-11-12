@@ -62,6 +62,8 @@ pub(crate) enum RoomCmd {
     Invite(OwnedRoomId, Vec<OwnedUserId>),
     /// Favourite (true) or low priority (false), on or off.
     Tag(OwnedRoomId, bool, bool),
+    /// Count the room as a direct chat (People) or not: m.direct.
+    Direct(OwnedRoomId, bool),
     /// Mark as unread, or as read (the flag off, and a receipt on the newest message).
     Unread(OwnedRoomId, bool),
     /// Copy a `matrix:` link to the room to the clipboard.
@@ -80,7 +82,7 @@ impl RoomCmd {
     /// The room this is about, for those that are about one we may be in.
     pub(crate) fn room(&self) -> Option<OwnedRoomId> {
         match self {
-            RoomCmd::Invite(r, _) | RoomCmd::Tag(r, ..) | RoomCmd::Unread(r, _) | RoomCmd::Link(r) | RoomCmd::Leave(r) | RoomCmd::Set { room: r, .. } | RoomCmd::Remove(r, ..) | RoomCmd::Level(r, ..) => Some(r.clone()),
+            RoomCmd::Invite(r, _) | RoomCmd::Tag(r, ..) | RoomCmd::Direct(r, _) | RoomCmd::Unread(r, _) | RoomCmd::Link(r) | RoomCmd::Leave(r) | RoomCmd::Set { room: r, .. } | RoomCmd::Remove(r, ..) | RoomCmd::Level(r, ..) => Some(r.clone()),
             _ => None,
         }
     }
@@ -392,6 +394,11 @@ pub(crate) fn run(client: Client, ui: UiSender, cmd: RoomCmd) {
             RoomCmd::Tag(room, fav, on) => {
                 let Some(r) = client.get_room(&room) else { return };
                 if let Err(e) = if fav { r.set_is_favourite(on, None).await } else { r.set_is_low_priority(on, None).await } { eprintln!("maser: tagging {room}: {e}"); }
+                return;
+            }
+            RoomCmd::Direct(room, on) => {
+                let Some(r) = client.get_room(&room) else { return };
+                if let Err(e) = r.set_is_direct(on).await { eprintln!("maser: direct flag on {room}: {e}"); }
                 return;
             }
             RoomCmd::Unread(room, on) => {
