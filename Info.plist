@@ -8,6 +8,8 @@
 	<string>maser</string>
 	<key>CFBundleExecutable</key>
 	<string>maser</string>
+	<key>CFBundleIconFile</key>
+	<string>icon</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>NSHighResolutionCapable</key>

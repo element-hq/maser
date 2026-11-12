@@ -12,6 +12,9 @@ cp Info.plist "$APP/Contents/Info.plist"
 V=${MASER_VERSION:-$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)}
 plutil -replace CFBundleShortVersionString -string "$V" "$APP/Contents/Info.plist"
 plutil -replace CFBundleVersion -string "$V" "$APP/Contents/Info.plist"
-[ -f assets/icon.icns ] && cp assets/icon.icns "$APP/Contents/Resources/icon.icns"
+# "About maser" (the standard panel) shows the icon, the version and this line: when it was built.
+plutil -replace NSHumanReadableCopyright -string "Released $(date '+%-d %B %Y')" "$APP/Contents/Info.plist"
+# The icon (Finder, and the About panel), from the PNG the Dock icon is set from.
+sips -s format icns assets/icon.png --out "$APP/Contents/Resources/icon.icns" >/dev/null
 codesign -s - -f "$APP" >/dev/null 2>&1
 echo "$APP"
