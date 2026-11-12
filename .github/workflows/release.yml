@@ -54,17 +54,14 @@ jobs:
         run: |
           cp "maser-$MASER_VERSION.zip" "maser-$MASER_VERSION.update"
           gh release create "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --notes-file notes.md "maser-$MASER_VERSION.zip" "maser-$MASER_VERSION.update"
-      - name: Publish the manifest the app polls (public, the build is not)
+      - name: Publish the manifest the app polls (public, the build and its notes are not)
         env:
           RELEASES_KEY: ${{ secrets.RELEASES_KEY }}
         run: |
-          raw=https://raw.githubusercontent.com/ara4n/maser-releases/main
-          curl -fsS "$raw/latest.json" -o old.json || echo '{"releases":[]}' > old.json
           mkdir pub
           jq -n --arg v "$MASER_VERSION" --arg url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/maser-$MASER_VERSION.update" --arg sig "$(cat sig)" \
-            --arg notes_url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$GITHUB_REF_NAME" --rawfile notes notes.md --slurpfile old old.json \
-            '{version: $v, url: $url, sig: $sig, notes_url: $notes_url, releases: ([{version: $v, notes: $notes}] + ($old[0].releases | map(select(.version != $v))))[:50]}' > pub/latest.json
+            --arg notes_url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$GITHUB_REF_NAME" '{version: $v, url: $url, sig: $sig, notes_url: $notes_url}' > pub/latest.json
           (umask 077; echo "$RELEASES_KEY" > "$RUNNER_TEMP/releases")
           export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/releases -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
-          cd pub && git init -q -b main && git add . && git -c user.name=maser -c user.email=maser@users.noreply.github.com commit -qm "maser $MASER_VERSION"
+          cd pub && git init -q -b main && git add . && git -c user.name=ara4n -c user.email=1294269+ara4n@users.noreply.github.com commit -qm "maser $MASER_VERSION"
           git push -f git@github.com:ara4n/maser-releases.git main

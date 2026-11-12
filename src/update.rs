@@ -1,5 +1,5 @@
-//! Self-update (the macOS bundle): poll the releases repo's manifest, offer what is newer with what
-//! changed, and on yes have the browser fetch the build (a release asset of the private repository:
+//! Self-update (the macOS bundle): poll the releases repo's manifest, offer what is newer (with a link
+//! to its notes, which like the build are in the private repository), and on yes have the browser fetch the build (a release asset of the private repository:
 //! the user's GitHub session is what may read it), check its signature and swap it for the bundle we run from.
 
 use super::*;
@@ -21,17 +21,12 @@ pub(crate) struct Update {
     /// The zipped bundle (for a browser signed in to GitHub), and its ed25519 signature (hex).
     url: String,
     sig: String,
-    /// The release on GitHub: there for those who may see the (private) repository.
+    /// The release on GitHub, with what changed: there for those who may see the (private) repository.
     pub(crate) notes_url: String,
-    /// This release and those before it, newest first.
-    pub(crate) releases: Vec<Release>,
     /// None: offered. Some(Ok): what is being done. Some(Err): how it failed.
     #[serde(skip)]
     pub(crate) state: Option<Result<String, String>>,
 }
-
-#[derive(Clone, Deserialize)]
-pub(crate) struct Release { pub(crate) version: String, pub(crate) notes: String }
 
 /// Dotted versions, compared number by number ("0.10.0" is newer than "0.9.1").
 pub(crate) fn newer(a: &str, than: &str) -> bool {
@@ -117,7 +112,7 @@ pub(crate) async fn apply(u: Update, ui: UiSender) -> Result<(), String> {
 }
 
 impl Maser {
-    /// A newer release: what changed since this one, and whether to take it now.
+    /// A newer release: where its notes are, and whether to take it now.
     pub(crate) fn update_modal(&mut self, ctx: &egui::Context) {
         if std::mem::take(&mut self.quit) { ctx.send_viewport_cmd(egui::ViewportCommand::Close); }
         let Some(u) = self.update.clone() else { return };
@@ -127,13 +122,7 @@ impl Maser {
             ui.label(bold(format!("maser {} is available", u.version)).size(16.0));
             ui.label(RichText::new(format!("You have {VERSION}.")).color(c(TEXT_SECONDARY)));
             ui.add_space(8.0);
-            // Every release since ours, newest first.
-            egui::ScrollArea::vertical().max_height(280.0).show(ui, |ui| for r in u.releases.iter().filter(|r| newer(&r.version, VERSION)) {
-                ui.label(bold(&r.version));
-                ui.add(Label::new(RichText::new(&r.notes).size(13.0)).wrap());
-                ui.add_space(8.0);
-            });
-            if ui.link("Release notes on GitHub").on_hover_text("For those with access to the repository").clicked() { open_external(&u.notes_url); }
+            if ui.link("Release notes on GitHub").on_hover_text("What changed (for those with access to the repository)").clicked() { open_external(&u.notes_url); }
             ui.add_space(12.0);
             match &u.state {
                 Some(Ok(doing)) => {
