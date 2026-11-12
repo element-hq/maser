@@ -358,8 +358,8 @@ impl Maser {
                     if !who.contains(&a.user) { self.act_as(who[0].clone()); }
                     ui.add_space(gap - ui.spacing().item_spacing.x - inset);
                     let resp = self.avatar(ui, a.avatar.as_ref(), a.user.as_str(), &a.name, AVATAR).on_hover_text(format!("Talking as {}", a.user));
-                    // The avatar and its ring are who is talking; with more of our accounts in the room, the avatar picks another.
-                    self.account_ring(ui, resp.rect, std::slice::from_ref(&a.user));
+                    // The line and avatar are who is talking; with more of our accounts in the room, the avatar picks another.
+                    self.account_line(ui, Rect::from_min_size(pos2(ui.clip_rect().left(), resp.rect.top()), Vec2::new(3.0, AVATAR)), std::slice::from_ref(&a.user)); // against the panel's edge
                     // Whether the room is to be trusted: green with everyone in it verified, red with an unverified device about.
                     if let Some(id) = self.selected.clone() { self.trust_mark(ui, id.as_str(), resp.rect.right_bottom() - Vec2::splat(4.0), 14.0); }
                     if who.len() > 1 {

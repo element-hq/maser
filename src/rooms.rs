@@ -246,10 +246,9 @@ impl Maser {
                 if self.accounts.len() > 1 && matches!(d, Dialog::Dm(_) | Dialog::Create(..) | Dialog::Directory(..)) && let Some(me) = self.dialog_as.clone() {
                     ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                         let mut face = |m: &mut Maser, ui: &mut egui::Ui, u: &OwnedUserId| if let Some(a) = m.accounts.iter().find(|a| a.user == *u).cloned() {
-                            ui.add_space(3.0); // the ring's room
-                            let avatar = m.avatar(ui, a.avatar.as_ref(), u.as_str(), &a.name, 24.0).rect;
-                            m.account_ring(ui, avatar, std::slice::from_ref(u));
-                            ui.add_space(3.0);
+                            let (line, _) = ui.allocate_exact_size(Vec2::new(3.0, 24.0), Sense::hover());
+                            m.account_line(ui, line, std::slice::from_ref(u));
+                            m.avatar(ui, a.avatar.as_ref(), u.as_str(), &a.name, 24.0);
                         };
                         face(self, ui, &me);
                         egui::ComboBox::from_id_salt("dialog as").selected_text(me.as_str()).show_ui(ui, |ui| for u in self.accounts.iter().map(|a| a.user.clone()).collect::<Vec<_>>() {
