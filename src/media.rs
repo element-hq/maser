@@ -364,7 +364,9 @@ impl Maser {
                     }
                 }
             } else if matches!(lb, Lightbox::Image(..)) && full.is_none() { ui.put(egui::Rect::from_center_size(inner.center(), Vec2::splat(32.0)), egui::Spinner::new()); }
-            resp.clicked()
+            // Close, in the corner (a map takes every click on it, so clicking away is not enough).
+            let close = ui.scope_builder(egui::UiBuilder::new().max_rect(Rect::from_min_size(rect.right_top() + Vec2::new(-44.0, 12.0), Vec2::splat(32.0))), |ui| self.icon_button(ui, "close").on_hover_text("Close (Esc)").clicked()).inner;
+            close || resp.clicked()
         }).inner;
         if clicked || ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) { self.lightbox = None; }
     }
