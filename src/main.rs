@@ -346,7 +346,8 @@ struct Item {
     avatar: Option<OwnedMxcUri>,
     kind: Kind,
     /// (key, count, includes me)
-    reactions: Vec<(String, usize, bool)>,
+    /// Each reaction: its key, who gave it (by name, the first first), and whether we did.
+    reactions: Vec<(String, Vec<String>, bool)>,
     /// The replied-to event: (its id, sender, body, HTML body, its image or video where that has
     /// a thumbnail); body "…" while the SDK fetches it.
     reply: Option<(String, String, String, Option<String>, Option<Media>)>,
