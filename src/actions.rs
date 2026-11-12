@@ -50,8 +50,8 @@ impl Maser {
     pub(crate) fn source_modal(&mut self, ctx: &egui::Context) {
         let Some((id, json)) = self.source.clone() else { return };
         let mut close = false;
-        let resp = egui::Modal::new(egui::Id::unique("source")).show(ctx, |ui| {
-            ui.set_width(560.0);
+        let resp = dialog(egui::Id::unique("source"), ctx).show(ctx, |ui| {
+            ui.set_width(WIDE);
             ui.label(bold("Event source").size(FONT_SIZE_HEADING_SM));
             ui.label(RichText::new(&id).size(FONT_SIZE_BODY_SM).color(c(TEXT_SECONDARY)));
             ui.add_space(SPACE_2X);
@@ -61,8 +61,8 @@ impl Maser {
             }
             ui.add_space(SPACE_2X);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui.button("Close").clicked() { close = true; }
-                if let Some(j) = &json && ui.button("Copy").clicked() { ui.ctx().copy_text(j.clone()); }
+                if ui.add(action("Close", Act::Secondary)).clicked() { close = true; }
+                if let Some(j) = &json && ui.add(action("Copy", Act::Secondary)).clicked() { ui.ctx().copy_text(j.clone()); }
             });
         });
         if close || resp.should_close() { self.source = None; }
@@ -78,32 +78,28 @@ impl Maser {
     pub(crate) fn settings_modal(&mut self, ctx: &egui::Context) {
         if !self.settings { return }
         let (mut close, mut pack) = (false, false);
-        let resp = egui::Modal::new(egui::Id::unique("settings")).show(ctx, |ui| {
-            ui.set_width(380.0);
+        let resp = dialog(egui::Id::unique("settings"), ctx).show(ctx, |ui| {
+            ui.set_width(MEDIUM);
             ui.label(bold("Settings").size(FONT_SIZE_HEADING_SM));
-            ui.add_space(SPACE_3X);
-            ui.label(RichText::new("Theme").color(c(TEXT_SECONDARY)));
+            section(ui, "Theme");
             let mut light = self.layout.light;
             ui.horizontal(|ui| { ui.radio_value(&mut light, false, "Dark"); ui.radio_value(&mut light, true, "Light"); });
             if light != self.layout.light { self.layout.light = light; apply_theme(ui.ctx(), light); }
             ui.add_space(SPACE_1X);
             ui.checkbox(&mut self.layout.autoplay, "Always play animated images (otherwise while pointed at)");
-            ui.add_space(SPACE_3X);
-            ui.label(RichText::new("Room list").color(c(TEXT_SECONDARY)));
+            section(ui, "Room list");
             for (style, label) in [(ListStyle::Resizable, "One list, with sections that resize"), (ListStyle::Scrolling, "Sections that each scroll, with lines between them"), (ListStyle::Whole, "One list, with whole sections")] {
                 ui.radio_value(&mut self.layout.list, style, label);
             }
             ui.add_space(SPACE_1X);
             ui.checkbox(&mut self.layout.pills, "Filter pills (Unread, People, Rooms, Mentions)");
             ui.checkbox(&mut self.layout.combined, "People and rooms in one section");
-            ui.add_space(SPACE_3X);
-            ui.label(RichText::new("Calls").color(c(TEXT_SECONDARY)));
+            section(ui, "Calls");
             ui.horizontal(|ui| {
                 ui.label("SFU");
                 ui.add(egui::TextEdit::singleline(&mut self.layout.sfu).hint_text(crate::rtc::SFU).desired_width(f32::INFINITY))
             });
-            ui.add_space(SPACE_3X);
-            ui.label(RichText::new("Custom emoji").color(c(TEXT_SECONDARY)));
+            section(ui, "Custom emoji");
             ui.horizontal(|ui| {
                 if ui.button("Edit my emoji…").clicked() { pack = true; }
                 ui.label(RichText::new("A room's are in its settings").color(c(TEXT_SECONDARY)));
@@ -119,7 +115,7 @@ impl Maser {
                 });
             }
             ui.add_space(SPACE_3X);
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| if ui.button("Close").clicked() { close = true; });
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| if ui.add(action("Close", Act::Secondary)).clicked() { close = true; });
         });
         if pack { self.settings = false; self.edit_pack(None); }
         if close || resp.should_close() { self.settings = false; }
@@ -129,15 +125,15 @@ impl Maser {
     pub(crate) fn remove_modal(&mut self, ctx: &egui::Context) {
         let Some(id) = self.removing.clone() else { return };
         let mut choice = None;
-        let resp = egui::Modal::new(egui::Id::unique("remove")).show(ctx, |ui| {
-            ui.set_width(300.0);
+        let resp = dialog(egui::Id::unique("remove"), ctx).show(ctx, |ui| {
+            ui.set_width(NARROW);
             ui.label(bold("Remove this message?").size(FONT_SIZE_HEADING_SM));
             ui.add_space(SPACE_1X);
             ui.label(RichText::new("It is removed for everyone, and this cannot be undone.").color(c(TEXT_SECONDARY)));
             ui.add_space(SPACE_3X);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let remove = ui.button(RichText::new("Remove").color(c(CRITICAL)));
-                let cancel = ui.button("Cancel");
+                let remove = ui.add(action("Remove", Act::Destructive));
+                let cancel = ui.add(action("Cancel", Act::Secondary));
                 // Remove has the keyboard (Enter does it) unless Cancel was tabbed to.
                 if !cancel.has_focus() { remove.request_focus(); }
                 if remove.clicked() { choice = Some(true); }
@@ -152,8 +148,8 @@ impl Maser {
     pub(crate) fn moderate_modal(&mut self, ctx: &egui::Context) {
         let Some((ban, user, mut reason)) = self.moderate.clone() else { return };
         let mut choice = None;
-        let resp = egui::Modal::new(egui::Id::unique("moderate")).show(ctx, |ui| {
-            ui.set_width(340.0);
+        let resp = dialog(egui::Id::unique("moderate"), ctx).show(ctx, |ui| {
+            ui.set_width(NARROW);
             ui.label(bold(format!("{} {user}?", if ban { "Ban" } else { "Remove" })).size(FONT_SIZE_HEADING_SM));
             ui.add_space(SPACE_1X);
             ui.label(RichText::new(if ban { "They are removed from the room and cannot come back until unbanned." } else { "They are removed from the room, and can rejoin if it lets them." }).color(c(TEXT_SECONDARY)));
@@ -162,8 +158,8 @@ impl Maser {
             if ui.ctx().memory(|m| m.focused().is_none()) { edit.request_focus(); }
             ui.add_space(SPACE_3X);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui.button(RichText::new(if ban { "Ban" } else { "Remove" }).color(c(CRITICAL))).clicked() { choice = Some(true); }
-                if ui.button("Cancel").clicked() { choice = Some(false); }
+                if ui.add(action(if ban { "Ban" } else { "Remove" }, Act::Destructive)).clicked() { choice = Some(true); }
+                if ui.add(action("Cancel", Act::Secondary)).clicked() { choice = Some(false); }
             });
         });
         if choice == Some(true) && let Some(room) = self.selected.clone() { self.dialog_err = None; self.send(Cmd::Rooms(RoomCmd::Remove(room, user.clone(), ban, reason.clone()))); }
@@ -173,8 +169,8 @@ impl Maser {
     /// Every version of an edited message, newest first, each as a diff against the one before.
     pub(crate) fn history_modal(&mut self, ctx: &egui::Context) {
         let Some((_, versions)) = self.history.clone() else { return };
-        let resp = egui::Modal::new(egui::Id::unique("history")).show(ctx, |ui| {
-            ui.set_width(460.0);
+        let resp = dialog(egui::Id::unique("history"), ctx).show(ctx, |ui| {
+            ui.set_width(MEDIUM);
             ui.label(bold("Message edits").size(FONT_SIZE_HEADING_SM));
             ui.add_space(SPACE_3X);
             match &versions {
@@ -190,7 +186,7 @@ impl Maser {
                 }); }
             }
             ui.add_space(SPACE_1X);
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| ui.button("Close").clicked()).inner
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| ui.add(action("Close", Act::Secondary)).clicked()).inner
         });
         if resp.inner || resp.should_close() { self.history = None; }
     }

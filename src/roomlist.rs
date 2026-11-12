@@ -395,7 +395,7 @@ impl Maser {
         let resp = ui.scope_builder(egui::UiBuilder::new().sense(Sense::click()), |ui| {
             ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), 32.0), Layout::left_to_right(Align::Center), |ui| {
                 ui.set_min_width(ui.available_width());
-                ui.add_space(4.0 + depth as f32 * 16.0);
+                ui.add_space(SPACE_1X + depth as f32 * SPACE_4X);
                 self.space_avatar(ui, avatar, id, name, 24.0);
                 ui.add(Label::new(RichText::new(name).size(FONT_SIZE_BODY_SM)).truncate().selectable(false));
             });

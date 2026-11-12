@@ -253,8 +253,8 @@ impl Maser {
             Some(r) => self.rooms.iter().find(|x| x.id == *r).map_or_else(|| r.to_string(), |x| x.name.clone()),
             None => self.acting.as_ref().map_or_else(|| "Your own".to_owned(), |u| format!("Your own ({u})")),
         };
-        let resp = egui::Modal::new(egui::Id::unique("pack")).show(ctx, |ui| {
-            ui.set_width(420.0);
+        let resp = dialog(egui::Id::unique("pack"), ctx).show(ctx, |ui| {
+            ui.set_width(MEDIUM);
             ui.label(bold("Custom emoji").size(FONT_SIZE_HEADING_SM));
             ui.label(RichText::new(whose).color(c(TEXT_SECONDARY)));
             ui.add_space(SPACE_3X);
@@ -286,8 +286,8 @@ impl Maser {
             if let Some(e) = &p.err { ui.add_space(SPACE_2X); ui.label(RichText::new(e).color(c(CRITICAL))); }
             ui.add_space(SPACE_3X);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui.add_enabled(!p.busy && p.uploading == 0, egui::Button::new("Save")).clicked() { save = true; }
-                if ui.button("Cancel").clicked() { close = true; }
+                if ui.add_enabled(!p.busy && p.uploading == 0, action("Save", Act::Primary)).clicked() { save = true; }
+                if ui.add(action("Cancel", Act::Secondary)).clicked() { close = true; }
                 if p.busy { ui.spinner(); }
             });
         });

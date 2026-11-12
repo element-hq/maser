@@ -131,8 +131,8 @@ impl Maser {
         if std::mem::take(&mut self.quit) { ctx.send_viewport_cmd(egui::ViewportCommand::Close); }
         let Some(u) = self.update.clone() else { return };
         let (mut go, mut later, mut cancel) = (false, false, false);
-        let resp = egui::Modal::new(egui::Id::unique("update")).show(ctx, |ui| {
-            ui.set_width(440.0);
+        let resp = dialog(egui::Id::unique("update"), ctx).show(ctx, |ui| {
+            ui.set_width(MEDIUM);
             ui.label(bold(format!("maser {} is available", u.version)).size(FONT_SIZE_HEADING_SM));
             ui.label(RichText::new(format!("You have {VERSION}.")).color(c(TEXT_SECONDARY)));
             ui.add_space(SPACE_2X);
@@ -141,13 +141,13 @@ impl Maser {
             match &u.state {
                 Some(Ok(doing)) => {
                     ui.horizontal_wrapped(|ui| { ui.spinner(); ui.label(doing); });
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| cancel = ui.button("Cancel").clicked());
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| cancel = ui.add(action("Cancel", Act::Secondary)).clicked());
                 }
                 state => {
                     if let Some(Err(why)) = state { ui.label(RichText::new(why).color(c(CRITICAL))); ui.add_space(SPACE_2X); }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ui.button(if state.is_some() { "Try again" } else { "Update and restart" }).clicked() { go = true; }
-                        if ui.button("Later").clicked() { later = true; }
+                        if ui.add(action(if state.is_some() { "Try again" } else { "Update and restart" }, Act::Primary)).clicked() { go = true; }
+                        if ui.add(action("Later", Act::Secondary)).clicked() { later = true; }
                     });
                 }
             }
