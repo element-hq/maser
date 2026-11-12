@@ -1,4 +1,4 @@
-matrix-rust-sdk 1f94c994c7e48f5b797d26aff587ec58e6177085
-ruma c724ca9d626a47b93fdea58e2e308f9c6df5055c
-matrix-rust-rtc 1c7768d6390fa54d1a2d92d36d96b494daf6abec
-csfu e090ae050ea3fb484bb8a6eee036313ca4f9b8e6
+matrix-rust-sdk 332df130ef4957be2e60f3b23af00d52943dd1b8
+ruma 95adec40bf0daf244e6c33e5fb4760adab169d21
+matrix-rust-rtc 3eb4cbe9ea4c261a089effa182695eda5b4b1c95
+csfu 4c244665237fde9f382dcbe4ddf2a5626ede6d85
