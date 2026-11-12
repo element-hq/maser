@@ -690,9 +690,9 @@ struct Maser {
     restoring: bool,
     /// Room to reopen once the room list arrives (`~/.maser/last_room`).
     restore_room: Option<OwnedRoomId>,
-    /// The open room, if it had missed notifications when it was opened: it keeps its place
-    /// among those in the room list until another room is opened (reading it would sink it at once).
-    held: Option<OwnedRoomId>,
+    /// The open room and the group it was in when opened (2: mentions, 1: other missed notifications, 0: neither):
+    /// it stays in that group in the room list until another room is opened (reading it would sink it at once).
+    held: Option<(OwnedRoomId, u8)>,
     layout: Persisted,
     seen: Persisted, // last layout noticed by `persist` (panel widths are written into `layout` directly)
     /// Layout changed and not yet written (written once it has been still for half a second).

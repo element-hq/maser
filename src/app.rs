@@ -183,11 +183,13 @@ impl Maser {
         self.order_rooms();
     }
 
-    /// The room list's order: rooms with missed notifications first (the one `held` among them), then the latest activity.
+    /// The room list's order: rooms with mentions first, then those with other missed notifications (the one `held` in the group it had), then the latest activity.
     fn order_rooms(&mut self) {
         let held = self.held.clone();
         // Mentions, then other missed notifications (and the open room that had them), then the rest.
-        let first = |r: &RoomSummary| if r.mentions > 0 { 2 } else { (r.notifs > 0 || held.as_ref() == Some(&r.id)) as u8 };
+        let group = |r: &RoomSummary| if r.mentions > 0 { 2 } else { (r.notifs > 0) as u8 };
+        // (The open room stays in the group it was opened in until another is opened: read, it does not drop away under the pointer.)
+        let first = |r: &RoomSummary| held.as_ref().filter(|h| h.0 == r.id).map_or(0, |h| h.1).max(group(r));
         self.rooms.sort_by(|a, b| first(b).cmp(&first(a)).then(b.ts.cmp(&a.ts)).then_with(|| a.id.cmp(&b.id)));
     }
 
@@ -271,7 +273,7 @@ impl Maser {
         if self.rooms.iter().any(|r| r.id == id && r.marked) { self.send(Cmd::Rooms(RoomCmd::Unread(id.clone(), false))); }
         let _ = std::fs::write(data_dir().join("last_room"), id.as_str());
         // (Opened again while open: held as it was.)
-        if self.selected.as_ref() != Some(&id) { self.held = self.rooms.iter().any(|r| r.id == id && r.notifs > 0).then(|| id.clone()); self.order_rooms(); }
+        if self.selected.as_ref() != Some(&id) { self.held = self.rooms.iter().find(|r| r.id == id).map(|r| (id.clone(), if r.mentions > 0 { 2 } else { (r.notifs > 0) as u8 })); self.order_rooms(); }
         self.selected = Some(id.clone());
         self.items.clear();
         self.topic = None;
