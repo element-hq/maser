@@ -199,6 +199,8 @@ impl Maser {
     pub(crate) fn follow(&mut self, url: &str) {
         if let Some(id) = url.strip_prefix("maser:edits/") {
             if let Some(room) = self.selected.clone() { self.history = Some((id.to_owned(), None)); self.send(Cmd::History(room, id.to_owned())); }
+        } else if url == "maser:fold" {
+            // (A run of state changes opened out or put back: the timeline did that where it was clicked.)
         } else if !self.navigate(url) {
             open_external(url);
         }
