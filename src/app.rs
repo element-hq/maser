@@ -446,9 +446,10 @@ impl eframe::App for Maser {
                     // focus gives the composer the keyboard; paste:<text> pastes into it (a later step: it must have focus by then).
                     None if k == "focus" => self.focus_composer = true,
                     // type:<text> types into the composer (as paste, needs focus); key:<up|down|enter|esc> presses a key.
-                    // appsettings opens the app's settings; list:<0|1|2> lays the room list out (resizable, scrolling, filtered); pill:<n> turns a filter pill on.
+                    // appsettings opens the app's settings; list:<0|1|2> lays the room list out (resizable, scrolling, whole); pills:<yes|no> shows the filter pills and pill:<n> turns one on.
                     None if k == "appsettings" => self.settings = true,
-                    Some(("list", n)) => self.layout.list = match n { "1" => ListStyle::Scrolling, "2" => ListStyle::Filtered, _ => ListStyle::Resizable },
+                    Some(("list", n)) => self.layout.list = match n { "1" => ListStyle::Scrolling, "2" => ListStyle::Whole, _ => ListStyle::Resizable },
+                    Some(("pills", yn)) => self.layout.pills = yn == "yes",
                     Some(("pill", n)) => self.list_filter = n.parse().ok(),
                     Some(("combined", yn)) => self.layout.combined = yn == "yes",
                     // point:<x>,<y> moves the pointer there (points); press clicks where it is.

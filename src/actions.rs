@@ -83,10 +83,11 @@ impl Maser {
             if light != self.layout.light { self.layout.light = light; apply_theme(ui.ctx(), light); }
             ui.add_space(12.0);
             ui.label(RichText::new("Room list").color(c(TEXT_SECONDARY)));
-            for (style, label) in [(ListStyle::Resizable, "One list, with sections that resize"), (ListStyle::Scrolling, "Sections that each scroll, with lines between them"), (ListStyle::Filtered, "One list with whole sections, under filter pills")] {
+            for (style, label) in [(ListStyle::Resizable, "One list, with sections that resize"), (ListStyle::Scrolling, "Sections that each scroll, with lines between them"), (ListStyle::Whole, "One list, with whole sections")] {
                 ui.radio_value(&mut self.layout.list, style, label);
             }
             ui.add_space(4.0);
+            ui.checkbox(&mut self.layout.pills, "Filter pills (Unread, People, Rooms, Mentions)");
             ui.checkbox(&mut self.layout.combined, "People and rooms in one section");
             ui.add_space(12.0);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| if ui.button("Close").clicked() { close = true; });

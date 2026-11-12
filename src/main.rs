@@ -241,9 +241,9 @@ struct Thread { root: String, view: View }
 
 /// The room list's layout (app settings). `Resizable`: one scroll, each section as tall as dragged (its
 /// first ten rooms to start with). `Scrolling`: each section scrolls on its own, hairlines between them.
-/// `Filtered`: one scroll with every section whole, under filter pills.
+/// `Whole`: one scroll with every section whole.
 #[derive(Clone, Copy, PartialEq, Default, Debug, Serialize, Deserialize)]
-enum ListStyle { #[default] Resizable, Scrolling, Filtered }
+enum ListStyle { #[default] Resizable, Scrolling, #[serde(alias = "Filtered")] Whole }
 
 /// `~/.maser/layout`: window rect, panel widths and the right panel's contents, so a relaunch
 /// draws the same skeleton before the SDK has anything to put in it.
@@ -275,6 +275,9 @@ struct Persisted {
     /// How the room list is laid out.
     #[serde(default)]
     list: ListStyle,
+    /// Filter pills (Unread, People, Rooms, Mentions) along its top.
+    #[serde(default)]
+    pills: bool,
     /// People and rooms are one section of it ("Chats"), not two.
     #[serde(default)]
     combined: bool,
@@ -738,7 +741,7 @@ struct Maser {
     inject_scroll: Option<f32>,
     /// The app settings dialog is open.
     settings: bool,
-    /// The room list's filter pill that is on (`Maser::PILLS`), with `ListStyle::Filtered`.
+    /// The room list's filter pill that is on (`Maser::PILLS`), while they are shown.
     list_filter: Option<usize>,
     /// Smoke hooks' pointer events, for the next frame's input.
     inject: Vec<egui::Event>,
