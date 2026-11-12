@@ -76,6 +76,13 @@ pub(crate) enum RoomCmd {
     Remove(OwnedRoomId, OwnedUserId, bool, String),
     /// Give someone a power level.
     Level(OwnedRoomId, OwnedUserId, i64),
+    /// Load an image pack for its editor (`Maser::pack`): a room's, or (None) the user's own.
+    Pack(Option<OwnedRoomId>),
+    /// Upload an image for the pack being edited.
+    PackImage(PathBuf),
+    /// Write a pack: the room's (state `key`) or the user's own, and whether the room's is used everywhere.
+    /// `open`: the room on screen, whose emoji are then read again.
+    PackSave { room: Option<OwnedRoomId>, key: String, content: serde_json::Value, everywhere: bool, open: Option<OwnedRoomId> },
 }
 
 impl RoomCmd {
@@ -83,6 +90,7 @@ impl RoomCmd {
     pub(crate) fn room(&self) -> Option<OwnedRoomId> {
         match self {
             RoomCmd::Invite(r, _) | RoomCmd::Tag(r, ..) | RoomCmd::Direct(r, _) | RoomCmd::Unread(r, _) | RoomCmd::Link(r) | RoomCmd::Leave(r) | RoomCmd::Set { room: r, .. } | RoomCmd::Remove(r, ..) | RoomCmd::Level(r, ..) => Some(r.clone()),
+            RoomCmd::Pack(r) | RoomCmd::PackSave { room: r, .. } => r.clone(),
             _ => None,
         }
     }
@@ -190,7 +198,7 @@ impl Maser {
             Dialog::Create(f, _) => !f.name.trim().is_empty(),
             _ => true,
         };
-        let (mut close, mut submit, mut join) = (false, false, None);
+        let (mut close, mut submit, mut join, mut pack) = (false, false, None, None);
         // Hung from a fixed top (not centred): it grows downwards as results come in, and nothing in it moves.
         let id = egui::Id::unique("dialog");
         let top = (ctx.content_rect().height() * 0.15).max(24.0);
@@ -217,6 +225,8 @@ impl Maser {
                     ui.add_space(8.0);
                     if f.encrypted { ui.label(RichText::new("Messages in this room are end-to-end encrypted.").color(c(TEXT_SECONDARY))); }
                     else { ui.checkbox(&mut f.encrypt, "Turn on end-to-end encryption (it cannot be turned off again)"); }
+                    ui.add_space(8.0);
+                    if ui.button("Custom emoji…").on_hover_text("This room's image pack").clicked() { pack = Some(room.clone()); }
                     ui.add_space(8.0);
                     ui.add(Label::new(RichText::new(room.as_str()).monospace().size(11.0).color(c(TEXT_SECONDARY))).wrap().selectable(true));
                 }
@@ -267,6 +277,8 @@ impl Maser {
                 }
             });
         });
+        // (Its emoji have an editor of their own, in this one's place.)
+        if let Some(room) = pack { self.edit_pack(Some(room)); close = true; }
         if close || resp.should_close() { (self.dialog_busy, self.dialog_err) = (false, None); return; }
         self.dialog = Some(d);
         if let Some(r) = join { self.join(&r); }
@@ -363,6 +375,45 @@ fn new_room(name: Option<String>, public: bool, direct: bool, invite: Vec<OwnedU
     r
 }
 
+const PACK: &str = "im.ponies.room_emotes";
+
+/// A pack as it is now: the state key it is under (a room's), its event content and whether the room's is used everywhere.
+// ponytail: a room's first pack only; list them to pick from if rooms with several need editing here.
+async fn load_pack(client: &Client, room: Option<&matrix_sdk::ruma::RoomId>) -> (String, serde_json::Value, bool) {
+    use matrix_sdk::deserialized_responses::RawAnySyncOrStrippedState as S;
+    let json = |raw: &str| serde_json::from_str::<serde_json::Value>(raw).ok();
+    let account = async |ty: &str| client.account().account_data_raw(ty.into()).await.ok().flatten().and_then(|r| json(r.json().get())).unwrap_or_default();
+    let Some(id) = room else { return (String::new(), account("im.ponies.user_emotes").await, false) };
+    let events = match client.get_room(id) { Some(r) => r.get_state_events(PACK.into()).await.unwrap_or_default(), None => vec![] };
+    let mut packs: Vec<_> = events.iter().filter_map(|e| json(match e { S::Sync(e) => e.json().get(), S::Stripped(e) => e.json().get() })).collect();
+    packs.sort_by_key(|e| e["state_key"].as_str().map(str::to_owned));
+    // (One emptied by this editor is `{}`: a room's packs cannot be deleted, only left empty.)
+    let (key, content) = packs.into_iter().find(|e| e["content"].as_object().is_some_and(|c| !c.is_empty())).map(|mut e| (e["state_key"].as_str().unwrap_or_default().to_owned(), e["content"].take())).unwrap_or_default();
+    let everywhere = account("im.ponies.emote_rooms").await["rooms"][id.as_str()].get(&key).is_some();
+    (key, content, everywhere)
+}
+
+async fn save_pack(client: &Client, room: Option<&matrix_sdk::ruma::RoomId>, key: &str, content: serde_json::Value, everywhere: bool) -> Result<(), String> {
+    let err = |e: matrix_sdk::Error| e.to_string();
+    let raw = |v: &serde_json::Value| serde_json::value::to_raw_value(v).map(matrix_sdk::ruma::serde::Raw::from_json).map_err(|e| e.to_string());
+    let Some(id) = room else { return client.account().set_account_data_raw("im.ponies.user_emotes".into(), raw(&content)?).await.map(|_| ()).map_err(err) };
+    client.get_room(id).ok_or("Not in that room")?.send_state_event_raw(PACK, key, content).await.map_err(err)?;
+    // Used everywhere: the room and pack named in the account's im.ponies.emote_rooms (written only when that changes).
+    let mut all = client.account().account_data_raw("im.ponies.emote_rooms".into()).await.map_err(err)?.and_then(|r| serde_json::from_str::<serde_json::Value>(r.json().get()).ok()).filter(|v| v.is_object()).unwrap_or_else(|| serde_json::json!({}));
+    if all["rooms"][id.as_str()].get(key).is_some() == everywhere { return Ok(()); }
+    if !all["rooms"].is_object() { all["rooms"] = serde_json::json!({}); }
+    let rooms = all["rooms"].as_object_mut().unwrap();
+    if everywhere {
+        let entry = rooms.entry(id.as_str()).or_insert_with(|| serde_json::json!({}));
+        if !entry.is_object() { *entry = serde_json::json!({}); }
+        entry[key] = serde_json::json!({});
+    } else if let Some(packs) = rooms.get_mut(id.as_str()).and_then(|r| r.as_object_mut()) {
+        packs.remove(key);
+        if packs.is_empty() { rooms.remove(id.as_str()); }
+    }
+    client.account().set_account_data_raw("im.ponies.emote_rooms".into(), raw(&all)?).await.map(|_| ()).map_err(err)
+}
+
 async fn set_avatar(room: &Room, path: &Path) -> Result<(), String> {
     let data = std::fs::read(path).map_err(|e| e.to_string())?;
     room.upload_avatar(&mime_guess2::from_path(path).first_or_octet_stream(), data, None).await.map(|_| ()).map_err(|e| e.to_string())
@@ -409,6 +460,31 @@ pub(crate) fn run(client: Client, ui: UiSender, cmd: RoomCmd) {
                 if !on && let Some(ev) = matrix_sdk::BaseRoom::latest_event(&r).event_id() {
                     use matrix_sdk::ruma::{api::client::receipt::create_receipt::v3::ReceiptType, events::receipt::ReceiptThread};
                     if let Err(e) = r.send_single_receipt(ReceiptType::Read, ReceiptThread::Unthreaded, ev).await { eprintln!("maser: read receipt on {room}: {e}"); }
+                }
+                return;
+            }
+            RoomCmd::Pack(room) => {
+                let (key, content, everywhere) = load_pack(&client, room.as_deref()).await;
+                return ui.send(move |m| if let Some(p) = &mut m.pack && p.room == room { p.load(key, content, everywhere); });
+            }
+            RoomCmd::PackImage(path) => {
+                let code: String = path.file_stem().and_then(|s| s.to_str()).unwrap_or("emoji").to_lowercase().chars().map(|ch| if ch.is_alphanumeric() || ch == '-' { ch } else { '_' }).collect();
+                let up = async { client.media().upload(&mime_guess2::from_path(&path).first_or_octet_stream(), std::fs::read(&path).map_err(|e| e.to_string())?, None).await.map_err(|e| e.to_string()) }.await;
+                return ui.send(move |m| if let Some(p) = &mut m.pack {
+                    p.uploading = p.uploading.saturating_sub(1);
+                    match up { Ok(r) => p.rows.push((code, serde_json::json!({ "url": r.content_uri }))), Err(e) => p.err = Some(format!("Could not upload {}: {e}", path.display())) }
+                });
+            }
+            RoomCmd::PackSave { room, key, content, everywhere, open } => {
+                let saved = save_pack(&client, room.as_deref(), &key, content, everywhere).await;
+                let ok = saved.is_ok();
+                ui.send(move |m| match saved { Ok(()) => m.pack = None, Err(e) => if let Some(p) = &mut m.pack { (p.busy, p.err) = (false, Some(e)); } });
+                // The room on screen's emoji, once the change has come back down the sync.
+                // ponytail: a fixed wait; watch for the event itself if a slow server makes this miss.
+                if ok && let Some(open) = open {
+                    tokio::time::sleep(Duration::from_secs(2)).await;
+                    let packs = emotes(&client, &open).await;
+                    ui.send(move |m| if m.selected.as_ref() == Some(&open) { m.emotes = packs; });
                 }
                 return;
             }

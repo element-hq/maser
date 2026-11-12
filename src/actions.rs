@@ -75,7 +75,7 @@ impl Maser {
     /// The app's settings: the theme, and how the room list is laid out.
     pub(crate) fn settings_modal(&mut self, ctx: &egui::Context) {
         if !self.settings { return }
-        let mut close = false;
+        let (mut close, mut pack) = (false, false);
         let resp = egui::Modal::new(egui::Id::unique("settings")).show(ctx, |ui| {
             ui.set_width(380.0);
             ui.label(bold("Settings").size(16.0));
@@ -99,6 +99,12 @@ impl Maser {
                 ui.add(egui::TextEdit::singleline(&mut self.layout.sfu).hint_text(crate::rtc::SFU).desired_width(f32::INFINITY))
             });
             ui.add_space(12.0);
+            ui.label(RichText::new("Custom emoji").color(c(TEXT_SECONDARY)));
+            ui.horizontal(|ui| {
+                if ui.button("Edit my emoji…").clicked() { pack = true; }
+                ui.label(RichText::new("A room's are in its settings").color(c(TEXT_SECONDARY)));
+            });
+            ui.add_space(12.0);
             ui.label(RichText::new(format!("maser {}", crate::update::VERSION)).color(c(TEXT_SECONDARY)));
             // (Builds that update themselves: releases, run from the app bundle.)
             if crate::update::source().is_some() {
@@ -111,6 +117,7 @@ impl Maser {
             ui.add_space(12.0);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| if ui.button("Close").clicked() { close = true; });
         });
+        if pack { self.settings = false; self.edit_pack(None); }
         if close || resp.should_close() { self.settings = false; }
     }
 

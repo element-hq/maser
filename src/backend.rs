@@ -314,7 +314,7 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                     if let Some(s) = accounts.get_mut(cur) {
                     // The custom emoji this account can use here.
                     // ponytail: read as the room opens; packs changed (or another account taken up) while it is open show on the next open.
-                    let (packs, id2) = (s.emotes(&id).await, id.clone());
+                    let (packs, id2) = (emotes(&s.client, &id).await, id.clone());
                     ui.send(move |m| if m.selected.as_ref() == Some(&id2) { m.emotes = packs; });
                     // Who is typing, by name, for as long as the room is open (listening before the
                     // room is subscribed to, whose first response says who is typing now).
