@@ -137,8 +137,10 @@ pub(crate) fn pill_paste(draft: &mut String, pasted: &str) -> (Vec<(String, Stri
 pub(crate) fn mention_at(draft: &str, cursor: usize) -> Option<(usize, char, &str)> {
     let before = draft.get(..cursor)?;
     let start = before.char_indices().rev().find(|(_, c)| c.is_whitespace() || *c == PILL_MARK).map_or(0, |(i, c)| i + c.len_utf8());
-    let sigil = before[start..].chars().next().filter(|c| matches!(c, '@' | '#'))?;
-    Some((start, sigil, &before[start + 1..]))
+    let sigil = before[start..].chars().next().filter(|c| matches!(c, '@' | '#' | ':'))?;
+    let q = &before[start + 1..];
+    // (An emoji's shortcode, two letters in: not a smiley, nor the colon after a word.)
+    (sigil != ':' || (q.len() >= 2 && q.chars().all(|c| c.is_ascii_alphanumeric() || "_+-".contains(c)))).then_some((start, sigil, q))
 }
 
 /// The bare word typed up to the cursor, for Tab to complete as someone's name: where it starts and the word.

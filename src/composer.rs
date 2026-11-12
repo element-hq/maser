@@ -89,6 +89,14 @@ impl Maser {
     /// best matches first, people by who spoke last. Rooms match on their name or alias.
     fn candidates(&mut self, sigil: char, q: &str) -> Vec<(Member, String)> {
         let hit = |a: &str| a.to_lowercase().contains(q);
+        // Emoji by shortcode (the room's packs' first, then Unicode's): what is put in the text rides in the link, as "emoji:…".
+        if sigil == ':' {
+            let custom = self.emotes.iter().flat_map(|p| &p.1).filter(|(code, _)| hit(code)).map(|(code, uri)| (code.to_lowercase(), Member { id: uri.clone(), name: format!(":{code}:"), avatar: None, resolved: true }, format!("emoji::{code}:")));
+            let unicode = emojis::iter().filter(|e| e.unicode_version().major() < 17).filter_map(|e| { let code = e.shortcodes().find(|s| s.contains(q))?; Some((code.to_owned(), Member { id: format!(":{code}:"), name: e.as_str().to_owned(), avatar: None, resolved: true }, format!("emoji:{}", e.as_str()))) });
+            let mut out: Vec<_> = custom.chain(unicode).collect();
+            out.sort_by_key(|(code, m, _)| (!code.starts_with(q), !m.id.starts_with("mxc://"), code.len()));
+            return out.into_iter().take(8).map(|(_, m, put)| (m, put)).collect();
+        }
         let mut out: Vec<(Member, String)> = if sigil == '@' {
             // The member list is otherwise only fetched for the right panel.
             if self.members.is_empty() && let Some(room) = self.selected.clone() && self.ac_asked.as_ref() != Some(&room) { self.ac_asked = Some(room.clone()); self.send(Cmd::Members(room)); }
@@ -114,6 +122,7 @@ impl Maser {
 
     /// What a picked mention is in the text: its pill's label and a space; someone named first thing is addressed ("Neil: ").
     fn mention_text(start: usize, (m, url): &(Member, String)) -> String {
+        if let Some(emoji) = url.strip_prefix("emoji:") { return format!("{emoji} "); }
         format!("{PILL_MARK}{}{PILL_MARK}{}", m.name, if start == 0 && url.contains("/#/@") { ": " } else { " " })
     }
 
@@ -123,7 +132,7 @@ impl Maser {
         let put = Self::mention_text(start, &(m.clone(), url.clone()));
         text.replace_range(start..cursor, &put);
         let at = text[..start + put.len()].chars().count();
-        pills.push((label, url.clone()));
+        if !url.starts_with("emoji:") { pills.push((label, url.clone())); }
         if let Some(mut s) = TextEdit::load_state(ctx, input) {
             s.cursor.set_char_range(Some(egui::text::CCursorRange::one(egui::text::CCursor::new(at))));
             s.store(ctx, input);
@@ -305,9 +314,18 @@ impl Maser {
                         let bg = ui.painter().add(egui::Shape::Noop);
                         let row = ui.scope_builder(egui::UiBuilder::new().sense(Sense::click()), |ui| ui.horizontal(|ui| {
                             ui.set_width(ui.available_width());
-                            self.avatar(ui, c_.avatar.as_ref(), &c_.id, &c_.name, 24.0);
-                            ui.add(Label::new(RichText::new(&c_.name)).selectable(false));
-                            ui.add(Label::new(RichText::new(&c_.id).size(11.0).color(c(TEXT_SECONDARY))).truncate().selectable(false));
+                            if !url.starts_with("emoji:") {
+                                self.avatar(ui, c_.avatar.as_ref(), &c_.id, &c_.name, 24.0);
+                                ui.add(Label::new(RichText::new(&c_.name)).selectable(false));
+                                ui.add(Label::new(RichText::new(&c_.id).size(11.0).color(c(TEXT_SECONDARY))).truncate().selectable(false));
+                            } else if c_.id.starts_with("mxc://") {
+                                let (r, _) = ui.allocate_exact_size(Vec2::splat(24.0), Sense::hover());
+                                self.paint_emote(ui, r, &c_.id);
+                                ui.add(Label::new(RichText::new(&c_.name)).selectable(false));
+                            } else {
+                                ui.add(Label::new(Text::plain(&c_.name, 18.0, ui.visuals().text_color()).job).selectable(false));
+                                ui.add(Label::new(RichText::new(&c_.id)).selectable(false));
+                            }
                         })).response;
                         if n == self.ac_sel || row.hovered() { ui.painter().set(bg, egui::Shape::rect_filled(row.rect.expand(2.0), 4.0, if n == self.ac_sel { c(SELECTED) } else { veil(8) })); }
                         if row.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() { clicked = Some(n); }
