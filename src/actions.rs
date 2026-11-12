@@ -86,6 +86,8 @@ impl Maser {
             for (style, label) in [(ListStyle::Resizable, "One list, with sections that resize"), (ListStyle::Scrolling, "Sections that each scroll, with lines between them"), (ListStyle::Filtered, "One list with whole sections, under filter pills")] {
                 ui.radio_value(&mut self.layout.list, style, label);
             }
+            ui.add_space(4.0);
+            ui.checkbox(&mut self.layout.combined, "People and rooms in one section");
             ui.add_space(12.0);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| if ui.button("Close").clicked() { close = true; });
         });

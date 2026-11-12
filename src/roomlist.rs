@@ -22,8 +22,10 @@ impl Maser {
             // Sections with nothing in them are left out (bar Rooms, so the list is never bare).
             // Rows are (which room, how tall): with thousands of rooms only those in view are laid out.
             let row = |r: &RoomSummary| ROW + if r.threads.is_empty() { 0.0 } else { r.threads.len() as f32 * THREAD_ROW + 8.0 };
-            let groups: Vec<(&str, Vec<(usize, f32)>)> = SECTIONS.iter().map(|(s, label)| (*label, self.rooms.iter().enumerate().filter(|(_, r)| r.section == *s && kept(r) && within.as_ref().is_none_or(|w| w.contains(&r.id))).map(|(n, r)| (n, row(r))).collect::<Vec<_>>()))
-                .filter(|(label, list)| !list.is_empty() || *label == "Rooms").collect();
+            // (With people and rooms as one, the Rooms section is "Chats" and has both.)
+            let one = self.layout.combined;
+            let groups: Vec<(&str, Vec<(usize, f32)>)> = SECTIONS.iter().filter(|(s, _)| !(one && *s == Section::Dm)).map(|(s, label)| (if one && *s == Section::Room { "Chats" } else { *label }, self.rooms.iter().enumerate().filter(|(_, r)| (r.section == *s || (one && *s == Section::Room && r.section == Section::Dm)) && kept(r) && within.as_ref().is_none_or(|w| w.contains(&r.id))).map(|(n, r)| (n, row(r))).collect::<Vec<_>>()))
+                .filter(|(label, list)| !list.is_empty() || matches!(*label, "Rooms" | "Chats")).collect();
             let open: Vec<bool> = groups.iter().map(|(l, _)| !self.layout.collapsed.iter().any(|c| c == l)).collect();
             if style == ListStyle::Scrolling { return self.sections_scrolling(ui, &groups, &open, gap); }
             egui::ScrollArea::vertical().id_salt("room list").auto_shrink(false).show(ui, |ui| {

@@ -275,6 +275,9 @@ struct Persisted {
     /// How the room list is laid out.
     #[serde(default)]
     list: ListStyle,
+    /// People and rooms are one section of it ("Chats"), not two.
+    #[serde(default)]
+    combined: bool,
     /// The microphone and camera calls capture from, by name (none: the system's default).
     #[serde(default)]
     mic: Option<String>,
