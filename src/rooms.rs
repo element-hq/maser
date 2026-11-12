@@ -538,8 +538,16 @@ pub(crate) fn run(client: Client, ui: UiSender, cmd: RoomCmd) {
             RoomCmd::Level(room, user, level) => async {
                 let r = client.get_room(&room).ok_or("Not in that room")?;
                 let level = matrix_sdk::ruma::Int::try_from(level).map_err(|e| e.to_string())?;
-                r.update_power_levels(vec![(&user, level)]).await.map_err(err)?;
-                ui.send(|m| { m.power_asked.clear(); m.custom_level = None; }); // read it back
+                let sent = r.update_power_levels(vec![(&user, level)]).await.map_err(err);
+                // The panel shows the new level already: read it back (with what it lets us do, and the member
+                // list's roles) once the change has synced, or at once if it was refused.
+                // ponytail: two seconds for the sync, as packs; watch the room's state if that proves short.
+                let (ui, wait) = (ui.clone(), if sent.is_ok() { 2 } else { 0 });
+                tokio::spawn(async move {
+                    tokio::time::sleep(Duration::from_secs(wait)).await;
+                    ui.send(move |m| { m.power_asked.clear(); if m.selected.as_ref() == Some(&room) { m.send(Cmd::Members(room)); } });
+                });
+                sent?;
                 Ok(None)
             }.await,
         };
