@@ -186,7 +186,8 @@ impl Maser {
     /// The room list's order: rooms with missed notifications first (the one `held` among them), then the latest activity.
     fn order_rooms(&mut self) {
         let held = self.held.clone();
-        let first = |r: &RoomSummary| r.notifs > 0 || held.as_ref() == Some(&r.id);
+        // Mentions, then other missed notifications (and the open room that had them), then the rest.
+        let first = |r: &RoomSummary| if r.mentions > 0 { 2 } else { (r.notifs > 0 || held.as_ref() == Some(&r.id)) as u8 };
         self.rooms.sort_by(|a, b| first(b).cmp(&first(a)).then(b.ts.cmp(&a.ts)).then_with(|| a.id.cmp(&b.id)));
     }
 
