@@ -891,6 +891,9 @@ fn data_dir() -> std::path::PathBuf {
     let d = std::env::home_dir().unwrap_or_default().join(".maser");
     let _ = std::fs::create_dir_all(&d);
     d
+/// A line for the log (stderr: ~/.maser/maser.log when launched as an app), with the time.
+fn note(what: &str) { eprintln!("{} maser: {what}", chrono::Local::now().format("%F %T")); }
+
 }
 
 /// Tiny stand-in for anyhow: every error becomes a string for the status line.
@@ -914,6 +917,16 @@ fn main() {
     // `maser --screenshot out.png [--wait secs]`: capture the window after `wait` seconds and exit.
     let shot = std::env::args().skip_while(|a| a != "--screenshot").nth(1);
     let wait: f64 = std::env::args().skip_while(|a| a != "--wait").nth(1).and_then(|w| w.parse().ok()).unwrap_or(5.0);
+    // Launched as an app (stderr is /dev/null: a device, but no terminal; not a pipe or a file, which whoever ran us reads), what we print goes to ~/.maser/maser.log: sync trouble
+    // (`note`), errors, a panic's message. Kept to about a megabyte, with the one before beside it.
+    #[cfg(unix)]
+    if !std::io::IsTerminal::is_terminal(&std::io::stderr()) && unsafe { let mut st: libc::stat = std::mem::zeroed(); libc::fstat(2, &mut st) != 0 || st.st_mode & libc::S_IFMT == libc::S_IFCHR } {
+        use std::os::fd::AsRawFd;
+        let path = data_dir().join("maser.log");
+        if std::fs::metadata(&path).is_ok_and(|m| m.len() > 1 << 20) { let _ = std::fs::rename(&path, path.with_extension("log.old")); }
+        if let Ok(f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) { unsafe { libc::dup2(f.as_raw_fd(), 2); } }
+    }
+    note(&format!("started, version {}", update::VERSION));
     let icon = image::load_from_memory(include_bytes!("../assets/icon.png")).ok().map(|icon| {
         let mut rgba = icon.to_rgba8();
         for p in rgba.pixels_mut() { if p.0[0] < 24 && p.0[1] < 24 && p.0[2] < 24 { p.0[3] = 0; } } // black corners -> transparent
