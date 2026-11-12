@@ -16,6 +16,7 @@ mod rooms;
 mod roomlist;
 mod app;
 mod composer;
+mod emoji;
 mod backend;
 mod geo;
 mod login;
@@ -29,7 +30,7 @@ mod video;
 mod timeline;
 mod update;
 
-use {actions::*, backend::*, media::*, rooms::*, sdk::*, text::*, timeline::*};
+use {actions::*, backend::*, emoji::*, media::*, rooms::*, sdk::*, text::*, timeline::*};
 
 use futures_util::{Stream, StreamExt};
 
@@ -233,6 +234,8 @@ struct View {
     edit: Option<(String, String, bool, Vec<(String, String)>)>,
     focus_composer: bool,
     menu: Option<(String, egui::Pos2)>,
+    /// The emoji picker, where it is: reacting to this message, or (None) writing in the composer.
+    emoji: Option<(Option<String>, egui::Pos2)>,
     removing: Option<String>,
     hairline: f32,
     read_to: Option<String>,
@@ -509,6 +512,8 @@ enum Cmd {
     Paginate(OwnedRoomId),
     /// Toggle a reaction (key) on a timeline item (event or transaction id).
     React(OwnedRoomId, String, String),
+    /// Fetch a custom emoji's image (keyed `e:<uri>`).
+    Emote(OwnedMxcUri),
     /// Load the joined member list for the right panel.
     Members(OwnedRoomId),
     /// Fetch one avatar thumbnail (members scrolled into view).
@@ -708,6 +713,7 @@ struct Maser {
     focus_composer: bool,
     /// The message menu: (item id, where it was opened).
     menu: Option<(String, egui::Pos2)>,
+    emoji: Option<(Option<String>, egui::Pos2)>,
     /// A message (item id) waiting for "Remove?" to be confirmed.
     removing: Option<String>,
     /// The edit-history modal: the event and its versions (timestamp, body), oldest first; None while loading.
@@ -763,8 +769,9 @@ struct Maser {
     list_filter: Option<usize>,
     /// Smoke hooks' pointer events, for the next frame's input.
     inject: Vec<egui::Event>,
-    /// The message menu is the one its actions' react button opens: the quick reactions alone.
-    menu_react: bool,
+    /// The custom emoji the open room can use (MSC2545 image packs), and what is typed in the picker's search.
+    emotes: Packs,
+    emoji_q: String,
     /// The actions floating over the hovered message: whose they are, where, and the frame they were last drawn in
     /// (the pointer over them is over that message, not the one they overlap).
     bar: Option<(String, Rect, u64)>,

@@ -3961,6 +3961,7 @@ dependencies = [
  "ed25519-dalek",
  "eframe",
  "egui",
+ "emojis",
  "env-libvpx-sys",
  "epaint",
  "futures-core",

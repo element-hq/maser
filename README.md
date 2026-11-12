@@ -17,8 +17,10 @@ and Windows builds cross-compile but have never been run.
 * **Room list**: sections (favourites, invites, people, rooms, low priority) in a choice of
   layouts, optional filter pills, spaces, unread and mention counts, recent threads under their
   room, a Cmd-K switcher.
-* **Timeline**: rich text, replies, edits (with history), reactions, read receipts, typing
-  notifications, threads in a side panel, pills for Matrix links.
+* **Timeline**: rich text, replies, edits (with history), reactions (with an emoji picker), read
+  receipts, typing notifications, threads in a side panel, pills for Matrix links.
+* **Custom emoji**: MSC2545 image packs (your own, the room's, and rooms enabled everywhere) in
+  the picker, as reactions, and in messages as `:shortcode:`.
 * **Media**: images, files and video with upload and download progress, an in-app video player,
   static and live location sharing on a map.
 * **Composer**: Markdown, mentions and room completion, per-room drafts, attachments by picker,
@@ -86,6 +88,7 @@ MASER_OPEN="room name" MASER_KEYS="appsettings" maser --screenshot out.png --wai
 | `roomlist.rs`, `timeline.rs`, `composer.rs`, `panels.rs`, `media.rs`, `text.rs` | the view |
 | `actions.rs`, `rooms.rs`, `modals.rs`, `login.rs` | message actions, room management, dialogs, login |
 | `rtc.rs`, `video.rs`, `geo.rs` | calls, video playback, location |
+| `emoji.rs` | emoji picker, custom emoji (MSC2545) |
 | `update.rs` | self-update |
 
 The UI thread renders plain snapshot structs; a tokio thread owns the SDK clients and pushes
@@ -93,7 +96,9 @@ snapshots and timeline diffs to it.
 
 ## Known gaps
 
-* Only PNG and JPEG images decode (no GIF or WebP).
+* Only PNG and JPEG images decode (no GIF or WebP); custom emoji in those formats show as the
+  server's still thumbnail.
+* The emoji picker has no skin tones or recents, and image packs cannot be edited.
 * Verification has no QR codes, and recovery cannot be set up from the app.
 * Calls have no screen sharing.
 * Thread lists show the first page only; no typing notifications in threads.

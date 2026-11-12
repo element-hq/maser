@@ -312,6 +312,10 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                 Cmd::Tile(member, w, h) => if let Some(c) = accounts.iter().find_map(|s| s.call.as_ref()) { c.set_tile(member, w, h); },
                 Cmd::Open(id) => { for s in &mut accounts { s.live = None; (s.thread, s.thread_of) = (None, None); if let Some(t) = s.typing.take() { t.abort(); } }
                     if let Some(s) = accounts.get_mut(cur) {
+                    // The custom emoji this account can use here.
+                    // ponytail: read as the room opens; packs changed (or another account taken up) while it is open show on the next open.
+                    let (packs, id2) = (s.emotes(&id).await, id.clone());
+                    ui.send(move |m| if m.selected.as_ref() == Some(&id2) { m.emotes = packs; });
                     // Who is typing, by name, for as long as the room is open (listening before the
                     // room is subscribed to, whose first response says who is typing now).
                     if let Some(room) = s.client.get_room(&id) {
@@ -617,6 +621,7 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                         ui.send(move |m| if m.selected.as_ref() == Some(&room) { m.power = Some(power); });
                     });
                 },
+                Cmd::Emote(uri) => if let Some(s) = accounts.get_mut(cur) { s.fetch_emote(uri); },
                 Cmd::Avatar(uri) => if let Some(s) = accounts.get_mut(cur) { s.fetch_avatar(Some(&uri)); },
                 // ponytail: 4096 cap keeps textures under GPU limits; tile if anyone posts a 10k panorama.
                 Cmd::Fetch(key, source) => if let Some(s) = accounts.get_mut(cur) { s.fetch_media(format!("f:{key}"), source, MediaFormat::File, (4096, 4096)); },
