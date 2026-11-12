@@ -15,6 +15,30 @@ pub(crate) struct Playing {
     muted: bool,
 }
 
+/// RGBA pixels (`w` by `h`) turned clockwise by quarter `turns`: the new size and the pixels.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn turned(w: usize, h: usize, rgba: Vec<u8>, turns: u8) -> ([usize; 2], Vec<u8>) {
+    if turns % 4 == 0 { return ([w, h], rgba); }
+    let (nw, nh) = if turns % 2 == 1 { (h, w) } else { (w, h) };
+    let mut out = Vec::with_capacity(rgba.len());
+    for y in 0..nh { for x in 0..nw {
+        let (sx, sy) = match turns % 4 { 1 => (y, h - 1 - x), 2 => (w - 1 - x, h - 1 - y), _ => (w - 1 - y, x) };
+        out.extend_from_slice(&rgba[(sy * w + sx) * 4..][..4]);
+    } }
+    ([nw, nh], out)
+}
+
+#[test]
+fn turned_quarter_turns() {
+    // 2x1: A B. Clockwise once: A over B; twice: B A; thrice: B over A.
+    let px = |v: &[u8]| v.iter().flat_map(|&p| [p; 4]).collect::<Vec<u8>>();
+    assert_eq!(turned(2, 1, px(&[1, 2]), 1), ([1, 2], px(&[1, 2])));
+    assert_eq!(turned(2, 1, px(&[1, 2]), 2), ([2, 1], px(&[2, 1])));
+    assert_eq!(turned(2, 1, px(&[1, 2]), 3), ([1, 2], px(&[2, 1])));
+    // 2x2: A B / C D, clockwise once: C A / D B.
+    assert_eq!(turned(2, 2, px(&[1, 2, 3, 4]), 1), ([2, 2], px(&[3, 1, 4, 2])));
+}
+
 #[cfg(all(target_os = "macos", not(feature = "ffmpeg")))]
 mod imp {
     use objc2::{Encode, Encoding, RefEncode, class, msg_send, msg_send_id, rc::{Allocated, Retained}, runtime::AnyObject};
@@ -25,6 +49,11 @@ mod imp {
     struct CMTime { value: i64, timescale: i32, flags: u32, epoch: i64 }
     unsafe impl Encode for CMTime { const ENCODING: Encoding = Encoding::Struct("?", &[i64::ENCODING, i32::ENCODING, u32::ENCODING, i64::ENCODING]); }
     unsafe impl RefEncode for CMTime { const ENCODING_REF: Encoding = Encoding::Pointer(&Self::ENCODING); }
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct CGAffineTransform { a: f64, b: f64, c: f64, d: f64, tx: f64, ty: f64 }
+    unsafe impl Encode for CGAffineTransform { const ENCODING: Encoding = Encoding::Struct("CGAffineTransform", &[f64::ENCODING; 6]); }
 
     /// `CVPixelBufferRef`'s pointee.
     #[repr(C)]
@@ -52,7 +81,8 @@ mod imp {
         fn CVPixelBufferRelease(b: *mut c_void);
     }
 
-    pub(crate) struct Player { player: Retained<AnyObject>, item: Retained<AnyObject>, output: Retained<AnyObject> }
+    pub(crate) struct Player { player: Retained<AnyObject>, item: Retained<AnyObject>, output: Retained<AnyObject>, /// Quarter turns clockwise the frames are stored short of upright (a phone's portrait video: one).
+        turns: u8 }
 
     impl Player {
         /// A paused player on a local file. Use from the UI thread only.
@@ -69,13 +99,18 @@ mod imp {
                 let output: Retained<AnyObject> = msg_send_id![alloc, initWithPixelBufferAttributes: &*attrs];
                 let _: () = msg_send![&*item, addOutput: &*output];
                 let player: Retained<AnyObject> = msg_send_id![class!(AVPlayer), playerWithPlayerItem: &*item];
-                Some(Player { player, item, output })
+                // How the track says its frames are to be turned (the output hands them over as stored).
+                let asset: Retained<AnyObject> = msg_send_id![&*item, asset];
+                let vide: Retained<AnyObject> = msg_send_id![class!(NSString), stringWithUTF8String: c"vide".as_ptr()];
+                let tracks: Retained<AnyObject> = msg_send_id![&*asset, tracksWithMediaType: &*vide];
+                let track: Option<Retained<AnyObject>> = msg_send_id![&*tracks, firstObject];
+                let turns = track.map_or(0, |t| { let m: CGAffineTransform = msg_send![&*t, preferredTransform]; match (m.a.round() as i8, m.b.round() as i8) { (0, 1) => 1, (-1, 0) => 2, (0, -1) => 3, _ => 0 } });
+                Some(Player { player, item, output, turns })
             }
         }
 
         /// The frame for now, if it is a new one.
-        // ponytail: frames come as stored, so a rotated phone video plays sideways; apply the
-        // track's preferredTransform if that turns up. One CPU copy per frame; fine to 1080p.
+        // ponytail: one CPU copy per frame (two for a turned one); fine to 1080p.
         pub(crate) fn frame(&self) -> Option<egui::ColorImage> {
             unsafe {
                 let t: CMTime = msg_send![&*self.output, itemTimeForHostTime: CACurrentMediaTime()];
@@ -94,7 +129,7 @@ mod imp {
                 }
                 CVPixelBufferUnlockBaseAddress(b, 1);
                 CVPixelBufferRelease(b);
-                (rgba.len() == w * h * 4 && w > 0).then(|| egui::ColorImage::from_rgba_unmultiplied([w, h], &rgba))
+                (rgba.len() == w * h * 4 && w > 0).then(|| { let (size, rgba) = super::turned(w, h, rgba, self.turns); egui::ColorImage::from_rgba_unmultiplied(size, &rgba) })
             }
         }
 
