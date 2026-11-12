@@ -116,6 +116,9 @@ fn pill(text: &str, url: &str) -> Option<Pill> {
 /// Brackets a pill's label in the composer's text (invisible): the draft holds the label,
 /// `Maser::draft_pills` the link it stands for.
 pub(crate) const PILL_MARK: char = '\u{2060}';
+/// A custom emoji in the composer: its image's side, and the size its shortcode is laid out at under it.
+pub(crate) const EMOTE: f32 = SPACE_5X;
+pub(crate) const HIDDEN: f32 = 1.0;
 
 /// Swap the Matrix links just pasted into a draft for their pills' labels. Returns each
 /// (marked label, link) and the byte where the last one ends (for the cursor).
@@ -177,7 +180,8 @@ pub(crate) fn paint_pill(painter: &egui::Painter, a: Rect, b: Rect, url: &str, l
 /// A draft as it is sent: its pills as Markdown links (pills again for whoever reads it).
 pub(crate) fn pill_expand(draft: &str, pills: &[(String, String)]) -> String {
     let mut out = draft.to_owned();
-    for (label, url) in pills { out = out.replace(label, &format!("[{}]({url})", label.trim_matches(PILL_MARK).replace(['[', ']'], ""))); }
+    // (A custom emoji's pill is its shortcode, which `emote_expand` makes the image.)
+    for (label, url) in pills.iter().filter(|p| !p.1.starts_with("mxc://")) { out = out.replace(label, &format!("[{}]({url})", label.trim_matches(PILL_MARK).replace(['[', ']'], ""))); }
     out.replace(PILL_MARK, "")
 }
 
@@ -209,6 +213,7 @@ fn pill_pastes() {
     // Not a Matrix link: left alone. A label edited apart: plain text.
     assert_eq!(pill_paste(&mut "see https://example.org".to_owned(), "https://example.org").1, None);
     assert_eq!(pill_expand("ask \u{2060}@bob:example.or now", &pills), "ask @bob:example.or now");
+    assert_eq!(pill_expand("so \u{2060}:blob:\u{2060}", &[("\u{2060}:blob:\u{2060}".to_owned(), "mxc://hs/blob".to_owned())]), "so :blob:");
 }
 
 #[test]

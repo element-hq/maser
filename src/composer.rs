@@ -121,7 +121,10 @@ impl Maser {
     }
 
     /// What a picked mention is in the text: its pill's label and a space; someone named first thing is addressed ("Neil: ").
+    /// What a picked mention or emoji puts in the text.
     fn mention_text(start: usize, (m, url): &(Member, String)) -> String {
+        // (A custom emoji is a pill too, shown as its image: `id` is that image.)
+        if m.id.starts_with("mxc://") { return format!("{PILL_MARK}{}{PILL_MARK} ", m.name); }
         if let Some(emoji) = url.strip_prefix("emoji:") { return format!("{emoji} "); }
         format!("{PILL_MARK}{}{PILL_MARK}{}", m.name, if start == 0 && url.contains("/#/@") { ": " } else { " " })
     }
@@ -132,7 +135,8 @@ impl Maser {
         let put = Self::mention_text(start, &(m.clone(), url.clone()));
         text.replace_range(start..cursor, &put);
         let at = text[..start + put.len()].chars().count();
-        if !url.starts_with("emoji:") { pills.push((label, url.clone())); }
+        let pill = (label, if m.id.starts_with("mxc://") { m.id.clone() } else { url.clone() });
+        if (m.id.starts_with("mxc://") || !url.starts_with("emoji:")) && !pills.contains(&pill) { pills.push(pill); }
         if let Some(mut s) = TextEdit::load_state(ctx, input) {
             s.cursor.set_char_range(Some(egui::text::CCursorRange::one(egui::text::CCursor::new(at))));
             s.store(ctx, input);
@@ -244,11 +248,17 @@ impl Maser {
             let mut job = LayoutJob::default();
             job.wrap.max_width = wrap;
             let mut rest = text.as_str();
-            while let Some((i, label)) = labels.iter().filter_map(|(l, _)| rest.find(l.as_str()).map(|i| (i, l))).min_by_key(|x| x.0) {
+            while let Some((i, label, url)) = labels.iter().filter_map(|(l, u)| rest.find(l.as_str()).map(|i| (i, l, u))).min_by_key(|x| x.0) {
                 job.append(&rest[..i], 0.0, fmt.clone());
+                rest = &rest[i + label.len()..];
+                // A custom emoji: room for its image, and its shortcode out of sight (too small to see, and clear).
+                if url.starts_with("mxc://") {
+                    job.append("", EMOTE, fmt.clone());
+                    job.append(label, 0.0, TextFormat { font_id: FontId::proportional(HIDDEN), color: Color32::TRANSPARENT, ..fmt.clone() });
+                    continue;
+                }
                 job.append("", PILL_LEAD, fmt.clone());
                 job.append(label, 0.0, fmt.clone());
-                rest = &rest[i + label.len()..];
                 // (Room for the pill's rounded end, and a gap before what follows: as the timeline's.)
                 job.append("", PILL_TAIL, fmt.clone());
             }
@@ -297,6 +307,12 @@ impl Maser {
             for (label, url) in pills.iter() {
                 for (i, _) in text.match_indices(label.as_str()) {
                     let (a, b) = (at(i), at(i + label.len()));
+                    if url.starts_with("mxc://") {
+                        let r = Rect::from_center_size(pos2(a.left() - EMOTE / 2.0, a.center().y), Vec2::splat(EMOTE));
+                        if out.text_clip_rect.intersects(r) { self.paint_emote(ui, r, url); }
+                        if hover.is_some_and(|p| r.contains(p)) { over = Some(label.trim_matches(PILL_MARK).to_owned()); }
+                        continue;
+                    }
                     paint_pill(&painter, a, b, url, label.trim_matches(PILL_MARK), &fmt);
                     if hover.is_some_and(|p| Rect::from_min_max(pos2(a.left() - PILL_LEAD, a.top()), b.right_bottom()).contains(p)) { over = Some(url.clone()); }
                 }
