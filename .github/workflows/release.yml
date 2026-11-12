@@ -46,7 +46,7 @@ jobs:
           prev=$(git -C maser describe --tags --abbrev=0 "$GITHUB_REF_NAME^" 2>/dev/null || true)
           if [ -n "$prev" ]; then range="$prev..$GITHUB_REF_NAME"; else range="-n30 $GITHUB_REF_NAME"; fi
           git -C maser log --format='- %s' $range > notes.md
-      - name: Publish (one commit: the newest build and the manifest the app polls)
+      - name: Publish (one commit, the newest build and the manifest the app polls)
         env:
           RELEASES_KEY: ${{ secrets.RELEASES_KEY }}
         run: |
