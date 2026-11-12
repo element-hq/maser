@@ -562,8 +562,9 @@ pub(crate) fn emoji_family() -> egui::FontFamily { egui::FontFamily::Name("emoji
 pub(crate) fn append(job: &mut LayoutJob, text: &str, f: &TextFormat) {
     const ZWJ: char = '\u{200D}';
     const VS16: char = '\u{FE0F}';
-    // A char that belongs with the one before it: a joiner, the selector, a skin tone.
-    let trails = |c: char| c == ZWJ || c == VS16 || ('\u{1F3FB}'..='\u{1F3FF}').contains(&c);
+    const KEYCAP: char = '\u{20E3}';
+    // A char that belongs with the one before it: a joiner, the selector, a skin tone, the keycap around a digit (9️⃣).
+    let trails = |c: char| c == ZWJ || c == VS16 || c == KEYCAP || ('\u{1F3FB}'..='\u{1F3FF}').contains(&c);
     let emoji = TextFormat { font_id: FontId::new(f.font_id.size, emoji_family()), ..f.clone() };
     let chars: Vec<(usize, char)> = text.char_indices().collect();
     let (mut plain_from, mut n) = (0, 0);
@@ -571,7 +572,7 @@ pub(crate) fn append(job: &mut LayoutJob, text: &str, f: &TextFormat) {
         // The cluster starting here: this char, what trails it, and whatever a ZWJ joins on.
         let mut m = n + 1;
         while m < chars.len() && (trails(chars[m].1) || chars[m - 1].1 == ZWJ) { m += 1; }
-        if chars[n..m].iter().any(|(_, c)| *c == ZWJ || *c == VS16) && !trails(chars[n].1) {
+        if chars[n..m].iter().any(|(_, c)| *c == ZWJ || *c == VS16 || *c == KEYCAP) && !trails(chars[n].1) {
             let (a, b) = (chars[n].0, chars.get(m).map_or(text.len(), |c| c.0));
             if a > plain_from { job.append(&text[plain_from..a], 0.0, f.clone()); }
             job.append(&text[a..b], 0.0, emoji.clone());
@@ -751,4 +752,12 @@ pub(crate) fn install_fonts(ctx: &egui::Context) {
     // colour emoji font (memory-mapped) for every cluster routed there.
     defs.families.insert(emoji_family(), Vec::new());
     ctx.set_fonts(defs);
+}
+
+#[test]
+fn keycap_is_one_emoji() {
+    let mut job = LayoutJob::default();
+    append(&mut job, "a9\u{FE0F}\u{20E3}b#\u{20E3}", &TextFormat::default());
+    let emoji: Vec<&str> = job.sections.iter().filter(|s| s.format.font_id.family == emoji_family()).map(|s| &job.text[s.byte_range.start.0..s.byte_range.end.0]).collect();
+    assert_eq!(emoji, ["9\u{FE0F}\u{20E3}", "#\u{20E3}"]);
 }
