@@ -86,7 +86,7 @@ impl Maser {
     }
 
     /// Who (@) or what room (#) a mention being typed could be: (as a member row, its link),
-    /// best matches first. Rooms match on their name or alias.
+    /// best matches first, people by who spoke last. Rooms match on their name or alias.
     fn candidates(&mut self, sigil: char, q: &str) -> Vec<(Member, String)> {
         let hit = |a: &str| a.to_lowercase().contains(q);
         let mut out: Vec<(Member, String)> = if sigil == '@' {
@@ -100,7 +100,9 @@ impl Maser {
             }).collect()
         };
         // ponytail: a linear scan a frame while the list is up; index it if rooms of 10k members drag.
-        out.sort_by_key(|(m, _)| !(m.name.to_lowercase().starts_with(q) || m.id.trim_start_matches(['@', '#', '!']).to_lowercase().starts_with(q)));
+        // Within that, whoever spoke last in the timeline we have (others than me) comes first.
+        let spoke: HashMap<&str, usize> = self.items.iter().rev().enumerate().filter(|(_, i)| !i.own).map(|(n, i)| (i.sender_id.as_str(), n)).rev().collect();
+        out.sort_by_key(|(m, _)| (!(m.name.to_lowercase().starts_with(q) || m.id.trim_start_matches(['@', '#', '!']).to_lowercase().starts_with(q)), spoke.get(m.id.as_str()).copied().unwrap_or(usize::MAX)));
         out.truncate(8);
         // Members are known by id until a row shows them: these rows do.
         for (m, _) in out.iter().filter(|(m, _)| !m.resolved) {
