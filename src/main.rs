@@ -59,7 +59,7 @@ use url::Url;
 use matrix_sdk_ui::{
     eyeball_im::{Vector, VectorDiff},
     sync_service::SyncService,
-    timeline::{RoomExt, Timeline, TimelineDetails, TimelineEventItemId, TimelineFocus, TimelineItem},
+    timeline::{EventSendState, RoomExt, Timeline, TimelineDetails, TimelineEventItemId, TimelineFocus, TimelineItem},
 };
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
@@ -321,6 +321,8 @@ struct Item {
     ts: u64,
     own: bool,
     local: bool,
+    /// An attachment of ours not sent yet: how much of it is uploaded (0 to 1).
+    upload: Option<f32>,
     /// Has been edited: shows the "(edited)" link to its history.
     edited: bool,
     /// A text message of ours the composer can edit.
@@ -714,6 +716,9 @@ struct Maser {
     pad: f32,
     /// Smoke hook: scroll the timeline by this many logical px this frame.
     inject_scroll: Option<f32>,
+    /// Media being downloaded, by `Media::key`: how much of it is here (0 to 1).
+    // ponytail: one figure per attachment; its thumbnail and original arriving together share (and end) it.
+    downloads: HashMap<String, f32>,
     /// Full-screen media viewer: cache key of the original (thumbnail shows until it lands).
     lightbox: Option<Lightbox>,
     /// A file about to be sent, and the caption being typed for it.

@@ -36,6 +36,14 @@ pub(crate) fn human_size(bytes: u64) -> String {
     }
 }
 
+/// A 2 px bar along the bottom of `rect` for something `frac` (0 to 1) done. `radius`: a card's
+/// rounded corners (the bar sits within its 1 px border and follows them); 0 for an image.
+pub(crate) fn progress(ui: &egui::Ui, rect: Rect, radius: f32, frac: f32) {
+    let rect = if radius > 0.0 { rect.shrink(1.0) } else { rect };
+    let done = Rect::from_min_max(pos2(rect.left(), rect.bottom() - 2.0), pos2(rect.left() + rect.width() * frac.clamp(0.0, 1.0), rect.bottom()));
+    ui.painter().with_clip_rect(done.intersect(ui.clip_rect())).rect_filled(rect, (radius - 1.0).max(0.0), c(ACCENT));
+}
+
 /// Image info plus a JPEG thumbnail and blurhash for an outgoing image; None if it isn't a decodable image.
 pub(crate) fn thumbnail(path: &std::path::Path) -> Option<(matrix_sdk::attachment::BaseImageInfo, matrix_sdk::attachment::Thumbnail)> {
     use matrix_sdk::attachment::{BaseImageInfo, Thumbnail};
@@ -209,7 +217,8 @@ impl Maser {
     }
 
     /// Thumbnail (or blurhash, or grey) fitted into 800x600 and the column; click opens the viewer.
-    pub(crate) fn media(&mut self, ui: &mut egui::Ui, m: &Media) {
+    /// Returns where it was drawn.
+    pub(crate) fn media(&mut self, ui: &mut egui::Ui, m: &Media) -> Rect {
         let (w, h) = if m.w > 0 && m.h > 0 { (m.w as f32, m.h as f32) } else { (800.0, 600.0) };
         let s = (800.0 / w).min(600.0 / h).min(ui.available_width() / w).min(1.0);
         let (rect, resp) = ui.allocate_exact_size(Vec2::new(w * s, h * s), Sense::click());
@@ -232,7 +241,8 @@ impl Maser {
         }
         let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
         // The video playing here takes over its thumbnail (and its clicks).
-        if m.video && self.video.as_ref().is_some_and(|v| v.key == m.key) { return self.video_view(ui, rect, &resp); }
+        if let Some(&p) = self.downloads.get(&m.key) { progress(ui, rect, 0.0, p); }
+        if m.video && self.video.as_ref().is_some_and(|v| v.key == m.key) { self.video_view(ui, rect, &resp); return rect; }
         // (Its play button shows while pointed at; the real controls need the video, which is not fetched for a hover.)
         if m.video && ui.rect_contains_pointer(rect) {
             let play = self.icon(ui.ctx(), "play");
@@ -242,11 +252,13 @@ impl Maser {
         if resp.clicked() {
             if m.video { self.play_video(m, false); } else { self.open_lightbox(&m.key, m.source.clone(), (m.w, m.h)); }
         }
+        rect
     }
 
     /// A file (or audio) attachment: icon, name, type and size, and a download button. Clicking
     /// the card itself opens the file with the OS.
-    pub(crate) fn file_card(&mut self, ui: &mut egui::Ui, m: &Media) {
+    /// Returns where it was drawn.
+    pub(crate) fn file_card(&mut self, ui: &mut egui::Ui, m: &Media) -> Rect {
         let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width().min(360.0), 56.0), Sense::click());
         ui.painter().rect(rect, 8.0, c(if resp.hovered() { SELECTED } else { BG_SUBTLE }), Stroke::new(1.0, c(BORDER)), egui::StrokeKind::Inside);
         let icon = self.icon(ui.ctx(), "document");
@@ -265,6 +277,8 @@ impl Maser {
         let mut right = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_center_size(pos2(rect.right() - 26.0, rect.center().y), Vec2::splat(32.0))));
         if self.icon_button(&mut right, "download").on_hover_text("Download").clicked() { self.download(m); }
         else if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() { self.send(Cmd::OpenExternal(m.source.clone(), m.name.clone())); }
+        if let Some(&p) = self.downloads.get(&m.key) { progress(ui, rect, 8.0, p); }
+        rect
     }
 
     /// A fixed, non-interactive map around the point with a marker and a live/ended badge; click
@@ -329,6 +343,7 @@ impl Maser {
                 let s = (inner.width() / size.x).min(inner.height() / size.y).min(1.0); // never beyond natural size (one image pixel per point, as browsers do)
                 let r = egui::Rect::from_center_size(inner.center(), size * s);
                 ui.painter().image(t, r, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::WHITE);
+                if let Lightbox::Image(key, ..) = &lb && let Some(&p) = self.downloads.get(key) { progress(ui, r, 0.0, p); }
             }
             if let Some(l) = &loc {
                 let pos = walkers::lat_lon(l.lat, l.lon);

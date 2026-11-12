@@ -260,7 +260,17 @@ impl Maser {
                         }
                         match (media, loc) {
                             (Some(m), _) => {
-                                if m.file { self.file_card(ui, m); } else { self.media(ui, m); }
+                                // One of ours still uploading: narrower by the room its cancel button takes beside it.
+                                let at = ui.scope(|ui| {
+                                    if i.upload.is_some() { ui.set_max_width(ui.available_width() - 40.0); }
+                                    if m.file { self.file_card(ui, m) } else { self.media(ui, m) }
+                                }).inner;
+                                if let Some(p) = i.upload {
+                                    progress(ui, at, if m.file { 8.0 } else { 0.0 }, p);
+                                    // Cancelling drops the local echo, and with it the upload (or what is left to send).
+                                    let mut side = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_center_size(pos2(at.right() + 24.0, at.center().y), Vec2::splat(32.0))));
+                                    if self.icon_button(&mut side, "close").on_hover_text("Cancel upload").clicked() && let Some(room) = self.selected.clone() { self.send(Cmd::Redact(room, i.id.clone())); }
+                                }
                                 if let Some(cap) = &m.caption { ui.add_space(4.0); Text::plain(cap, BODY, colour).leading(LINE).show(ui, false, Sense::hover()); }
                             }
                             (None, Some(l)) => {

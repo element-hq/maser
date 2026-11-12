@@ -206,7 +206,7 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                 Cmd::Files(room) => if let Some(s) = accounts.get(cur) && let Some(r) = s.client.get_room(&room) {
                     let (ui, tx) = (ui.clone(), s.avatar_tx.clone());
                     tokio::spawn(async move {
-                        let files = crate::sdk::list_files(r, tx).await;
+                        let files = crate::sdk::list_files(r, ui.clone(), tx).await;
                         ui.send(move |m| if m.selected.as_ref() == Some(&room) { m.files = Some(files); });
                     });
                 }
@@ -477,9 +477,9 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                     match r.matrix_event_permalink(ev).await { Ok(uri) => ui.ctx.copy_text(uri.to_string()), Err(e) => eprintln!("maser: link: {e}") }
                 }
                 Cmd::Save(source, path) => if let Some(s) = accounts.get(cur) {
-                    let media = s.client.media();
+                    let (media, ui) = (s.client.media(), ui.clone());
                     tokio::spawn(async move {
-                        match media.get_media_content(&MediaRequestParameters { source, format: MediaFormat::File }, true).await {
+                        match download(&media, &ui, &media_key(&source), source, MediaFormat::File).await {
                             Ok(bytes) => if let Err(e) = std::fs::write(&path, bytes) { eprintln!("maser: save {}: {e}", path.display()); },
                             Err(e) => eprintln!("maser: download: {e}"),
                         }
@@ -639,7 +639,7 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                         let name: String = format!("{:x}-{name}", key.bytes().fold(0u64, |h, b| h.wrapping_mul(31).wrapping_add(b.into()))).chars().filter(|c| !matches!(c, '/' | '\\')).collect();
                         let path = std::env::temp_dir().join("maser").join(name);
                         if !path.exists() {
-                            let Ok(bytes) = media.get_media_content(&MediaRequestParameters { source, format: MediaFormat::File }, true).await else { return ui.send(|m| m.video = None) };
+                            let Ok(bytes) = download(&media, &ui, &key, source, MediaFormat::File).await else { return ui.send(|m| m.video = None) };
                             let _ = std::fs::create_dir_all(path.parent().unwrap());
                             if std::fs::write(&path, bytes).is_err() { return ui.send(|m| m.video = None); }
                         }
@@ -647,9 +647,9 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                     });
                 },
                 Cmd::OpenExternal(source, name) => if let Some(s) = accounts.get(cur) {
-                    let media = s.client.media();
+                    let (media, ui) = (s.client.media(), ui.clone());
                     tokio::spawn(async move {
-                        let Ok(bytes) = media.get_media_content(&MediaRequestParameters { source, format: MediaFormat::File }, true).await else { return };
+                        let Ok(bytes) = download(&media, &ui, &media_key(&source), source, MediaFormat::File).await else { return };
                         let name: String = name.chars().filter(|c| !matches!(c, '/' | '\\')).collect();
                         let path = std::env::temp_dir().join("maser").join(name);
                         let _ = std::fs::create_dir_all(path.parent().unwrap());

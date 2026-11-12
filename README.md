@@ -230,7 +230,7 @@ media goes through the SDK's sqlite media store, so avatars, thumbnails and
 originals come back offline and are fetched once (default SDK retention policy).
 `MASER_SHOTS=n` with `--screenshot` writes a series 100 ms apart; the input hook
 also takes `right:<w>` (right panel width, as a separator drag would set it),
-`size:<w>,<h>` (window inner size) and `open:<room name prefix>` (as a room list click), `say:<text, _ for spaces>` (sends in the open room), `attach:<path>` (opens the upload preview) and `upload` (sends it), `loc:<lat>,<lon>` and `pick` (the location picker). `MASER_TRACE=1` also prints every timeline diff batch and the resulting item ids (`diffs:` / `items:`, local echoes prefixed `L:`). Cmd/Ctrl-K opens a room
+`size:<w>,<h>` (window inner size) and `open:<room name prefix>` (as a room list click), `say:<text, _ for spaces>` (sends in the open room), `attach:<path>` (opens the upload preview) and `upload` (sends it), `unsend` (cancels the newest upload under way) and `save:<path>` (downloads the newest attachment there), `loc:<lat>,<lon>` and `pick` (the location picker). `MASER_TRACE=1` also prints every timeline diff batch and the resulting item ids (`diffs:` / `items:`, local echoes prefixed `L:`). Cmd/Ctrl-K opens a room
 switcher (name and canonical alias, arrows/Enter/Esc, all hits in a scrolling list;
 `MASER_SWITCHER=<query>` pre-opens it and `MASER_KEYS="down enter"` injects input for
 smoke tests: keys, `wait:<frames>`, `wheel:<px>`).
