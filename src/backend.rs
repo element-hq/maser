@@ -147,6 +147,7 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
         set(&ui, |m, s| { m.status = s; m.restoring = false; }, format!("Restore failed: {e}"));
     }
 
+    update::watch(ui.clone());
     // The timeline is live (Timeline::subscribe diffs); the room list is a 1 s poll + diff.
     let mut tick = tokio::time::interval(Duration::from_secs(1));
     let (mut ticks, mut last_spaces) = (0u32, Vec::<Space>::new());
@@ -376,6 +377,7 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                 Cmd::Edit(room, item, body) => if let Some(s) = accounts.get_mut(cur) && let Some(tl) = s.timeline(&room).await {
                     if let Err(e) = tl.edit(&item_id(&item), matrix_sdk::room::edit::EditedContent::RoomMessage(text_content(&body).into())).await { eprintln!("maser: edit: {e}"); }
                 }
+                Cmd::Update(u) => { let ui = ui.clone(); tokio::spawn(async move { if let Err(e) = update::apply(u, ui.clone()).await { ui.send(move |m| if let Some(u) = &mut m.update { u.state = Some(Err(e)); }); } }); }
                 Cmd::Redact(room, item) => if let Some(s) = accounts.get_mut(cur) && let Some(tl) = s.timeline(&room).await {
                     if let Err(e) = tl.redact(&item_id(&item), None).await { eprintln!("maser: remove: {e}"); }
                 }

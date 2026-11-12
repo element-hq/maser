@@ -35,6 +35,8 @@ futures-util = { version = "0.3", default-features = false }
 # Slippy maps for m.location and live shares. Defaults off: they pull aws-lc-rs; our reqwest/rustls
 # (ring) are shared with the SDK. Vector tiles/pmtiles stay off.
 walkers = { version = "0.65", default-features = false }
+# Release signatures (update.rs); already in the tree via the SDK's crypto.
+ed25519-dalek = { version = "3", default-features = false }
 tracing = { version = "0.1", features = ["release_max_level_off"] }
 
 # MatrixRTC calling. Signalling: matrix-rust-rtc (../matrix-rust-rtc, local commits: no LiveKit
