@@ -20,11 +20,11 @@ impl Maser {
             .show(|ui| {
                 ui.horizontal(|ui| {
                     for key in crate::emoji::quick(&self.recent, QUICK_REACTIONS.len()) {
-                        let picked = if key.starts_with("mxc://") { self.emoji_cell(ui, &key, 26.0) } else { ui.button(Text::plain(&key, 18.0, ui.visuals().text_color()).job).clicked() };
+                        let picked = if key.starts_with("mxc://") { self.emoji_cell(ui, &key, 26.0) } else { ui.button(Text::plain(&key, FONT_SIZE_HEADING_SM, ui.visuals().text_color()).job).clicked() };
                         if picked { self.used_emoji(&key); self.send(Cmd::React(room.clone(), id.clone(), key)); }
                     }
                     // Any other: the picker, where this menu was.
-                    if ui.button(RichText::new("…").size(18.0)).on_hover_text("More emoji").clicked() { self.emoji = Some((Some(id.clone()), pos)); }
+                    if ui.button(RichText::new("…").size(FONT_SIZE_HEADING_SM)).on_hover_text("More emoji").clicked() { self.emoji = Some((Some(id.clone()), pos)); }
                 });
                 ui.separator();
                 if ui.button("Reply").clicked() { self.start_reply(&i); }
@@ -52,12 +52,12 @@ impl Maser {
         let mut close = false;
         let resp = egui::Modal::new(egui::Id::unique("source")).show(ctx, |ui| {
             ui.set_width(560.0);
-            ui.label(bold("Event source").size(18.0));
-            ui.label(RichText::new(&id).size(12.0).color(c(TEXT_SECONDARY)));
+            ui.label(bold("Event source").size(FONT_SIZE_HEADING_SM));
+            ui.label(RichText::new(&id).size(FONT_SIZE_BODY_SM).color(c(TEXT_SECONDARY)));
             ui.add_space(SPACE_2X);
             match &json {
                 None => { ui.spinner(); }
-                Some(j) => { egui::ScrollArea::vertical().max_height(420.0).auto_shrink([false, true]).show(ui, |ui| ui.add(Label::new(RichText::new(j).monospace().size(12.0)).wrap())); }
+                Some(j) => { egui::ScrollArea::vertical().max_height(420.0).auto_shrink([false, true]).show(ui, |ui| ui.add(Label::new(RichText::new(j).monospace().size(FONT_SIZE_BODY_SM)).wrap())); }
             }
             ui.add_space(SPACE_2X);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -80,7 +80,7 @@ impl Maser {
         let (mut close, mut pack) = (false, false);
         let resp = egui::Modal::new(egui::Id::unique("settings")).show(ctx, |ui| {
             ui.set_width(380.0);
-            ui.label(bold("Settings").size(16.0));
+            ui.label(bold("Settings").size(FONT_SIZE_HEADING_SM));
             ui.add_space(SPACE_3X);
             ui.label(RichText::new("Theme").color(c(TEXT_SECONDARY)));
             let mut light = self.layout.light;
@@ -132,7 +132,7 @@ impl Maser {
         let mut choice = None;
         let resp = egui::Modal::new(egui::Id::unique("remove")).show(ctx, |ui| {
             ui.set_width(300.0);
-            ui.label(bold("Remove this message?").size(16.0));
+            ui.label(bold("Remove this message?").size(FONT_SIZE_HEADING_SM));
             ui.add_space(SPACE_1X);
             ui.label(RichText::new("It is removed for everyone, and this cannot be undone.").color(c(TEXT_SECONDARY)));
             ui.add_space(SPACE_3X);
@@ -155,7 +155,7 @@ impl Maser {
         let mut choice = None;
         let resp = egui::Modal::new(egui::Id::unique("moderate")).show(ctx, |ui| {
             ui.set_width(340.0);
-            ui.label(bold(format!("{} {user}?", if ban { "Ban" } else { "Remove" })).size(16.0));
+            ui.label(bold(format!("{} {user}?", if ban { "Ban" } else { "Remove" })).size(FONT_SIZE_HEADING_SM));
             ui.add_space(SPACE_1X);
             ui.label(RichText::new(if ban { "They are removed from the room and cannot come back until unbanned." } else { "They are removed from the room, and can rejoin if it lets them." }).color(c(TEXT_SECONDARY)));
             ui.add_space(SPACE_2X);
@@ -176,14 +176,14 @@ impl Maser {
         let Some((_, versions)) = self.history.clone() else { return };
         let resp = egui::Modal::new(egui::Id::unique("history")).show(ctx, |ui| {
             ui.set_width(460.0);
-            ui.label(bold("Message edits").size(18.0));
+            ui.label(bold("Message edits").size(FONT_SIZE_HEADING_SM));
             ui.add_space(SPACE_3X);
             match &versions {
                 None => { ui.spinner(); }
                 Some(v) if v.len() < 2 => { ui.label(RichText::new("No earlier versions were found.").color(c(TEXT_SECONDARY))); }
                 Some(v) => { egui::ScrollArea::vertical().max_height(420.0).show(ui, |ui| for n in (0..v.len()).rev() {
                     let (ts, body) = &v[n];
-                    ui.label(RichText::new(format!("{} · {} {}", if n == 0 { "Original" } else { "Edited" }, day_of(*ts).1, clock(*ts))).size(12.0).color(c(TEXT_SECONDARY)));
+                    ui.label(RichText::new(format!("{} · {} {}", if n == 0 { "Original" } else { "Edited" }, day_of(*ts).1, clock(*ts))).size(FONT_SIZE_BODY_SM).color(c(TEXT_SECONDARY)));
                     let mut job = if n == 0 { Text::plain(body, BODY, c(TEXT_PRIMARY)).job } else { diff_job(&v[n - 1].1, body, BODY) };
                     job.wrap.max_width = ui.available_width();
                     ui.label(job);

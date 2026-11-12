@@ -204,7 +204,7 @@ impl Maser {
         let top = (ctx.content_rect().height() * 0.15).max(24.0);
         let resp = egui::Modal::new(id).area(egui::Modal::default_area(id).anchor(egui::Align2::CENTER_TOP, Vec2::new(0.0, top))).show(ctx, |ui| {
             ui.set_width(420.0);
-            ui.label(bold(title).size(18.0));
+            ui.label(bold(title).size(FONT_SIZE_HEADING_SM));
             ui.add_space(SPACE_2X);
             match &mut d {
                 Dialog::Dm(p) | Dialog::Invite(_, p) => self.picker(ui, p, true),
@@ -214,7 +214,7 @@ impl Maser {
                     ui.radio_value(&mut f.public, false, "Private: by invitation only, encrypted");
                     ui.radio_value(&mut f.public, true, "Public: anyone can find and join it");
                     ui.add_space(SPACE_2X);
-                    ui.label(RichText::new("Invite people").size(12.0).color(c(TEXT_SECONDARY)));
+                    ui.label(RichText::new("Invite people").size(FONT_SIZE_BODY_SM).color(c(TEXT_SECONDARY)));
                     self.picker(ui, p, false);
                 }
                 Dialog::Settings(room, f) => {
@@ -228,7 +228,7 @@ impl Maser {
                     ui.add_space(SPACE_2X);
                     if ui.button("Custom emoji…").on_hover_text("This room's image pack").clicked() { pack = Some(room.clone()); }
                     ui.add_space(SPACE_2X);
-                    ui.add(Label::new(RichText::new(room.as_str()).monospace().size(11.0).color(c(TEXT_SECONDARY))).wrap().selectable(true));
+                    ui.add(Label::new(RichText::new(room.as_str()).monospace().size(FONT_SIZE_BODY_XS).color(c(TEXT_SECONDARY))).wrap().selectable(true));
                 }
                 Dialog::Directory(q, found) => {
                     let edit = ui.add(TextEdit::singleline(q).margin(FIELD).hint_text("Search public rooms").desired_width(f32::INFINITY));
@@ -354,8 +354,8 @@ impl Maser {
                 ui.set_min_width(ui.available_width());
                 self.avatar(ui, avatar, id, name, 32.0);
                 ui.vertical(|ui| {
-                    ui.add(Label::new(RichText::new(name).size(14.0)).truncate().selectable(false));
-                    ui.add(Label::new(RichText::new(detail).size(11.0).color(c(TEXT_SECONDARY))).truncate().selectable(false));
+                    ui.add(Label::new(RichText::new(name).size(FONT_SIZE_BODY_SM)).truncate().selectable(false));
+                    ui.add(Label::new(RichText::new(detail).size(FONT_SIZE_BODY_XS).color(c(TEXT_SECONDARY))).truncate().selectable(false));
                 });
             });
         }).response;

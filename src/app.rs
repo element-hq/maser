@@ -598,7 +598,7 @@ impl eframe::App for Maser {
                 let zones = if self.panel == Panel::Thread { vec![(all.with_max_x(edge), "Drop to send to the room"), (all.with_min_x(edge), "Drop to send in the thread")] } else { vec![(all, "Drop to send to the room")] };
                 for (zone, label) in zones {
                     p.rect_stroke(zone.shrink(SPACE_0_5X), 6.0, Stroke::new(3.0, c(ACCENT)), egui::StrokeKind::Inside);
-                    let text = p.layout_no_wrap(label.to_owned(), FontId::proportional(14.0), Color32::WHITE);
+                    let text = p.layout_no_wrap(label.to_owned(), FontId::proportional(FONT_SIZE_BODY_SM), Color32::WHITE);
                     let pill = Rect::from_center_size(zone.center(), text.size() + Vec2::new(SPACE_6X, SPACE_3X));
                     p.rect_filled(pill, pill.height() / 2.0, c(ACCENT));
                     p.galley(pill.center() - text.size() / 2.0, text, Color32::PLACEHOLDER);

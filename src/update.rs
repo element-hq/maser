@@ -133,7 +133,7 @@ impl Maser {
         let (mut go, mut later, mut cancel) = (false, false, false);
         let resp = egui::Modal::new(egui::Id::unique("update")).show(ctx, |ui| {
             ui.set_width(440.0);
-            ui.label(bold(format!("maser {} is available", u.version)).size(16.0));
+            ui.label(bold(format!("maser {} is available", u.version)).size(FONT_SIZE_HEADING_SM));
             ui.label(RichText::new(format!("You have {VERSION}.")).color(c(TEXT_SECONDARY)));
             ui.add_space(SPACE_2X);
             if ui.link("Release notes on GitHub").on_hover_text("What changed (for those with access to the repository)").clicked() { open_external(&u.notes_url); }

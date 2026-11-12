@@ -39,7 +39,7 @@ impl Maser {
         let resp = egui::Modal::new(egui::Id::unique("add account")).show(ctx, |ui| {
             ui.set_width(320.0);
             ui.vertical_centered(|ui| {
-                ui.label(bold("Add another account").size(18.0));
+                ui.label(bold("Add another account").size(FONT_SIZE_HEADING_SM));
                 ui.add_space(SPACE_3X);
                 self.login_form(ui);
                 if ui.button("Cancel").clicked() { self.adding = false; }
@@ -53,7 +53,7 @@ impl Maser {
         let Some(user) = self.logging_out.clone() else { return };
         let resp = egui::Modal::new(egui::Id::unique("log out")).show(ctx, |ui| {
             ui.set_width(360.0);
-            ui.label(bold("Log out?").size(18.0));
+            ui.label(bold("Log out?").size(FONT_SIZE_HEADING_SM));
             ui.add_space(SPACE_2X);
             ui.label(format!("{user} will be logged out of maser on this device."));
             ui.label(RichText::new("Its encryption keys here are deleted: without a verified session elsewhere or your recovery key, its encrypted messages cannot be read again.").color(c(TEXT_SECONDARY)));
