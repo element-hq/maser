@@ -20,6 +20,9 @@ pub(crate) async fn build_client(hs: &str, dir: &std::path::Path) -> anyhow_lite
         .search_index_store(matrix_sdk::search_index::SearchIndexStoreKind::UnencryptedDirectory(dir.join("search")))
         // Threads are timelines of their own: replies stay out of the room's, and are read apart.
         .with_threading_support(matrix_sdk::ThreadingSupport::Enabled { with_subscriptions: false })
+        // Unread counts are counted from our read receipt's event: a room that synced with a gap (only its latest
+        // event) is paged back to it in the background, or its badge would count only what the sync happened to carry.
+        .with_enable_automatic_back_pagination(true)
         // Default is Manual: UTDs would never ask the key backup. Fetch a key per failed decryption.
         .with_encryption_settings(matrix_sdk::encryption::EncryptionSettings {
             backup_download_strategy: matrix_sdk::encryption::BackupDownloadStrategy::AfterDecryptionFailure,
