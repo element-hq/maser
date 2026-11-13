@@ -1927,14 +1927,23 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                     // once.
                     let mut rooms: Vec<RoomSummary> = vec![];
                     let mut at: HashMap<OwnedRoomId, usize> = HashMap::new();
+                    // (How long naming senders, listing rooms and their threads took, for the
+                    // log.)
+                    let mut parts = [Duration::ZERO; 3];
                     for (n, s) in accounts
                         .iter_mut()
                         .enumerate()
                         .filter(|(_, s)| !off.iter().any(|u| is(s, u)))
                     {
+                        let t0 = std::time::Instant::now();
                         s.name_senders().await;
+                        let t1 = std::time::Instant::now();
                         let mut list = s.rooms();
+                        let t2 = std::time::Instant::now();
                         s.threads(&mut list).await;
+                        for (n, d) in [t1 - t0, t2 - t1, t2.elapsed()].into_iter().enumerate() {
+                            parts[n] += d;
+                        }
                         for r in list {
                             match at.get(&r.id) {
                                 Some(&i) => {
@@ -1975,6 +1984,15 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                         ui.send(move |m| {
                             m.set_rooms(rooms);
                         });
+                    }
+                    if began.elapsed() > SLOW {
+                        let [names, list, threads] = parts.map(|d| d.as_millis());
+                        note(&format!(
+                            "slow: tick so far {} ms: names {names}, rooms {list}, threads \
+                             {threads}, of {} rooms",
+                            began.elapsed().as_millis(),
+                            last_rooms.len()
+                        ));
                     }
                     // ponytail: spaces re-read from the store every 5 s; follow their state events
                     // if that lags or costs.
@@ -2022,6 +2040,11 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                 "slow: {what} took {} ms",
                 began.elapsed().as_millis()
             ));
+        }
+        // (A tick that overran is not followed at once by those it missed: the next is a second
+        // from its end, the loop free for the rest in between.)
+        if what == "tick" {
+            tick.reset();
         }
     }
 }
