@@ -1378,7 +1378,28 @@ impl Sdk {
                     },
                     edited: e.content().as_message().is_some_and(|m| m.is_edited()),
                     fresh: std::mem::take(&mut fresh),
-                    thread: e.content().thread_summary().map(|s| s.num_replies),
+                    thread: e.content().thread_summary().map(|s| {
+                        let latest = match &s.latest_event {
+                            TimelineDetails::Ready(l) => l.content.as_message().map(|m| {
+                                let p = match &l.sender_profile {
+                                    TimelineDetails::Ready(p) => Some(p),
+                                    _ => None,
+                                };
+                                Said {
+                                    id: l.sender.to_string(),
+                                    who: p
+                                        .and_then(|p| p.display_name.clone())
+                                        .unwrap_or_else(|| l.sender.localpart().to_owned()),
+                                    avatar: p.and_then(|p| p.avatar_url.clone()),
+                                    body: clip(strip_reply_fallback(m.body()).trim(), 200)
+                                        .replace('\n', " "),
+                                    ts: l.timestamp.0.into(),
+                                }
+                            }),
+                            _ => None,
+                        };
+                        (s.num_replies, latest)
+                    }),
                     // ponytail: receipts on events we do not show (unknown kinds) are not shown
                     // either.
                     receipts: {

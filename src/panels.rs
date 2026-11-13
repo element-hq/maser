@@ -566,15 +566,20 @@ impl Maser {
                                             |ui| {
                                                 self.said(ui, &t.first, None);
                                                 if let Some(l) = &t.latest {
-                                                    if t.replies > 1 {
-                                                        ui.horizontal(|ui| {
-                                                            ui.add_space(AVATAR + SPACE_2X);
-                                                            ui.label(
-                                                                RichText::new("…")
-                                                                    .color(c(TEXT_SECONDARY)),
-                                                            );
-                                                        });
-                                                    }
+                                                    // How many replies, between the root and
+                                                    // the newest of them.
+                                                    let n = match t.replies {
+                                                        1 => "1 reply".to_owned(),
+                                                        n => format!("{n} replies"),
+                                                    };
+                                                    ui.horizontal(|ui| {
+                                                        ui.add_space(AVATAR + SPACE_2X);
+                                                        ui.label(
+                                                            RichText::new(n)
+                                                                .size(FONT_SIZE_BODY_XS)
+                                                                .color(c(TEXT_SECONDARY)),
+                                                        );
+                                                    });
                                                     ui.add_space(SPACE_1X);
                                                     self.said(ui, l, Some(t));
                                                 }

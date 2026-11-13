@@ -456,8 +456,8 @@ struct Item {
     /// Who else has read up to here, most recent first.
     /// Who has read up to here (bar us) and when, the latest first.
     receipts: Vec<(String, u64)>,
-    /// The root of a thread: how many replies it has.
-    thread: Option<u32>,
+    /// The root of a thread: how many replies it has, and the newest of them (once known).
+    thread: Option<(u32, Option<Said>)>,
 }
 
 impl Item {
