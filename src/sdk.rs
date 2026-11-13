@@ -1011,7 +1011,23 @@ impl Sdk {
                         }),
                     _ => None,
                 };
+                // (A reaction with a custom emoji: its image, after "who reacted ".)
+                let emoji = match &latest {
+                    LatestEventValue::Remote(ev) => content(ev).and_then(|c| {
+                        let key = c.get("m.relates_to")?.get("key")?.as_str()?;
+                        let who = preview.as_ref()?.split_once(" reacted ")?.0;
+                        key.starts_with("mxc://").then(|| {
+                            let src = key.replace('"', "");
+                            (
+                                format!("{who} reacted "),
+                                format!("<img data-mx-emoticon src=\"{src}\">"),
+                            )
+                        })
+                    }),
+                    _ => None,
+                };
                 let rich = match &latest {
+                    _ if emoji.is_some() => emoji,
                     LatestEventValue::Remote(ev) => content(ev)
                         .filter(|c| {
                             c.get("format").and_then(|f| f.as_str())
@@ -1209,6 +1225,11 @@ impl Sdk {
                 }
                 if let (Some(p), Some(b)) = (&mut r.preview, known.filter(|b| !b.is_empty())) {
                     *p = format!("{p} to {b}");
+                    // (After a custom emoji's image too.)
+                    if let Some((_, html)) = &mut r.rich {
+                        let b = b.replace('&', "&amp;").replace('<', "&lt;");
+                        *html = format!("{html} to {b}");
+                    }
                 }
             }
             // ponytail: only rooms active in the last day or unread are asked, and only for their
