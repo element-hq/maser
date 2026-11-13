@@ -453,21 +453,29 @@ impl Maser {
             } else if !self.panel_back && !matches!(was, Panel::None | Panel::Thread) {
                 self.panel_stack.push(was);
             }
-            // However the member list was reached (Back, in a room whose members were never asked
-            // for), it is loaded; and read again when membership has changed. Not every frame:
-            // a list that stays empty, or a flood of changes, would swamp the SDK's loop.
-            if self.panel == Panel::Members
-                && (self.members.is_empty() || self.members_stale)
-                && let Some(room) = self.selected.clone()
-            {
-                let wait = self.members_asked + MEMBERS_EVERY - t();
-                if wait <= 0.0 {
-                    (self.members_stale, self.members_asked) = (false, t());
-                    self.send(Cmd::Members(room));
-                } else if self.members_stale {
-                    ui.ctx()
-                        .request_repaint_after(Duration::from_secs_f64(wait));
-                }
+        }
+        // However the member list was reached (Back, in a room whose members were never asked
+        // for), it is loaded; and read again when membership has changed. Not every frame:
+        // a list that stays empty, or a flood of changes, would swamp the SDK's loop.
+        let says = self
+            .rooms
+            .iter()
+            .find(|r| Some(&r.id) == self.selected.as_ref());
+        let says = says.map(|r| (r.members, r.members_synced));
+        if says != self.members_count {
+            (self.members_count, self.members_stale) = (says, true);
+        }
+        if self.panel == Panel::Members
+            && (self.members.is_empty() || self.members_stale)
+            && let Some(room) = self.selected.clone()
+        {
+            let wait = self.members_asked + MEMBERS_EVERY - t();
+            if wait <= 0.0 {
+                (self.members_stale, self.members_asked) = (false, t());
+                self.send(Cmd::Members(room));
+            } else if self.members_stale {
+                ui.ctx()
+                    .request_repaint_after(Duration::from_secs_f64(wait));
             }
         }
         self.panel_back = false;
