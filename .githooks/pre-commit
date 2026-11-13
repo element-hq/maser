@@ -1,0 +1,3 @@
+#!/bin/sh
+# Code is rustfmt-clean (set up once per clone: git config core.hooksPath .githooks).
+exec cargo fmt --check
