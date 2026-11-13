@@ -358,6 +358,12 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                 }
                 match cmd {
                     Cmd::InThread(_) => {}
+                    Cmd::Repush => {
+                        if let Some(s) = accounts.get_mut(cur) {
+                            s.push_items(&ui);
+                            s.push_thread_items(&ui);
+                        }
+                    }
                     // The user is here and has the newest message in front of them: a receipt on
                     // it, as the account talking in the room (no-op when
                     // unchanged; in a thread, a receipt on the thread).
