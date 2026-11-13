@@ -22,16 +22,20 @@ impl Maser {
                 }
                 let gap = std::mem::replace(&mut ui.spacing_mut().item_spacing.y, 0.0);
                 let within = self.space.clone().map(|s| self.space_rooms(&s));
-                // The pill that is on (`PILLS`) leaves in only its rooms.
-                let pill = self.list_filter.filter(|_| self.layout.pills);
-                let kept = |r: &RoomSummary| match pill {
-                    Some(0) => {
-                        r.unread > 0 || r.notifs > 0 || r.marked || r.section == Section::Invite
-                    }
-                    Some(1) => r.dm.is_some(),
-                    Some(2) => r.dm.is_none(),
-                    Some(_) => r.mentions > 0,
-                    None => true,
+                // The pills that are on (`PILLS`) leave in only the rooms that are all of them.
+                let pills = if self.layout.pills {
+                    self.list_filter
+                } else {
+                    [false; 4]
+                };
+                let kept = |r: &RoomSummary| {
+                    let is = [
+                        r.unread > 0 || r.notifs > 0 || r.marked || r.section == Section::Invite,
+                        r.dm.is_some(),
+                        r.dm.is_none(),
+                        r.mentions > 0,
+                    ];
+                    (0..4).all(|n| !pills[n] || is[n])
                 };
                 // Sections with nothing in them are left out (bar Rooms, so the list is never
                 // bare). Rows are (which room, how tall): with thousands of rooms
@@ -207,14 +211,15 @@ impl Maser {
         self.layout.left = Some(left);
     }
 
-    /// The filter pills over the list (a setting): one on at a time, a click on it turns it off.
+    /// The filter pills over the list (a setting): each turns on and off with a click, and the
+    /// list is the rooms that are all of those that are on.
     const PILLS: [&str; 4] = ["Unread", "People", "Rooms", "Mentions"];
     fn filter_pills(&mut self, ui: &mut egui::Ui) {
         ui.add_space(SPACE_1_5X);
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = Vec2::new(SPACE_1_5X, SPACE_1_5X);
             for (n, label) in Self::PILLS.into_iter().enumerate() {
-                let on = self.list_filter == Some(n);
+                let on = self.list_filter[n];
                 let text = ui.painter().layout_no_wrap(
                     label.to_owned(),
                     FontId::proportional(FONT_SIZE_BODY_SM),
@@ -244,7 +249,11 @@ impl Maser {
                     .on_hover_cursor(egui::CursorIcon::PointingHand)
                     .clicked()
                 {
-                    self.list_filter = (!on).then_some(n);
+                    self.list_filter[n] = !on;
+                    // (People and Rooms are each what the other is not: one of them at a time.)
+                    if !on && (n == 1 || n == 2) {
+                        self.list_filter[3 - n] = false;
+                    }
                 }
             }
         });

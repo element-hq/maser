@@ -98,7 +98,7 @@ impl Maser {
             update_skipped: None,
             update_status: String::new(),
             quit: false,
-            list_filter: None,
+            list_filter: [false; 4],
             tiles: None,
             map_mem: walkers::MapMemory::default(),
             inject_scroll: None,
@@ -1291,7 +1291,7 @@ impl eframe::App for Maser {
                     // key:<up|down|enter|esc> presses a key. appsettings opens
                     // the app's settings; list:<0|1|2|3> lays the room list out (resizable,
                     // scrolling, whole, AndyB); pills:<yes|no> shows the filter pills and pill:<n> turns
-                    // one on.
+                    // one on or off.
                     None if k == "appsettings" => self.settings = true,
                     // pack:mine|room opens the image pack editor (on your own pack, or the open
                     // room's); packadd:<path> adds an image to it.
@@ -1325,7 +1325,15 @@ impl eframe::App for Maser {
                         self.order_rooms();
                     }
                     Some(("pills", yn)) => self.layout.pills = yn == "yes",
-                    Some(("pill", n)) => self.list_filter = n.parse().ok(),
+                    Some(("pill", n)) => {
+                        if let Some(on) = n
+                            .parse()
+                            .ok()
+                            .and_then(|n: usize| self.list_filter.get_mut(n))
+                        {
+                            *on = !*on;
+                        }
+                    }
                     Some(("combined", yn)) => self.layout.combined = yn == "yes",
                     // point:<x>,<y> moves the pointer there (points); press clicks where it is.
                     // (Pointer events count only from a frame's start: they go in with the next
