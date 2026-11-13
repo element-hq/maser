@@ -544,7 +544,9 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                         ui.send(move |m| if m.selected.as_ref() == Some(&id) { m.powers = (users, rest); });
                     }
                     let members = |ids: Vec<OwnedUserId>| { let mut ids = ids; ids.sort(); ids.into_iter().map(|u| Member { name: u.localpart().to_owned(), id: u.to_string(), avatar: None, resolved: false }).collect::<Vec<_>>() };
-                    let mut list = members(s.client.state_store().get_user_ids(&id, RoomMemberships::JOIN).await.unwrap_or_default());
+                    let mut list = members(s.client.state_store().get_user_ids(&id, RoomMemberships::JOIN | RoomMemberships::INVITE).await.unwrap_or_default());
+                    let invited = |ids: Vec<OwnedUserId>| ids.into_iter().map(|u| u.to_string()).collect::<HashSet<_>>();
+                    let pending = invited(s.client.state_store().get_user_ids(&id, RoomMemberships::INVITE).await.unwrap_or_default());
                     if let Some(r) = &room {
                         for m in list.iter_mut().take(40) {
                             let Ok(u) = m.id.parse::<OwnedUserId>() else { continue };
@@ -554,18 +556,20 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                             m.resolved = true;
                         }
                     }
-                    let show = move |ui: &UiSender, id: OwnedRoomId, mut list: Vec<Member>| ui.send(move |m| if m.selected.as_ref() == Some(&id) {
+                    let show = move |ui: &UiSender, id: OwnedRoomId, mut list: Vec<Member>, invited: HashSet<String>| ui.send(move |m| if m.selected.as_ref() == Some(&id) {
                         name_ids(list.iter().filter(|x| x.resolved).map(|x| (x.id.clone(), x.name.clone(), x.avatar.as_ref().map(|u| u.to_string()))));
                         // Profiles resolved meanwhile stay (they are not asked for twice).
                         for x in &mut list { if !x.resolved && let Ok(i) = m.members.binary_search_by(|o| o.id.cmp(&x.id)) && m.members[i].resolved { *x = m.members[i].clone(); } }
-                        m.members = list;
+                        (m.members, m.invited) = (list, invited);
                     });
-                    show(&ui, id.clone(), list);
+                    show(&ui, id.clone(), list, pending);
                     if let Some(r) = room.filter(|r| !r.are_members_synced()) {
                         let ui = ui.clone();
                         tokio::spawn(async move {
                             if let Err(e) = r.sync_members().await { eprintln!("maser: members: {e}"); return; }
-                            show(&ui, id, members(r.client().state_store().get_user_ids(r.room_id(), RoomMemberships::JOIN).await.unwrap_or_default()));
+                            let client = r.client();
+                            let store = client.state_store();
+                            show(&ui, id, members(store.get_user_ids(r.room_id(), RoomMemberships::JOIN | RoomMemberships::INVITE).await.unwrap_or_default()), invited(store.get_user_ids(r.room_id(), RoomMemberships::INVITE).await.unwrap_or_default()));
                         });
                     }
                 }

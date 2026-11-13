@@ -471,7 +471,7 @@ impl Maser {
                 Panel::Members => {
                     Self::header(ui, |ui| {
                         self.back_button(ui);
-                        ui.label(bold(format!("Members ({})", self.members.len())));
+                        ui.label(bold(format!("Members ({})", self.members.len() - self.invited.len())));
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             if self.icon_button(ui, "close").clicked() { self.panel = Panel::None; }
                         });
@@ -487,17 +487,25 @@ impl Maser {
                     // ponytail: linear scan of ids + names per frame; index it if 7k members ever show up slow.
                     let q = self.member_filter.to_lowercase();
                     let mut shown: Vec<usize> = (0..self.members.len()).filter(|&i| q.is_empty() || { let m = &self.members[i]; m.name.to_lowercase().contains(&q) || m.id.to_lowercase().contains(&q) }).collect();
-                    // The most powerful first, then by name (the list itself stays in id order, which the sort keeps for ties).
+                    // Those who have joined, then (under a heading of their own) those invited; in each the most powerful first, then by name (the list itself stays in id order, which the sort keeps for ties).
                     // ponytail: sorted every frame, by the localpart until a row's profile is read (so a row can move once); cache the order if big rooms drag.
-                    shown.sort_by_cached_key(|&i| { let m = &self.members[i]; (std::cmp::Reverse(self.powers.0.get(&m.id).copied().unwrap_or(self.powers.1)), m.name.to_lowercase()) });
+                    shown.sort_by_cached_key(|&i| { let m = &self.members[i]; (self.invited.contains(&m.id), std::cmp::Reverse(self.powers.0.get(&m.id).copied().unwrap_or(self.powers.1)), m.name.to_lowercase()) });
                     // Virtual list: only the visible rows are laid out; they resolve their profile as they appear.
                     // Names more than one member goes by: those rows say which (their id) as well.
                     let mut seen: HashMap<&str, u32> = HashMap::new();
                     for m in &self.members { *seen.entry(m.name.as_str()).or_default() += 1; }
                     let shared: HashSet<String> = seen.into_iter().filter(|(_, n)| *n > 1).map(|(k, _)| k.to_owned()).collect();
+                    // (The heading is a row of the list, None, ahead of the first of them.)
+                    let pending = shown.iter().filter(|&&i| self.invited.contains(&self.members[i].id)).count();
+                    let mut shown: Vec<Option<usize>> = shown.into_iter().map(Some).collect();
+                    if pending > 0 { shown.insert(shown.len() - pending, None); }
                     egui::ScrollArea::vertical().auto_shrink(false).show_rows(ui, MEMBER_ROW, shown.len(), |ui, range| {
                         for idx in range {
-                            let m = self.members[shown[idx]].clone();
+                            let Some(i) = shown[idx] else {
+                                ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), MEMBER_ROW), Layout::left_to_right(Align::Max), |ui| ui.label(bold(format!("Invited ({pending})"))));
+                                continue;
+                            };
+                            let m = self.members[i].clone();
                             if let Some(u) = &m.avatar && !self.images.contains_key(u.as_str()) { self.send(Cmd::Avatar(u.clone())); }
                             if !m.resolved && let (Some(room), Ok(uid)) = (&room, <&UserId>::try_from(m.id.as_str())) {
                                 self.send(Cmd::Profile(room.clone(), uid.to_owned()));
