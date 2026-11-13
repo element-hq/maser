@@ -1150,7 +1150,7 @@ struct Maser {
     update_status: String,
     quit: bool,
     /// The room list's filter pill that is on (`Maser::PILLS`), while they are shown.
-    list_filter: Option<usize>,
+    list_filter: [bool; 4],
     /// Smoke hooks' pointer events, for the next frame's input.
     inject: Vec<egui::Event>,
     /// The custom emoji the open room can use (MSC2545 image packs), and what is typed in the
