@@ -904,6 +904,8 @@ struct Maser {
     opened: bool,
     /// Joined members of the open room, sorted by id; rows resolve profiles as they show.
     members: Vec<Member>,
+    /// Those of `members` who are invited and have not joined: their own section of the list.
+    invited: HashSet<String>,
     /// How many of the newest timeline items are rendered; grows as the user scrolls up.
     shown: usize,
     /// Scroll the timeline to its newest message on the next frame (room just opened / sent).
