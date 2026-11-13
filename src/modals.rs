@@ -82,6 +82,9 @@ impl Maser {
         let mut keep = !esc && pick.is_none();
         let win = egui::Window::new("switcher")
             .title_bar(false)
+            // (There at once: it is typed into straight away.)
+            .fade_in(false)
+            .fade_out(false)
             .resizable(false)
             .collapsible(false)
             .fixed_size([480.0, 0.0])
