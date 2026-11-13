@@ -1391,10 +1391,17 @@ impl Sdk {
         out
     }
 
+    /// The open room's timeline, to the view: only while that room is still the one it shows (another
+    /// may have been opened since, whose own items are yet to come: the old room's must not fill it).
     pub(crate) fn push_items(&mut self, ui: &UiSender) {
+        let Some(room) = self.live.as_ref().map(|l| l.2.room().room_id().to_owned()) else {
+            return;
+        };
         let items = self.items(false);
         ui.send(move |m| {
-            m.set_items(items);
+            if m.selected.as_ref() == Some(&room) {
+                m.set_items(items);
+            }
         });
     }
 
