@@ -526,19 +526,24 @@ impl Maser {
         self.order_rooms();
     }
 
+    /// Which of a section's groups a room is in: 2 with mentions, 1 with other missed
+    /// notifications, 0 the rest (and those, where the settings do not put them first).
+    fn room_group(&self, r: &RoomSummary) -> u8 {
+        if !self.layout.mentions_among && r.mentions > 0 {
+            2
+        } else {
+            (!self.layout.notifs_among && r.notifs > 0) as u8
+        }
+    }
+
     /// The room list's order: rooms with mentions first, then those with other missed notifications
-    /// (the one `held` in the group it had), then the latest activity.
-    fn order_rooms(&mut self) {
+    /// (the one `held` in the group it had), then the latest activity; or as the settings have it
+    /// (either group not apart, and by name).
+    pub(crate) fn order_rooms(&mut self) {
+        let mut rooms = std::mem::take(&mut self.rooms);
         let held = self.held.clone();
-        // Mentions, then other missed notifications (and the open room that had them), then the
-        // rest.
-        let group = |r: &RoomSummary| {
-            if r.mentions > 0 {
-                2
-            } else {
-                (r.notifs > 0) as u8
-            }
-        };
+        let by_name = self.layout.by_name;
+        let group = |r: &RoomSummary| self.room_group(r);
         // (The open room stays in the group it was opened in until another is opened: read, it does
         // not drop away under the pointer.)
         let first = |r: &RoomSummary| {
@@ -547,12 +552,15 @@ impl Maser {
                 .map_or(0, |h| h.1)
                 .max(group(r))
         };
-        self.rooms.sort_by(|a, b| {
-            first(b)
-                .cmp(&first(a))
-                .then(b.ts.cmp(&a.ts))
-                .then_with(|| a.id.cmp(&b.id))
+        rooms.sort_by_cached_key(|r| {
+            (
+                std::cmp::Reverse(first(r)),
+                by_name.then(|| r.name.to_lowercase()),
+                std::cmp::Reverse(r.ts),
+                r.id.clone(),
+            )
         });
+        self.rooms = rooms;
     }
 
     pub(crate) fn set_items(&mut self, items: Vec<Item>) {
@@ -712,16 +720,11 @@ impl Maser {
         let _ = std::fs::write(data_dir().join("last_room"), id.as_str());
         // (Opened again while open: held as it was.)
         if self.selected.as_ref() != Some(&id) {
-            self.held = self.rooms.iter().find(|r| r.id == id).map(|r| {
-                (
-                    id.clone(),
-                    if r.mentions > 0 {
-                        2
-                    } else {
-                        (r.notifs > 0) as u8
-                    },
-                )
-            });
+            self.held = self
+                .rooms
+                .iter()
+                .find(|r| r.id == id)
+                .map(|r| (id.clone(), self.room_group(r)));
             self.order_rooms();
         }
         self.selected = Some(id.clone());
@@ -1312,6 +1315,15 @@ impl eframe::App for Maser {
                     }
                     // ppp:<n> draws at n pixels a point (1: as a 1x screen would).
                     Some(("ppp", n)) => ctx.set_pixels_per_point(n.parse().unwrap_or(1.0)),
+                    // sort:<m><n><a> orders a section's rooms: mentions first, notifications
+                    // first, by name (each 1 or 0: sort:110 is as it starts).
+                    Some(("sort", f)) => {
+                        let on = |n: usize| f.as_bytes().get(n) == Some(&b'1');
+                        self.layout.mentions_among = !on(0);
+                        self.layout.notifs_among = !on(1);
+                        self.layout.by_name = on(2);
+                        self.order_rooms();
+                    }
                     Some(("pills", yn)) => self.layout.pills = yn == "yes",
                     Some(("pill", n)) => self.list_filter = n.parse().ok(),
                     Some(("combined", yn)) => self.layout.combined = yn == "yes",
