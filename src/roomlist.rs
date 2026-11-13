@@ -49,12 +49,41 @@ impl Maser {
                 };
                 // (With people and rooms as one, the Rooms section is "Chats" and has both.)
                 let one = self.layout.combined;
-                let groups: Vec<(&str, Vec<(usize, f32)>)> = SECTIONS
+                // Which sections, in order: Invites and Favourites, then People, Rooms and the
+                // custom ones as the account has them (`sdk::sections`), then Low priority. A
+                // room tagged into a custom section is there and not where it would be (but an
+                // invitation or a favourite stays one).
+                let customs = self.sections.clone();
+                fn custom_of<'a>(r: &'a RoomSummary, all: &[(String, String)]) -> Option<&'a str> {
+                    r.custom.as_deref().filter(|t| {
+                        !matches!(r.section, Section::Invite | Section::Fav)
+                            && all.iter().any(|(c, _)| c == t)
+                    })
+                }
+                let mut plan: Vec<(Option<Section>, &str, &str)> = customs
                     .iter()
-                    .filter(|(s, _)| !(one && *s == Section::Dm))
-                    .map(|(s, label)| {
+                    .map(|(tag, name)| match tag.as_str() {
+                        sdk::SECTION_PEOPLE => (Some(Section::Dm), "", "People"),
+                        sdk::SECTION_CHATS => (Some(Section::Room), "", "Rooms"),
+                        tag => (None, tag, name.as_str()),
+                    })
+                    .collect();
+                // (Before the account's have been read: the two there always are.)
+                if plan.is_empty() {
+                    plan = vec![
+                        (Some(Section::Dm), "", "People"),
+                        (Some(Section::Room), "", "Rooms"),
+                    ];
+                }
+                plan.insert(0, (Some(Section::Fav), "", "Favourites"));
+                plan.insert(0, (Some(Section::Invite), "", "Invites"));
+                plan.push((Some(Section::Low), "", "Low priority"));
+                let groups: Vec<(&str, Vec<(usize, f32)>)> = plan
+                    .iter()
+                    .filter(|(s, ..)| !(one && *s == Some(Section::Dm)))
+                    .map(|(s, tag, label)| {
                         (
-                            if one && *s == Section::Room {
+                            if one && *s == Some(Section::Room) {
                                 "Chats"
                             } else {
                                 *label
@@ -63,9 +92,17 @@ impl Maser {
                                 .iter()
                                 .enumerate()
                                 .filter(|(_, r)| {
-                                    (r.section == *s
-                                        || (one && *s == Section::Room && r.section == Section::Dm))
-                                        && kept(r)
+                                    let here = match s {
+                                        Some(s) => {
+                                            custom_of(r, &customs).is_none()
+                                                && (r.section == *s
+                                                    || (one
+                                                        && *s == Section::Room
+                                                        && r.section == Section::Dm))
+                                        }
+                                        None => custom_of(r, &customs) == Some(*tag),
+                                    };
+                                    here && kept(r)
                                         && within.as_ref().is_none_or(|w| w.contains(&r.id))
                                 })
                                 .map(|(n, r)| (n, row(r)))
@@ -1464,6 +1501,24 @@ impl Maser {
             {
                 ask(self, RoomCmd::Tag(id.clone(), false, !low));
             }
+            // Its custom section: one of those there are, a new one, or none.
+            ui.menu_button("Move to section", |ui| {
+                for (tag, name) in self.sections.clone() {
+                    if !tag.starts_with(sdk::SECTION_TAG) {
+                        continue;
+                    }
+                    let here = r.custom.as_deref() == Some(tag.as_str());
+                    if ui.radio(here, name).clicked() && !here {
+                        ask(self, RoomCmd::Section(id.clone(), Some(tag)));
+                    }
+                }
+                if r.custom.is_some() && ui.button("None").clicked() {
+                    ask(self, RoomCmd::Section(id.clone(), None));
+                }
+                if ui.button("New section…").clicked() {
+                    self.new_section = Some((id.clone(), whose.clone(), String::new()));
+                }
+            });
             let dm = r.dm.is_some();
             if ui
                 .button(if dm {
