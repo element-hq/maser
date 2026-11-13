@@ -76,8 +76,9 @@ impl Maser {
         let (up, down, enter, esc) = if ui.memory(|m| m.has_focus(input)) && !focus {
             ui.input_mut(|i| {
                 (
-                    first && i.consume_key(none, egui::Key::ArrowUp),
-                    last && i.consume_key(none, egui::Key::ArrowDown),
+                    // (Not with shift, which selects: `consume_key` would take it as the same.)
+                    first && !i.modifiers.shift && i.consume_key(none, egui::Key::ArrowUp),
+                    last && !i.modifiers.shift && i.consume_key(none, egui::Key::ArrowDown),
                     !i.modifiers.shift && i.consume_key(i.modifiers, egui::Key::Enter),
                     i.consume_key(none, egui::Key::Escape),
                 )
@@ -1035,8 +1036,11 @@ impl Maser {
                     if m.focused
                         && m.cands.is_empty()
                         && top
-                        && ui
-                            .input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp))
+                        // (Not with shift, which selects.)
+                        && ui.input_mut(|i| {
+                            !i.modifiers.shift
+                                && i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp)
+                        })
                     {
                         self.edit_step(-1);
                     }

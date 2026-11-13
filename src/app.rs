@@ -1356,6 +1356,11 @@ impl eframe::App for Maser {
                         ctx.input_mut(|i| i.events.push(egui::Event::Text(text.replace('_', " "))))
                     }
                     Some(("key", name)) => {
+                        // (key:shift-<name> holds shift.)
+                        let (shift, name) = match name.strip_prefix("shift-") {
+                            Some(n) => (egui::Modifiers::SHIFT, n),
+                            None => (egui::Modifiers::NONE, name),
+                        };
                         if let Some(key) = match name {
                             "up" => Some(egui::Key::ArrowUp),
                             "down" => Some(egui::Key::ArrowDown),
@@ -1368,12 +1373,13 @@ impl eframe::App for Maser {
                             _ => None,
                         } {
                             ctx.input_mut(|i| {
+                                i.modifiers = shift;
                                 i.events.push(egui::Event::Key {
                                     key,
                                     physical_key: None,
                                     pressed: true,
                                     repeat: false,
-                                    modifiers: egui::Modifiers::NONE,
+                                    modifiers: shift,
                                 })
                             });
                         }
