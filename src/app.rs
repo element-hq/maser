@@ -1356,7 +1356,8 @@ impl eframe::App for Maser {
                     None if k == "back" || k == "forward" => {
                         self.step(if k == "back" { -1 } else { 1 })
                     }
-                    None if k == "later" => self.verify_later = true, // test-only: gets past the verify modal (there is no button for it)
+                    // test-only: gets past the verify modal (there is no button for it)
+                    None if k == "later" => self.verify_later = true,
                     Some(("dialogas", n)) => {
                         self.dialog_as = n
                             .parse()

@@ -142,8 +142,15 @@ mod imp {
                 let item: Retained<AnyObject> =
                     msg_send_id![class!(AVPlayerItem), playerItemWithURL: &*url];
                 // Frames as BGRA, which is a byte swap from what egui wants.
-                let bgra: Retained<AnyObject> = msg_send_id![class!(NSNumber), numberWithUnsignedInt: u32::from_be_bytes(*b"BGRA")];
-                let attrs: Retained<AnyObject> = msg_send_id![class!(NSDictionary), dictionaryWithObject: &*bgra, forKey: &*kCVPixelBufferPixelFormatTypeKey];
+                let bgra: Retained<AnyObject> = msg_send_id![
+                    class!(NSNumber),
+                    numberWithUnsignedInt: u32::from_be_bytes(*b"BGRA")
+                ];
+                let attrs: Retained<AnyObject> = msg_send_id![
+                    class!(NSDictionary),
+                    dictionaryWithObject: &*bgra,
+                    forKey: &*kCVPixelBufferPixelFormatTypeKey
+                ];
                 let alloc: Allocated<AnyObject> =
                     msg_send_id![class!(AVPlayerItemVideoOutput), alloc];
                 let output: Retained<AnyObject> =
@@ -185,7 +192,11 @@ mod imp {
                 if !new {
                     return None;
                 }
-                let buf: *mut CVBuffer = msg_send![&*self.output, copyPixelBufferForItemTime: t, itemTimeForDisplay: std::ptr::null_mut::<CMTime>()];
+                let buf: *mut CVBuffer = msg_send![
+                    &*self.output,
+                    copyPixelBufferForItemTime: t,
+                    itemTimeForDisplay: std::ptr::null_mut::<CMTime>()
+                ];
                 if buf.is_null() {
                     return None;
                 }
@@ -239,7 +250,12 @@ mod imp {
         pub(crate) fn seek(&self, secs: f64) {
             unsafe {
                 let zero = CMTimeMakeWithSeconds(0.0, 600);
-                let _: () = msg_send![&*self.player, seekToTime: CMTimeMakeWithSeconds(secs, 600), toleranceBefore: zero, toleranceAfter: zero];
+                let _: () = msg_send![
+                    &*self.player,
+                    seekToTime: CMTimeMakeWithSeconds(secs, 600),
+                    toleranceBefore: zero,
+                    toleranceAfter: zero
+                ];
             }
         }
         /// Forward (or back) by whole frames.
@@ -428,8 +444,10 @@ mod imp {
         let nap = |secs: f64| std::thread::sleep(Duration::from_secs_f64(secs.clamp(0.001, 0.01)));
         let mut held: Option<Sample> = None; // read, but not due yet
         let mut from: Option<f64> = None; // after a seek: what comes before this is skipped
-        let mut show = 1usize; // pictures to show at once, playing or not: the first, a seek's, steps
-        let (mut last, mut gap) = (0.0f64, 1.0 / 30.0); // the last picture shown, and the time between two
+        // pictures to show at once, playing or not: the first, a seek's, steps
+        let mut show = 1usize;
+        // the last picture shown, and the time between two
+        let (mut last, mut gap) = (0.0f64, 1.0 / 30.0);
         loop {
             let (playing, pos, seek) = {
                 let mut s = shared.lock().unwrap();
@@ -862,7 +880,8 @@ mod source {
                 let mut attrs = None;
                 MFCreateAttributes(&mut attrs, 1)?;
                 let attrs = attrs.ok_or_else(windows::core::Error::empty)?;
-                attrs.SetUINT32(&MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, 1)?; // so it will convert to RGB32
+                // so it will convert to RGB32
+                attrs.SetUINT32(&MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, 1)?;
                 let reader = MFCreateSourceReaderFromURL(&HSTRING::from(path), &attrs)?;
                 let want = |stream: u32, major: &GUID, sub: &GUID| -> windows::core::Result<()> {
                     let ty = MFCreateMediaType()?;

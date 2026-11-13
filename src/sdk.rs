@@ -724,9 +724,13 @@ impl Sdk {
     // ponytail: kept for the session; a name changed since shows after a restart.
     pub(crate) async fn name_senders(&mut self) {
         for r in self.client.joined_rooms() {
-            if let LatestEventValue::Remote(ev) = matrix_sdk::BaseRoom::latest_event(&r) && let Some(u) = ev.raw().get_field::<OwnedUserId>("sender").ok().flatten()
-                && Some(&*u) != self.client.user_id() && !self.senders.contains_key(&(r.room_id().to_owned(), u.clone()))
-                // (Someone the store does not have yet is asked after again.)
+            // (Someone the store does not have yet, the last condition, is asked after again.)
+            if let LatestEventValue::Remote(ev) = matrix_sdk::BaseRoom::latest_event(&r)
+                && let Some(u) = ev.raw().get_field::<OwnedUserId>("sender").ok().flatten()
+                && Some(&*u) != self.client.user_id()
+                && !self
+                    .senders
+                    .contains_key(&(r.room_id().to_owned(), u.clone()))
                 && let Ok(Some(m)) = r.get_member_no_sync(&u).await
             {
                 self.senders.insert(
@@ -756,7 +760,8 @@ impl Sdk {
         let rooms: Vec<RoomSummary> = all
             .filter(|(r, _)| !r.is_space() && !replaced(r))
             .map(|(r, invite)| {
-                let latest = matrix_sdk::BaseRoom::latest_event(&r); // the sync one, not Room::latest_event().await
+                // the sync one, not Room::latest_event().await
+                let latest = matrix_sdk::BaseRoom::latest_event(&r);
                 // What it says now: an edit's content is its replacement (the outer body is a "* " fallback).
                 let content = |ev: &matrix_sdk::deserialized_responses::TimelineEvent| {
                     ev.raw()
@@ -1592,7 +1597,13 @@ pub(crate) async fn oidc_login(client: &Client) -> anyhow_lite::Result<()> {
         .nth(1)
         .unwrap_or("/")
         .to_owned();
-    let _ = tokio::io::AsyncWriteExt::write_all(&mut sock, b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nConnection: close\r\n\r\n<p>Logged in to maser, you can close this tab.</p>").await;
+    let _ = tokio::io::AsyncWriteExt::write_all(
+        &mut sock,
+        b"HTTP/1.1 200 OK\r\nContent-Type: \
+        text/html\r\nConnection: close\r\n\r\n<p>Logged in to maser, you can close this \
+        tab.</p>",
+    )
+    .await;
     let url = redirect.join(&path).map_err(|e| e.to_string())?;
     oauth
         .finish_login(UrlOrQuery::Url(url))

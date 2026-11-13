@@ -24,7 +24,9 @@ mod imp {
             type Mutability = mutability::InteriorMutable;
             const NAME: &'static str = "MaserLocationDelegate";
         }
-        impl DeclaredClass for Delegate { type Ivars = Fix; }
+        impl DeclaredClass for Delegate {
+            type Ivars = Fix;
+        }
         unsafe impl Delegate {
             #[method_id(init)]
             fn init(this: objc2::rc::Allocated<Self>) -> Option<Retained<Self>> {
@@ -37,8 +39,14 @@ mod imp {
             #[method(locationManagerDidChangeAuthorization:)]
             unsafe fn did_change_authorization(&self, m: &CLLocationManager) {
                 let st = unsafe { m.authorizationStatus() };
-                if std::env::var_os("MASER_TRACE").is_some() { eprintln!("geo: authorization {}", st.0); }
-                if st == CLAuthorizationStatus::kCLAuthorizationStatusNotDetermined { unsafe { m.requestWhenInUseAuthorization() } } else { unsafe { m.startUpdatingLocation() } }
+                if std::env::var_os("MASER_TRACE").is_some() {
+                    eprintln!("geo: authorization {}", st.0);
+                }
+                if st == CLAuthorizationStatus::kCLAuthorizationStatusNotDetermined {
+                    unsafe { m.requestWhenInUseAuthorization() }
+                } else {
+                    unsafe { m.startUpdatingLocation() }
+                }
             }
             #[method(locationManager:didUpdateLocations:)]
             unsafe fn did_update(&self, _m: &CLLocationManager, locs: &NSArray<CLLocation>) {

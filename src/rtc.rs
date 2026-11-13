@@ -288,7 +288,11 @@ async fn run(
                 Err(_) => tokio::time::sleep(Duration::from_millis(300)).await,
             },
             _ = &mut stop => break None,
-            _ = status.changed() => if matches!(*status.borrow(), CallStatus::Ended { .. }) { break None },
+            _ = status.changed() => {
+                if matches!(*status.borrow(), CallStatus::Ended { .. }) {
+                    break None;
+                }
+            }
         }
     };
     let mut state = CallState::default();
@@ -379,71 +383,176 @@ async fn run(
     push(&mut state, &status.borrow(), &participants.borrow());
     if mic.is_some() {
         loop {
-            tokio::select! {
-                _ = &mut stop => break,
-                _ = status.changed() => {
+            // (What woke the loop is only named inside the macro, and acted on outside it, where rustfmt reaches.)
+            enum Wake<T, E> {
+                Stop,
+                Status,
+                Participants,
+                Mute,
+                Tile(T),
+                Devices,
+                VideoMute,
+                Event(E),
+            }
+            let wake = tokio::select! {
+                _ = &mut stop => Wake::Stop,
+                _ = status.changed() => Wake::Status,
+                _ = participants.changed() => Wake::Participants,
+                Ok(()) = mute.changed() => Wake::Mute,
+                Some(t) = tiles_rx.recv() => Wake::Tile(t),
+                Ok(()) = devices.changed() => Wake::Devices,
+                Ok(()) = video_mute.changed() => Wake::VideoMute,
+                ev = events.recv() => Wake::Event(ev),
+            };
+            match wake {
+                Wake::Stop => break,
+                Wake::Status => {
                     let s = status.borrow().clone();
                     push(&mut state, &s, &participants.borrow());
-                    if matches!(s, CallStatus::Ended { .. }) { break }
+                    if matches!(s, CallStatus::Ended { .. }) {
+                        break;
+                    }
                 }
-                _ = participants.changed() => { let s = status.borrow().clone(); push(&mut state, &s, &participants.borrow()); }
-                Ok(()) = mute.changed() => {
+                Wake::Participants => {
+                    let s = status.borrow().clone();
+                    push(&mut state, &s, &participants.borrow());
+                }
+                Wake::Mute => {
                     let m = *mute.borrow();
                     let _ = engine.set_local_muted(MediaStreamKind::Microphone, m).await;
                     state.muted = m;
                     ui(Up::State(state.clone()));
                 }
-                Some((member, w, h)) = tiles_rx.recv() => {
-                    engine.set_constraints(member, MediaStreamKind::Camera, MediaConstraints { detail: VideoDetail::Dimensions(Dimensions { width: w, height: h }), ..Default::default() });
+                Wake::Tile((member, w, h)) => {
+                    engine.set_constraints(
+                        member,
+                        MediaStreamKind::Camera,
+                        MediaConstraints {
+                            detail: VideoDetail::Dimensions(Dimensions {
+                                width: w,
+                                height: h,
+                            }),
+                            ..Default::default()
+                        },
+                    );
                 }
-                Ok(()) = devices.changed() => {
+                Wake::Devices => {
                     let (m, c) = devices.borrow_and_update().clone();
-                    if m != chosen.0 && let Some(h) = &mic {
+                    if m != chosen.0
+                        && let Some(h) = &mic
+                    {
                         audio = None; // the device before goes first
                         match Audio::start(h.clone(), m.clone()) {
                             Ok(a) => {
-                                for id in &playing { if let Some(f) = engine.remote_track(id, MediaStreamKind::Microphone).and_then(|t| t.audio_frames()) { a.play(id.clone(), f); } }
+                                for id in &playing {
+                                    if let Some(f) = engine
+                                        .remote_track(id, MediaStreamKind::Microphone)
+                                        .and_then(|t| t.audio_frames())
+                                    {
+                                        a.play(id.clone(), f);
+                                    }
+                                }
                                 audio = Some(a);
                             }
-                            Err(e) => { state.status = format!("No audio: {e}"); ui(Up::State(state.clone())); }
+                            Err(e) => {
+                                state.status = format!("No audio: {e}");
+                                ui(Up::State(state.clone()));
+                            }
                         }
                     }
-                    if c != chosen.1 && !tone && let Some(h) = &cam {
+                    if c != chosen.1
+                        && !tone
+                        && let Some(h) = &cam
+                    {
                         video = None;
                         match Video::start(h.clone(), tone, ui.clone(), c.clone()) {
                             Ok(v) => video = Some(v),
-                            Err(e) => { state.status = format!("No camera: {e}"); ui(Up::State(state.clone())); }
+                            Err(e) => {
+                                state.status = format!("No camera: {e}");
+                                ui(Up::State(state.clone()));
+                            }
                         }
                     }
                     chosen = (m, c);
                 }
-                Ok(()) = video_mute.changed() => {
+                Wake::VideoMute => {
                     let m = *video_mute.borrow() || video.is_none();
                     let _ = engine.set_local_muted(MediaStreamKind::Camera, m).await;
                     state.video_muted = m;
                     ui(Up::State(state.clone()));
                 }
-                ev = events.recv() => match ev {
-                    Ok(ref ev) if trace && { eprintln!("rtc: t {:.3} {ev:?}", crate::t()); false } => {}
-                    Ok(CallEvent::StreamStarted { member_id, kind: MediaStreamKind::Microphone }) => {
+                Wake::Event(ev) => match ev {
+                    Ok(ref ev)
+                        if trace && {
+                            eprintln!("rtc: t {:.3} {ev:?}", crate::t());
+                            false
+                        } => {}
+                    Ok(CallEvent::StreamStarted {
+                        member_id,
+                        kind: MediaStreamKind::Microphone,
+                    }) => {
                         playing.insert(member_id.clone());
-                        if let (Some(a), Some(h)) = (&audio, engine.remote_track(&member_id, MediaStreamKind::Microphone)) && let Some(frames) = h.audio_frames() { a.play(member_id, frames); }
-                    }
-                    Ok(CallEvent::StreamStopped { member_id, kind: MediaStreamKind::Microphone }) => { playing.remove(&member_id); if let Some(a) = &audio { a.stop(&member_id); } }
-                    Ok(CallEvent::StreamStarted { member_id, kind: MediaStreamKind::Camera }) => {
-                        if let Some(h) = engine.remote_track(&member_id, MediaStreamKind::Camera) && let Some(mut frames) = h.video_frames() {
-                            let (ui, id) = (ui.clone(), member_id.clone());
-                            let task = tokio::spawn(async move { while let Some(f) = frames.next().await { ui(Up::Frame(id.clone(), Some(Arc::new(i420_to_rgba(&f.buffer))))); } });
-                            if let Some(old) = tiles.insert(member_id, task) { old.abort(); }
+                        if let (Some(a), Some(h)) = (
+                            &audio,
+                            engine.remote_track(&member_id, MediaStreamKind::Microphone),
+                        ) && let Some(frames) = h.audio_frames()
+                        {
+                            a.play(member_id, frames);
                         }
                     }
-                    Ok(CallEvent::StreamStopped { member_id, kind: MediaStreamKind::Camera }) => { if let Some(t) = tiles.remove(&member_id) { t.abort(); } ui(Up::Frame(member_id, None)); }
-                    Ok(CallEvent::StreamMuted { member_id, kind: MediaStreamKind::Camera }) => ui(Up::Frame(member_id, None)),
-                    Ok(CallEvent::KeyDiscarded { member_id, reason, .. }) => { state.status = format!("Key from {member_id} refused: {reason}"); ui(Up::State(state.clone())); }
+                    Ok(CallEvent::StreamStopped {
+                        member_id,
+                        kind: MediaStreamKind::Microphone,
+                    }) => {
+                        playing.remove(&member_id);
+                        if let Some(a) = &audio {
+                            a.stop(&member_id);
+                        }
+                    }
+                    Ok(CallEvent::StreamStarted {
+                        member_id,
+                        kind: MediaStreamKind::Camera,
+                    }) => {
+                        if let Some(h) = engine.remote_track(&member_id, MediaStreamKind::Camera)
+                            && let Some(mut frames) = h.video_frames()
+                        {
+                            let (ui, id) = (ui.clone(), member_id.clone());
+                            let task = tokio::spawn(async move {
+                                while let Some(f) = frames.next().await {
+                                    ui(Up::Frame(
+                                        id.clone(),
+                                        Some(Arc::new(i420_to_rgba(&f.buffer))),
+                                    ));
+                                }
+                            });
+                            if let Some(old) = tiles.insert(member_id, task) {
+                                old.abort();
+                            }
+                        }
+                    }
+                    Ok(CallEvent::StreamStopped {
+                        member_id,
+                        kind: MediaStreamKind::Camera,
+                    }) => {
+                        if let Some(t) = tiles.remove(&member_id) {
+                            t.abort();
+                        }
+                        ui(Up::Frame(member_id, None));
+                    }
+                    Ok(CallEvent::StreamMuted {
+                        member_id,
+                        kind: MediaStreamKind::Camera,
+                    }) => ui(Up::Frame(member_id, None)),
+                    Ok(CallEvent::KeyDiscarded {
+                        member_id, reason, ..
+                    }) => {
+                        state.status = format!("Key from {member_id} refused: {reason}");
+                        ui(Up::State(state.clone()));
+                    }
                     Ok(_) => {}
                     Err(broadcast::error::RecvError::Lagged(_)) => {}
                     Err(broadcast::error::RecvError::Closed) => break,
-                }
+                },
             }
         }
     }
@@ -701,7 +810,8 @@ impl TransportConnection for Conn {
                     inner: Arc::downgrade(&self.0),
                 });
                 *self.0.mic.lock().unwrap() = Some(mic.clone());
-                tokio::spawn(send_loop(self.0.clone(), rx, self.0.epoch.subscribe())); // ends with the handle's channel, not the session
+                // ends with the handle's channel, not the session
+                tokio::spawn(send_loop(self.0.clone(), rx, self.0.epoch.subscribe()));
                 mic
             }
             MediaStreamKind::Camera => {
@@ -1073,17 +1183,45 @@ async fn reconcile(inner: Arc<Inner>, sfu: Arc<SfuClient>) {
             }
         }
 
-        tokio::select! {
-            _ = inner.keys.changed.notified() => {}
-            _ = members.changed() => {}
-            Some((root, tracks)) = async { match &mut publications { Some(rx) => rx.recv().await, None => std::future::pending().await } } => {
-                // A peer's track set changed (mute, or a track added); its key is whatever we watched the root under.
-                if let Some(identity) = watched.get(&root).cloned() {
-                    let origin = members.borrow().iter().find(|m| device_of(m).is_some_and(|d| rtc_backend_identity(&m.sender, d, &m.member_id) == identity)).and_then(|m| m.transports.iter().find_map(service_url)).map(str::to_owned);
-                    let keyed = inner.keys.map.lock().unwrap().get(&identity).cloned().unwrap_or_default().into_iter().find(|(_, k)| derive_address(&identity, k) == root);
-                    if let (Some(origin), Some((kid, key))) = (origin, keyed) {
-                        subscribe(&inner, &sfu, &identity, kid, &key, &origin, &tracks, &mut muted).await;
-                    }
+        let published = async {
+            match &mut publications {
+                Some(rx) => rx.recv().await,
+                None => std::future::pending().await,
+            }
+        };
+        let changed = tokio::select! {
+            _ = inner.keys.changed.notified() => None,
+            _ = members.changed() => None,
+            Some(p) = published => Some(p),
+        };
+        if let Some((root, tracks)) = changed {
+            // A peer's track set changed (mute, or a track added); its key is whatever we watched the root under.
+            if let Some(identity) = watched.get(&root).cloned() {
+                let origin = members
+                    .borrow()
+                    .iter()
+                    .find(|m| {
+                        device_of(m).is_some_and(|d| {
+                            rtc_backend_identity(&m.sender, d, &m.member_id) == identity
+                        })
+                    })
+                    .and_then(|m| m.transports.iter().find_map(service_url))
+                    .map(str::to_owned);
+                let keyed = inner
+                    .keys
+                    .map
+                    .lock()
+                    .unwrap()
+                    .get(&identity)
+                    .cloned()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .find(|(_, k)| derive_address(&identity, k) == root);
+                if let (Some(origin), Some((kid, key))) = (origin, keyed) {
+                    subscribe(
+                        &inner, &sfu, &identity, kid, &key, &origin, &tracks, &mut muted,
+                    )
+                    .await;
                 }
             }
         }
@@ -2449,7 +2587,8 @@ impl Audio {
                     n += 1;
                     if n % 50 == 0 {
                         eprintln!(
-                            "rtc: t {:.3} audio {id}: 50 frames, longest wait {gap:.0} ms, {} ms queued (starts at {}), ran dry {} times",
+                            "rtc: t {:.3} audio {id}: 50 frames, longest wait {gap:.0} ms, {} ms \
+                                queued (starts at {}), ran dry {} times",
                             crate::t(),
                             j.buf.len() / 48,
                             j.depth / 48,
@@ -2588,7 +2727,8 @@ pub(crate) mod devices {
             let sink = move |mono: Vec<i16>| {
                 acc.extend(rs.run(&mono));
                 while acc.len() >= OPUS_FRAME_SAMPLES {
-                    let _ = tx.try_send(acc.drain(..OPUS_FRAME_SAMPLES).collect()); // full: the sender is behind, drop
+                    // full: the sender is behind, drop
+                    let _ = tx.try_send(acc.drain(..OPUS_FRAME_SAMPLES).collect());
                 }
             };
             let i = match icfg.sample_format() {

@@ -972,7 +972,8 @@ struct Maser {
     /// it stays in that group in the room list until another room is opened (reading it would sink it at once).
     held: Option<(OwnedRoomId, u8)>,
     layout: Persisted,
-    seen: Persisted, // last layout noticed by `persist` (panel widths are written into `layout` directly)
+    // last layout noticed by `persist` (panel widths are written into `layout` directly)
+    seen: Persisted,
     /// Layout changed and not yet written (written once it has been still for half a second).
     layout_dirty: Option<std::time::Instant>,
     status: String,

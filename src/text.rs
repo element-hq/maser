@@ -646,10 +646,12 @@ impl Text {
                     color: c(TEXT_PRIMARY),
                     ..f.clone()
                 };
-                self.job.append("", PILL_LEAD, f.clone()); // its own section: a plain append may merge into the last
+                // its own section: a plain append may merge into the last
+                self.job.append("", PILL_LEAD, f.clone());
                 append(&mut self.job, &p.label, &f);
                 self.job
-                    .append(&PILL_MARK.to_string(), PILL_TAIL, f.clone()); // room for the pill's end, and a gap after it
+                    // room for the pill's end, and a gap after it
+                    .append(&PILL_MARK.to_string(), PILL_TAIL, f.clone());
                 self.pills.push((start..self.job.text.len(), p));
             }
             None => append(&mut self.job, text, &link_format(f)),
@@ -661,7 +663,8 @@ impl Text {
     /// A custom emoji in the line: room for it ahead of an invisible mark, where `block` paints it.
     fn image(&mut self, uri: &str, name: &str, f: &TextFormat) {
         let (start, h) = (self.job.text.len(), (f.font_id.size * 4.0 / 3.0).round());
-        self.job.append(&PILL_MARK.to_string(), h, f.clone()); // its own section, as a pill's lead is
+        // its own section, as a pill's lead is
+        self.job.append(&PILL_MARK.to_string(), h, f.clone());
         self.imgs.push((
             start..self.job.text.len(),
             uri.to_owned(),
@@ -1051,7 +1054,15 @@ fn diff_words_marks_changes() {
 pub(crate) fn emoji_only(s: &str) -> bool {
     let mut any = false;
     s.chars().filter(|c| !c.is_whitespace()).all(|c| {
-        let e = matches!(c as u32, 0x1F000..=0x1FAFF | 0x2600..=0x27BF | 0x231A..=0x231B | 0x23E9..=0x23FA | 0x2B05..=0x2B55 | 0xE0020..=0xE007F);
+        let e = matches!(
+            c as u32,
+            0x1F000..=0x1FAFF
+                | 0x2600..=0x27BF
+                | 0x231A..=0x231B
+                | 0x23E9..=0x23FA
+                | 0x2B05..=0x2B55
+                | 0xE0020..=0xE007F
+        );
         any |= e;
         e || matches!(c, '\u{200D}' | '\u{FE0F}')
     }) && any
@@ -1382,7 +1393,8 @@ fn inline_runs_blocks_together() {
 #[test]
 fn rich_blocks() {
     let t = rich(
-        "<p>Hello,</p>\n<blockquote>\n<p>quoted</p>\n<ol>\n<li>one</li>\n<li>two</li>\n</ol>\n</blockquote>\n<p>bye</p>",
+        "<p>Hello,</p>\n<blockquote>\n<p>quoted</p>\n<ol>\n<li>one</li>\n<li>two</li>\n</ol>\n</bl\
+            ockquote>\n<p>bye</p>",
         "",
         14.0,
         Color32::WHITE,

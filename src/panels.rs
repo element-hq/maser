@@ -120,7 +120,8 @@ impl Maser {
             y,
             ui.visuals().widgets.noninteractive.bg_stroke,
         );
-        ui.add_space((y - ui.cursor().top()).max(0.0)); // from the cursor, which is an item spacing past `inner`
+        // from the cursor, which is an item spacing past `inner`
+        ui.add_space((y - ui.cursor().top()).max(0.0));
         y
     }
 
@@ -422,7 +423,8 @@ impl Maser {
                         }
                     });
                 }
-                ui.ctx().request_repaint_after(Duration::from_millis(66)); // frames arrive off the UI thread
+                // frames arrive off the UI thread
+                ui.ctx().request_repaint_after(Duration::from_millis(66));
                 fill(ui);
             });
         // The timeline now starts under the call panel: the stuck day pill straddles that edge.
@@ -461,8 +463,9 @@ impl Maser {
             return;
         }
         let right_max = (ui.available_width() - Self::CENTRE_MIN).max(160.0);
+        // (Its frame:) a thread fills the panel edge to edge, as the room does its own: composer,
+        // hairlines and all.
         let right = egui::Panel::right(("right", self.selected.as_ref().map(|r| r.to_string()))).default_size(self.layout.right.unwrap_or(260.0)).min_size(160.0).max_size(right_max)
-            // A thread fills the panel edge to edge, as the room does its own: composer, hairlines and all.
             .frame(egui::Frame::side_top_panel(ui.style()).inner_margin(if self.panel == Panel::Thread { egui::Margin::ZERO } else { egui::Margin::symmetric(SPACE_2X as i8, SPACE_0_5X as i8) })).show(ui, |ui| {
             match self.panel.clone() {
                 Panel::None => {}
@@ -596,8 +599,8 @@ impl Maser {
                                 (format!("{} {kind} device{}", names.len(), if names.len() == 1 { "" } else { "s" }), names, icon, colour)
                             });
                             // The verified ones (there can be many, and nothing to do about them) stay folded away until asked for.
-                            let unfold = egui::Id::unique(("verified devices", &m.id));
-                            let open = ui.data(|d| d.get_temp::<bool>(unfold)).unwrap_or(false);
+                            let key = egui::Id::unique(("verified devices", &m.id));
+                            let open = ui.data(|d| d.get_temp(key)).unwrap_or(false);
                             let shown = |icon: &str| icon != "verified" || open;
                             let width = groups.iter().filter(|g| !g.1.is_empty()).flat_map(|g| g.1.iter().filter(|_| shown(g.2)).map(|n| (n, 12.0, 0.0)).chain([(&g.0, 13.0, if g.2 == "verified" { 38.0 } else { 20.0 })]))
                                 .map(|(text, size, pad)| pad + ui.painter().layout_no_wrap(text.clone(), FontId::proportional(size), Color32::PLACEHOLDER).size().x).fold(0.0, f32::max).min(ui.available_width());
@@ -605,7 +608,7 @@ impl Maser {
                                 ui.add_space(SPACE_3X);
                                 ui.allocate_ui_with_layout(Vec2::new(width, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| for (head, names, icon, colour) in groups {
                                     if names.is_empty() { continue }
-                                    if line(self, ui, icon, colour, head, (icon == "verified").then_some(open)) { ui.data_mut(|d| d.insert_temp(unfold, !open)); }
+                                    if line(self, ui, icon, colour, head, (icon == "verified").then_some(open)) { ui.data_mut(|d| d.insert_temp(key, !open)); }
                                     if !shown(icon) { continue }
                                     for n in names { ui.add(Label::new(RichText::new(n).size(FONT_SIZE_BODY_SM).color(c(TEXT_SECONDARY))).wrap()); }
                                 });
@@ -614,8 +617,9 @@ impl Maser {
                         ui.add_space(SPACE_3X);
                         if self.acting.as_ref() != Some(&user) && ui.button("Message").on_hover_text("Open a chat with them").clicked() { self.dialog_err = None; self.send(Cmd::Rooms(RoomCmd::StartDm(vec![user.clone()]))); }
                         if let Some(p) = &power {
-                            if p.kick && ui.button(RichText::new("Remove from room").color(c(CRITICAL))).clicked() { self.moderate = Some((false, user.clone(), String::new())); }
-                            if p.ban && ui.button(RichText::new("Ban from room").color(c(CRITICAL))).clicked() { self.moderate = Some((true, user.clone(), String::new())); }
+                            let danger = |t: &str| RichText::new(t).color(c(CRITICAL));
+                            if p.kick && ui.button(danger("Remove from room")).clicked() { self.moderate = Some((false, user.clone(), String::new())); }
+                            if p.ban && ui.button(danger("Ban from room")).clicked() { self.moderate = Some((true, user.clone(), String::new())); }
                         }
                         if self.dialog.is_none() && let Some(e) = &self.dialog_err { ui.add_space(SPACE_1X); ui.label(RichText::new(e).color(c(CRITICAL))); }
                     }));
@@ -770,7 +774,8 @@ impl Maser {
         self.layout.right = Some(right);
     }
 
-    pub(crate) const CENTRE_MIN: f32 = 200.0; // the room header and timeline never get narrower than this
+    // the room header and timeline never get narrower than this
+    pub(crate) const CENTRE_MIN: f32 = 200.0;
 
     pub(crate) fn main(&mut self, ui: &mut egui::Ui) {
         let right = if self.panel == Panel::None {
@@ -811,7 +816,8 @@ impl Maser {
                             ui.add_space(gap - ui.spacing().item_spacing.x);
                             let topic = self.topic.clone().filter(|(t, _)| !t.trim().is_empty());
                             ui.vertical(|ui| {
-                                ui.set_max_width(ui.available_width() - (5.0 * 40.0 + SPACE_4X)); // room for the five buttons and a gap before them, so the topic truncates (or wraps) short of them
+                                // room for the five buttons and a gap before them, so the topic truncates (or wraps) short of them
+                                ui.set_max_width(ui.available_width() - (5.0 * 40.0 + SPACE_4X));
                                 // The column fills the row's height, so without a topic centre the name by hand.
                                 if topic.is_none() {
                                     ui.add_space(

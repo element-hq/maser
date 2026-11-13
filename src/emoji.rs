@@ -65,7 +65,10 @@ pub(crate) fn emote_expand(body: &str, packs: &Packs) -> String {
         match hit {
             Some((b, (code, url))) => {
                 out.push_str(&rest[..a]);
-                out.push_str(&format!("<img data-mx-emoticon src=\"{url}\" alt=\":{code}:\" title=\":{code}:\" height=\"32\">"));
+                out.push_str(&format!(
+                    "<img data-mx-emoticon src=\"{url}\" alt=\":{code}:\" \
+                    title=\":{code}:\" height=\"32\">"
+                ));
                 rest = &after[b + 1..];
             }
             None => {
@@ -79,7 +82,8 @@ pub(crate) fn emote_expand(body: &str, packs: &Packs) -> String {
 
 #[test]
 fn packs_and_shortcodes() {
-    let pack = serde_json::json!({ "pack": { "display_name": "Cats", "usage": ["sticker"] }, "images": {
+    let pack = serde_json::json!({ "pack": { "display_name": "Cats", "usage": ["sticker"] },
+    "images": {
         "sticker": { "url": "mxc://x/s" },
         "blob": { "url": "mxc://x/blob", "usage": ["emoticon"] },
         "bad\"": { "url": "mxc://x/bad", "usage": ["emoticon"] },
@@ -177,14 +181,24 @@ impl PackEdit {
 #[test]
 fn pack_edits_keep_the_rest() {
     let mut p = PackEdit::default();
-    p.load("k".into(), serde_json::json!({ "pack": { "display_name": "Old", "attribution": "me" }, "images": { "a": { "url": "mxc://x/a", "info": { "w": 1 } } } }), true);
+    let old = serde_json::json!({
+        "pack": { "display_name": "Old", "attribution": "me" },
+        "images": { "a": { "url": "mxc://x/a", "info": { "w": 1 } } },
+    });
+    p.load("k".into(), old, true);
     p.name = " New ".into();
     p.rows[0].0 = "b".into();
     p.rows
         .push(("c".into(), serde_json::json!({ "url": "mxc://x/c" })));
     assert_eq!(
         p.content().unwrap(),
-        serde_json::json!({ "pack": { "display_name": "New", "attribution": "me" }, "images": { "b": { "url": "mxc://x/a", "info": { "w": 1 } }, "c": { "url": "mxc://x/c" } } })
+        serde_json::json!({
+            "pack": { "display_name": "New", "attribution": "me" },
+            "images": {
+                "b": { "url": "mxc://x/a", "info": { "w": 1 } },
+                "c": { "url": "mxc://x/c" },
+            },
+        })
     );
     p.rows[1].0 = "b".into();
     assert!(p.content().is_err());
@@ -226,9 +240,9 @@ pub(crate) fn quick(recent: &[(String, u64)], n: usize) -> Vec<String> {
 #[test]
 fn quick_reactions_order() {
     assert_eq!(quick(&[], 3), ["👍", "👎", "😄"]);
-    let recent = recent_parse(
-        &serde_json::json!({ "recent_emoji": [["🦀", 1], ["👎", 2], ["mxc://x/y", 9], ["🎉", 2]] }),
-    );
+    let recent = recent_parse(&serde_json::json!({
+        "recent_emoji": [["🦀", 1], ["👎", 2], ["mxc://x/y", 9], ["🎉", 2]],
+    }));
     assert_eq!(
         quick(&recent, 6),
         ["🦀", "mxc://x/y", "👎", "🎉", "👍", "😄"]

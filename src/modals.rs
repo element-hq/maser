@@ -372,55 +372,137 @@ impl Maser {
             ui.vertical_centered(|ui| {
                 ui.add_space(SPACE_2X);
                 ui.label(bold("Verify this session").size(FONT_SIZE_HEADING_SM));
-                if self.accounts.len() > 1 && let Some(u) = &self.verify_as { ui.label(RichText::new(u.as_str()).size(FONT_SIZE_BODY_SM).color(c(TEXT_SECONDARY))); }
+                if self.accounts.len() > 1
+                    && let Some(u) = &self.verify_as
+                {
+                    ui.label(
+                        RichText::new(u.as_str())
+                            .size(FONT_SIZE_BODY_SM)
+                            .color(c(TEXT_SECONDARY)),
+                    );
+                }
                 ui.add_space(SPACE_2X);
                 match self.verify.clone() {
                     Verify::Idle => {
-                        ui.label(RichText::new("Prove it's you to read your encrypted messages: enter your recovery key, or confirm from another device.").color(c(TEXT_SECONDARY)));
+                        ui.label(
+                            RichText::new(
+                                "Prove it's you to read your encrypted messages: \
+                            enter your recovery key, or confirm from another \
+                            device.",
+                            )
+                            .color(c(TEXT_SECONDARY)),
+                        );
                         ui.add_space(SPACE_3X);
-                        ui.add(TextEdit::singleline(&mut self.recovery_key).margin(FIELD).hint_text("Recovery key").desired_width(f32::INFINITY));
+                        ui.add(
+                            TextEdit::singleline(&mut self.recovery_key)
+                                .margin(FIELD)
+                                .hint_text("Recovery key")
+                                .desired_width(f32::INFINITY),
+                        );
                         ui.add_space(SPACE_1X);
-                        if ui.add_enabled(!self.recovery_key.trim().is_empty(), action("Recover", Act::Primary)).clicked() {
+                        if ui
+                            .add_enabled(
+                                !self.recovery_key.trim().is_empty(),
+                                action("Recover", Act::Primary),
+                            )
+                            .clicked()
+                        {
                             self.verify = Verify::Busy("Recovering…".into());
                             send = Some(Cmd::Recover(self.recovery_key.trim().to_owned()));
                         }
                         ui.add_space(SPACE_3X);
-                        if ui.add(action("Verify with another device", Act::Secondary)).clicked() {
-                            self.verify = Verify::Busy("Accept the request on your other device…".into());
+                        if ui
+                            .add(action("Verify with another device", Act::Secondary))
+                            .clicked()
+                        {
+                            self.verify =
+                                Verify::Busy("Accept the request on your other device…".into());
                             send = Some(Cmd::Verify);
                         }
                         ui.add_space(SPACE_3X);
-                        if ui.button(RichText::new("Log out").color(c(CRITICAL))).clicked() { self.logging_out = self.verify_as.clone(); }
+                        if ui
+                            .button(RichText::new("Log out").color(c(CRITICAL)))
+                            .clicked()
+                        {
+                            self.logging_out = self.verify_as.clone();
+                        }
                     }
-                    Verify::Busy(what) => { ui.spinner(); ui.add_space(SPACE_2X); ui.label(what); ui.add_space(SPACE_3X); if ui.add(action("Cancel", Act::Secondary)).clicked() { self.verify = Verify::Idle; send = Some(Cmd::VerifyCancel); } }
+                    Verify::Busy(what) => {
+                        ui.spinner();
+                        ui.add_space(SPACE_2X);
+                        ui.label(what);
+                        ui.add_space(SPACE_3X);
+                        if ui.add(action("Cancel", Act::Secondary)).clicked() {
+                            self.verify = Verify::Idle;
+                            send = Some(Cmd::VerifyCancel);
+                        }
+                    }
                     Verify::Emoji(emoji) => {
-                        ui.label(RichText::new("Confirm that the same emoji show on your other device, in the same order.").color(c(TEXT_SECONDARY)));
+                        ui.label(
+                            RichText::new(
+                                "Confirm that the same emoji show on your other \
+                            device, in the same order.",
+                            )
+                            .color(c(TEXT_SECONDARY)),
+                        );
                         ui.add_space(SPACE_3X);
                         // A row of four and a row of three, each centred.
                         for row in emoji.chunks(4) {
                             ui.horizontal(|ui| {
-                                ui.add_space((ui.available_width() - 84.0 * row.len() as f32).max(0.0) / 2.0);
+                                ui.add_space(
+                                    (ui.available_width() - 84.0 * row.len() as f32).max(0.0) / 2.0,
+                                );
                                 for (sym, name) in row {
-                                    ui.allocate_ui_with_layout(Vec2::new(84.0, SPACE_16X), Layout::top_down(Align::Center), |ui| {
-                                        ui.label(RichText::new(*sym).size(FONT_SIZE_HEADING_XL));
-                                        ui.label(RichText::new(*name).size(FONT_SIZE_BODY_XS).color(c(TEXT_SECONDARY)));
-                                    });
+                                    ui.allocate_ui_with_layout(
+                                        Vec2::new(84.0, SPACE_16X),
+                                        Layout::top_down(Align::Center),
+                                        |ui| {
+                                            ui.label(
+                                                RichText::new(*sym).size(FONT_SIZE_HEADING_XL),
+                                            );
+                                            ui.label(
+                                                RichText::new(*name)
+                                                    .size(FONT_SIZE_BODY_XS)
+                                                    .color(c(TEXT_SECONDARY)),
+                                            );
+                                        },
+                                    );
                                 }
                             });
                         }
                         ui.add_space(SPACE_3X);
                         ui.horizontal(|ui| {
                             ui.add_space((ui.available_width() - 280.0).max(0.0) / 2.0);
-                            if ui.add(action("They match", Act::Primary)).clicked() { self.verify = Verify::Busy("Waiting for your other device…".into()); send = Some(Cmd::Sas(true)); }
-                            if ui.add(action("They don't match", Act::Secondary)).clicked() { self.verify = Verify::Idle; send = Some(Cmd::Sas(false)); }
+                            if ui.add(action("They match", Act::Primary)).clicked() {
+                                self.verify = Verify::Busy("Waiting for your other device…".into());
+                                send = Some(Cmd::Sas(true));
+                            }
+                            if ui.add(action("They don't match", Act::Secondary)).clicked() {
+                                self.verify = Verify::Idle;
+                                send = Some(Cmd::Sas(false));
+                            }
                         });
                     }
-                    Verify::Done => { ui.label("Verified."); ui.add_space(SPACE_3X); if ui.add(action("Close", Act::Secondary)).clicked() { self.verify = Verify::Idle; } }
+                    Verify::Done => {
+                        ui.label("Verified.");
+                        ui.add_space(SPACE_3X);
+                        if ui.add(action("Close", Act::Secondary)).clicked() {
+                            self.verify = Verify::Idle;
+                        }
+                    }
                     Verify::Failed(e) => {
                         ui.label(RichText::new(e).color(c(CRITICAL)));
                         ui.add_space(SPACE_3X);
                         let again = self.verified != Some(true);
-                        if ui.add(action(if again { "Try again" } else { "Close" }, Act::Secondary)).clicked() { self.verify = Verify::Idle; }
+                        if ui
+                            .add(action(
+                                if again { "Try again" } else { "Close" },
+                                Act::Secondary,
+                            ))
+                            .clicked()
+                        {
+                            self.verify = Verify::Idle;
+                        }
                     }
                 }
                 ui.add_space(SPACE_2X);
