@@ -394,7 +394,7 @@ impl Maser {
                                 .hint_text("Search public rooms")
                                 .desired_width(f32::INFINITY),
                         );
-                        if ui.ctx().memory(|m| m.focused().is_none()) {
+                        if unclaimed(ui.ctx()) {
                             edit.request_focus();
                         }
                         if edit.changed() {
@@ -459,12 +459,10 @@ impl Maser {
                     Layout::right_to_left(Align::Center),
                     |ui| {
                         if !action.is_empty()
-                            && ui
-                                .add_enabled(
-                                    ready && !self.dialog_busy,
-                                    crate::action(action, Act::Primary),
-                                )
-                                .clicked()
+                            && confirmed(ui.add_enabled(
+                                ready && !self.dialog_busy,
+                                crate::action(action, Act::Primary),
+                            ))
                         {
                             submit = true;
                         }
@@ -583,7 +581,7 @@ impl Maser {
                 .hint_text("Name or @user:server")
                 .desired_width(f32::INFINITY),
         );
-        if focus && ui.ctx().memory(|m| m.focused().is_none()) {
+        if focus && unclaimed(ui.ctx()) {
             edit.request_focus();
         }
         if edit.changed() {
@@ -690,12 +688,16 @@ impl Maser {
             {
                 self.form_avatar(f, path);
             }
-            ui.add(
+            let name = ui.add(
                 TextEdit::singleline(&mut f.name)
                     .margin(FIELD)
                     .hint_text("Room name")
                     .desired_width(f32::INFINITY),
             );
+            // (The name has the keyboard as the dialog opens.)
+            if unclaimed(ui.ctx()) {
+                name.request_focus();
+            }
         });
     }
 

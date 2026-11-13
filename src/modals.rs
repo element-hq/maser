@@ -404,13 +404,8 @@ impl Maser {
                                 .desired_width(f32::INFINITY),
                         );
                         ui.add_space(SPACE_1X);
-                        if ui
-                            .add_enabled(
-                                !self.recovery_key.trim().is_empty(),
-                                action("Recover", Act::Primary),
-                            )
-                            .clicked()
-                        {
+                        let ready = !self.recovery_key.trim().is_empty();
+                        if confirmed(ui.add_enabled(ready, action("Recover", Act::Primary))) {
                             self.verify = Verify::Busy("Recovering…".into());
                             send = Some(Cmd::Recover(self.recovery_key.trim().to_owned()));
                         }
@@ -477,7 +472,7 @@ impl Maser {
                         ui.add_space(SPACE_3X);
                         ui.horizontal(|ui| {
                             ui.add_space((ui.available_width() - 280.0).max(0.0) / 2.0);
-                            if ui.add(action("They match", Act::Primary)).clicked() {
+                            if confirmed(ui.add(action("They match", Act::Primary))) {
                                 self.verify = Verify::Busy("Waiting for your other device…".into());
                                 send = Some(Cmd::Sas(true));
                             }

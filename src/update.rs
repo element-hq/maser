@@ -280,17 +280,12 @@ impl Maser {
                         ui.add_space(SPACE_2X);
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ui
-                            .add(action(
-                                if state.is_some() {
-                                    "Try again"
-                                } else {
-                                    "Update and restart"
-                                },
-                                Act::Primary,
-                            ))
-                            .clicked()
-                        {
+                        let label = if state.is_some() {
+                            "Try again"
+                        } else {
+                            "Update and restart"
+                        };
+                        if confirmed(ui.add(action(label, Act::Primary))) {
                             go = true;
                         }
                         if ui.add(action("Later", Act::Secondary)).clicked() {

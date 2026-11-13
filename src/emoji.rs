@@ -612,10 +612,8 @@ impl Maser {
             }
             ui.add_space(SPACE_3X);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui
-                    .add_enabled(!p.busy && p.uploading == 0, action("Save", Act::Primary))
-                    .clicked()
-                {
+                let ready = !p.busy && p.uploading == 0;
+                if confirmed(ui.add_enabled(ready, action("Save", Act::Primary))) {
                     save = true;
                 }
                 if ui.add(action("Cancel", Act::Secondary)).clicked() {

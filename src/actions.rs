@@ -277,16 +277,11 @@ impl Maser {
             );
             ui.add_space(SPACE_3X);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let remove = ui.add(action("Remove", Act::Destructive));
-                let cancel = ui.add(action("Cancel", Act::Secondary));
                 // Remove has the keyboard (Enter does it) unless Cancel was tabbed to.
-                if !cancel.has_focus() {
-                    remove.request_focus();
-                }
-                if remove.clicked() {
+                if confirmed(ui.add(action("Remove", Act::Destructive))) {
                     choice = Some(true);
                 }
-                if cancel.clicked() {
+                if ui.add(action("Cancel", Act::Secondary)).clicked() {
                     choice = Some(false);
                 }
             });
@@ -329,15 +324,12 @@ impl Maser {
                     .hint_text("Reason (optional)")
                     .desired_width(f32::INFINITY),
             );
-            if ui.ctx().memory(|m| m.focused().is_none()) {
+            if unclaimed(ui.ctx()) {
                 edit.request_focus();
             }
             ui.add_space(SPACE_3X);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui
-                    .add(action(if ban { "Ban" } else { "Remove" }, Act::Destructive))
-                    .clicked()
-                {
+                if confirmed(ui.add(action(if ban { "Ban" } else { "Remove" }, Act::Destructive))) {
                     choice = Some(true);
                 }
                 if ui.add(action("Cancel", Act::Secondary)).clicked() {

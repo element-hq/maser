@@ -398,7 +398,7 @@ impl Maser {
                 stamp(ui, row, indent, row.center().y, ts, last);
                 (row, clicked)
             };
-            // More than three in a row are one line ("(show all)" opens them out, "(collapse)" on
+            // More than three in a row are one line ("(show\u{a0}all)" opens them out, "(collapse)" on
             // the first puts them back): where the last line was drawn, and the run
             // whose link was clicked.
             let flush = |ui: &mut egui::Ui,
@@ -412,7 +412,7 @@ impl Maser {
                         &format!("{}, and {} more changes", run[0].0, run.len() - 1),
                         run[0].1,
                         run[run.len() - 1].2,
-                        "(show all)",
+                        "(show\u{a0}all)",
                     );
                     (row, toggled) = (Some(r), hit);
                 } else {
