@@ -1286,8 +1286,8 @@ impl eframe::App for Maser {
                     None if k == "focus" => self.focus_composer = true,
                     // type:<text> types into the composer (as paste, needs focus);
                     // key:<up|down|enter|esc> presses a key. appsettings opens
-                    // the app's settings; list:<0|1|2> lays the room list out (resizable,
-                    // scrolling, whole); pills:<yes|no> shows the filter pills and pill:<n> turns
+                    // the app's settings; list:<0|1|2|3> lays the room list out (resizable,
+                    // scrolling, whole, AndyB); pills:<yes|no> shows the filter pills and pill:<n> turns
                     // one on.
                     None if k == "appsettings" => self.settings = true,
                     // pack:mine|room opens the image pack editor (on your own pack, or the open
@@ -1306,6 +1306,7 @@ impl eframe::App for Maser {
                         self.layout.list = match n {
                             "1" => ListStyle::Scrolling,
                             "2" => ListStyle::Whole,
+                            "3" => ListStyle::AndyB,
                             _ => ListStyle::Resizable,
                         }
                     }

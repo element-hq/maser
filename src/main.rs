@@ -303,6 +303,24 @@ enum ListStyle {
     Scrolling,
     #[serde(alias = "Filtered")]
     Whole,
+    /// One flat list for working from the top until nothing is unread (`inbox_rank`), then what
+    /// is read, which collapses.
+    AndyB,
+}
+
+/// Where a room comes in the AndyB list: invites, mentions, notifications, other unread activity,
+/// then (10 on) what is read. Notifications and activity go people, favourites, rooms, low
+/// priority; what is read goes favourites, rooms, people, low priority.
+fn inbox_rank(r: &RoomSummary) -> u8 {
+    let kind = |order: [Section; 4]| order.iter().position(|s| *s == r.section).unwrap_or(2) as u8;
+    let unread = [Section::Dm, Section::Fav, Section::Room, Section::Low];
+    match r {
+        r if r.section == Section::Invite => 0,
+        r if r.mentions > 0 => 1,
+        r if r.notifs > 0 => 2 + kind(unread),
+        r if r.unread > 0 || r.marked => 6 + kind(unread),
+        _ => 10 + kind([Section::Fav, Section::Room, Section::Dm, Section::Low]),
+    }
 }
 
 /// `~/.maser/layout`: window rect, panel widths and the right panel's contents, so a relaunch

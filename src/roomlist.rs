@@ -70,6 +70,20 @@ impl Maser {
                     })
                     .filter(|(label, list)| !list.is_empty() || matches!(*label, "Rooms" | "Chats"))
                     .collect();
+                // (AndyB: all of it as two sections instead, in `inbox_rank`'s order and by name
+                // within that.)
+                let groups = if style == ListStyle::AndyB {
+                    let mut all: Vec<_> = groups.into_iter().flat_map(|(_, l)| l).collect();
+                    all.sort_by_cached_key(|(n, _)| {
+                        let r = &self.rooms[*n];
+                        (inbox_rank(r), r.name.to_lowercase())
+                    });
+                    let read = all.partition_point(|(n, _)| inbox_rank(&self.rooms[*n]) < 10);
+                    let rest = all.split_off(read);
+                    vec![("Unread", all), ("Read", rest)]
+                } else {
+                    groups
+                };
                 let open: Vec<bool> = groups
                     .iter()
                     .map(|(l, _)| !self.layout.collapsed.iter().any(|c| c == l))

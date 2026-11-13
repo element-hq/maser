@@ -201,6 +201,10 @@ impl Maser {
                     "Sections that each scroll, with lines between them",
                 ),
                 (ListStyle::Whole, "One list, with whole sections"),
+                (
+                    ListStyle::AndyB,
+                    "AndyB roomlist: what is unread, most pressing first, then the rest",
+                ),
             ] {
                 ui.radio_value(&mut self.layout.list, style, label);
             }
