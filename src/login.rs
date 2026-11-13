@@ -113,6 +113,44 @@ impl Maser {
         }
     }
 
+    /// "New section…": its name, then the room goes into it.
+    pub(crate) fn new_section_modal(&mut self, ctx: &egui::Context) {
+        let Some((room, whose, mut name)) = self.new_section.take() else {
+            return;
+        };
+        let (mut make, mut keep) = (false, true);
+        let resp = dialog(egui::Id::unique("new section"), ctx).show(ctx, |ui| {
+            ui.set_width(NARROW);
+            ui.label(bold("New section").size(FONT_SIZE_HEADING_SM));
+            ui.add_space(SPACE_3X);
+            let field = ui.add(
+                TextEdit::singleline(&mut name)
+                    .margin(FIELD)
+                    .hint_text("Name")
+                    .desired_width(f32::INFINITY),
+            );
+            make = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            if unclaimed(ui.ctx()) && !make {
+                field.request_focus();
+            }
+            ui.add_space(SPACE_3X);
+            ui.allocate_ui_with_layout(
+                Vec2::new(ui.available_width(), SPACE_9X),
+                Layout::right_to_left(Align::Center),
+                |ui| {
+                    make |= ui.add(action("Create", Act::Primary)).clicked();
+                    keep = !ui.add(action("Cancel", Act::Secondary)).clicked();
+                },
+            );
+        });
+        if make && !name.trim().is_empty() {
+            let cmd = RoomCmd::NewSection(room, name.trim().to_owned());
+            self.send_as(whose, Cmd::Rooms(cmd));
+        } else if keep && !resp.should_close() {
+            self.new_section = Some((room, whose, name));
+        }
+    }
+
     /// Homeserver, then what it takes to log in there: a password, or the browser (OAuth/MAS).
     fn login_form(&mut self, ui: &mut egui::Ui) {
         {

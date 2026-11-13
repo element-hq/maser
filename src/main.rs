@@ -117,6 +117,8 @@ struct RoomSummary {
     who: Vec<OwnedUserId>,
     /// Its threads worth a row under it: active in the last day, or with something unread.
     threads: Vec<ThreadRow>,
+    /// The custom section it is tagged into (its tag: `sdk::SECTION_TAG`...), if any.
+    custom: Option<String>,
     /// A call is going on in it.
     call: bool,
 }
@@ -612,15 +614,6 @@ enum Section {
     Low,
 }
 
-/// The room list's sections, in order, with their labels (which also key their saved layout).
-const SECTIONS: [(Section, &str); 5] = [
-    (Section::Invite, "Invites"),
-    (Section::Fav, "Favourites"),
-    (Section::Dm, "People"),
-    (Section::Room, "Rooms"),
-    (Section::Low, "Low priority"),
-];
-
 /// A joined space, what it lists as children (rooms and spaces) and which of our accounts are in
 /// it.
 #[derive(Clone, PartialEq)]
@@ -1039,6 +1032,12 @@ struct Maser {
     adding: bool,
     /// The account being asked about logging out of.
     logging_out: Option<OwnedUserId>,
+    /// The room list's custom sections and where Rooms and People come among them, in order, as
+    /// (tag, name): `sdk::sections`.
+    sections: Vec<(String, String)>,
+    /// "New section…" asked from a room's menu: the room to put in it, as whom, and the name so
+    /// far.
+    new_section: Option<(OwnedRoomId, Option<OwnedUserId>, String)>,
     /// The spaces in tree order with what was missed in each (id, name, avatar, count): worked
     /// out when the rooms or spaces change, not every frame (it is spaces x rooms).
     /// The right panel's views before this one (what Back returns to), the one shown last frame,

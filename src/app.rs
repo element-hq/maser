@@ -40,6 +40,8 @@ impl Maser {
             acting: None,
             adding: false,
             logging_out: None,
+            sections: vec![],
+            new_section: None,
             rail_cache: None,
             files_asked: None,
             powers: Default::default(),
@@ -1324,6 +1326,18 @@ impl eframe::App for Maser {
                         self.layout.by_name = on(2);
                         self.order_rooms();
                     }
+                    // section:<name> makes a room list section of the open room's own and puts
+                    // it there; unsection takes it out of any.
+                    Some(("section", name)) => {
+                        if let Some(room) = self.selected.clone() {
+                            self.send(Cmd::Rooms(RoomCmd::NewSection(room, name.to_owned())));
+                        }
+                    }
+                    None if k == "unsection" => {
+                        if let Some(room) = self.selected.clone() {
+                            self.send(Cmd::Rooms(RoomCmd::Section(room, None)));
+                        }
+                    }
                     Some(("pills", yn)) => self.layout.pills = yn == "yes",
                     Some(("pill", n)) => {
                         if let Some(on) = n
@@ -1603,6 +1617,7 @@ impl eframe::App for Maser {
             self.dialog(ctx);
             self.add_account_modal(ctx);
             self.logout_modal(ctx);
+            self.new_section_modal(ctx);
             // What pills were drawn without this frame: textures we have go in next frame, the
             // rest is asked of the SDK (which fetches each thing once).
             anim_always(self.layout.autoplay);

@@ -254,6 +254,7 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
     // The timeline is live (Timeline::subscribe diffs); the room list is a 1 s poll + diff.
     let mut tick = tokio::time::interval(Duration::from_secs(1));
     let (mut ticks, mut last_spaces) = (0u32, Vec::<Space>::new());
+    let mut last_sections = Vec::<(String, String)>::new();
     // When a message was last sent, until its echo (the next timeline diffs) is in.
     let mut sent: Option<std::time::Instant> = None;
     const SLOW: Duration = Duration::from_millis(250);
@@ -2009,6 +2010,26 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                                     None => spaces.push(sp),
                                 }
                             }
+                        }
+                        // The room list's custom sections, likewise (each account's, the first's
+                        // order first).
+                        let mut sections: Vec<(String, String)> = vec![];
+                        for s in accounts.iter().filter(|s| !off.iter().any(|u| is(s, u))) {
+                            for sec in sdk::sections(&s.client).await {
+                                if !sections.iter().any(|(t, _)| *t == sec.0) {
+                                    let chats =
+                                        sections.iter().position(|(t, _)| t == sdk::SECTION_CHATS);
+                                    let custom = sec.0.starts_with(sdk::SECTION_TAG);
+                                    sections.insert(
+                                        chats.filter(|_| custom).unwrap_or(sections.len()),
+                                        sec,
+                                    );
+                                }
+                            }
+                        }
+                        if sections != last_sections {
+                            last_sections = sections.clone();
+                            ui.send(move |m| m.sections = sections);
                         }
                         spaces.sort_by_key(|s| s.name.to_lowercase());
                         if spaces != last_spaces {

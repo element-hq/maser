@@ -6,6 +6,135 @@ use super::*;
 static REDACTIONS: std::sync::Mutex<std::collections::BTreeMap<String, (String, Option<String>)>> =
     std::sync::Mutex::new(std::collections::BTreeMap::new());
 
+/// Custom room list sections, as Element Web keeps them: a room is in one by a tag of this prefix
+/// (in its m.tag), and the sections' names and order are in the account's
+/// `im.vector.web.settings`, where the order also places Rooms ("chats") and People.
+pub(crate) const SECTION_TAG: &str = "element.io.section.";
+pub(crate) const SECTION_CHATS: &str = "chats";
+pub(crate) const SECTION_PEOPLE: &str = "im.vector.fake.direct";
+const SETTINGS: &str = "im.vector.web.settings";
+/// Which custom section each room is tagged into (rooms in none are not here): filled from the
+/// store at the start, then kept by the tag events that arrive.
+/// ponytail: by room alone, so a room two accounts tag differently is where the last heard says.
+pub(crate) static ROOM_SECTIONS: std::sync::Mutex<std::collections::BTreeMap<OwnedRoomId, String>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+fn note_section(room: &matrix_sdk::ruma::RoomId, tags: &matrix_sdk::ruma::events::tag::Tags) {
+    let tag = tags
+        .keys()
+        .map(|t| t.as_ref())
+        .find(|t| t.starts_with(SECTION_TAG));
+    let mut all = ROOM_SECTIONS.lock().unwrap();
+    match tag {
+        Some(t) => all.insert(room.to_owned(), t.to_owned()),
+        None => all.remove(room),
+    };
+}
+
+/// The account's sections in the order they are shown, as (tag, name): the custom ones, with
+/// Rooms and People (no name) where they come among them.
+pub(crate) async fn sections(client: &Client) -> Vec<(String, String)> {
+    let settings = client.account().account_data_raw(SETTINGS.into()).await;
+    let settings: serde_json::Value = settings
+        .ok()
+        .flatten()
+        .and_then(|r| serde_json::from_str(r.json().get()).ok())
+        .unwrap_or_default();
+    let name = |tag: &str| {
+        let s = settings.get("RoomList.CustomSectionData")?.get(tag)?;
+        (tag.starts_with(SECTION_TAG) && s.get("tag")?.as_str()? == tag)
+            .then(|| s.get("name")?.as_str().map(str::to_owned))?
+    };
+    let order = settings.get("RoomList.OrderedCustomSections");
+    let mut out: Vec<(String, String)> = order
+        .and_then(|o| o.as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|t| t.as_str())
+        .filter_map(|t| match t {
+            SECTION_CHATS | SECTION_PEOPLE => Some((t.to_owned(), String::new())),
+            t => Some((t.to_owned(), name(t)?)),
+        })
+        .collect();
+    let has = |out: &[(String, String)], t: &str| out.iter().any(|(o, _)| o == t);
+    if !has(&out, SECTION_PEOPLE) {
+        out.insert(0, (SECTION_PEOPLE.to_owned(), String::new()));
+    }
+    if !has(&out, SECTION_CHATS) {
+        out.push((SECTION_CHATS.to_owned(), String::new()));
+    }
+    out
+}
+
+/// Makes a section of that name (before Rooms, as Element does) and returns its tag.
+pub(crate) async fn new_section(client: &Client, name: &str) -> Result<String, String> {
+    let err = |e: matrix_sdk::Error| e.to_string();
+    let was = client.account().account_data_raw(SETTINGS.into()).await;
+    // (The event holds the rest of Element Web's settings too: all of it is written back.)
+    let mut settings: serde_json::Value = was
+        .map_err(err)?
+        .and_then(|r| serde_json::from_str(r.json().get()).ok())
+        .filter(serde_json::Value::is_object)
+        .unwrap_or_else(|| serde_json::json!({}));
+    let tag = format!("{SECTION_TAG}{}", matrix_sdk::ruma::TransactionId::new());
+    let mut order: Vec<String> = sections(client).await.into_iter().map(|(t, _)| t).collect();
+    let at = order
+        .iter()
+        .position(|t| t == SECTION_CHATS)
+        .unwrap_or(order.len());
+    order.insert(at, tag.clone());
+    settings["RoomList.OrderedCustomSections"] = serde_json::json!(order);
+    if !settings["RoomList.CustomSectionData"].is_object() {
+        settings["RoomList.CustomSectionData"] = serde_json::json!({});
+    }
+    settings["RoomList.CustomSectionData"][&tag] =
+        serde_json::json!({ "tag": tag, "name": name, "spaceId": "home-space" });
+    let raw = serde_json::value::to_raw_value(&settings).map_err(|e| e.to_string())?;
+    client
+        .account()
+        .set_account_data_raw(
+            SETTINGS.into(),
+            matrix_sdk::ruma::serde::Raw::from_json(raw),
+        )
+        .await
+        .map_err(err)?;
+    Ok(tag)
+}
+
+/// Puts the room in that section, or (None) in none. A room is in one of a custom section,
+/// Favourites and Low priority (as Element has it): the others' tags come off.
+pub(crate) async fn set_section(
+    client: &Client,
+    room: &matrix_sdk::ruma::RoomId,
+    tag: Option<&str>,
+) -> Result<(), String> {
+    use matrix_sdk::ruma::events::tag::{TagInfo, TagName};
+    let r = client.get_room(room).ok_or("no such room")?;
+    for old in r
+        .tags()
+        .await
+        .map_err(|e| e.to_string())?
+        .unwrap_or_default()
+        .into_keys()
+    {
+        let other = matches!(old, TagName::Favorite | TagName::LowPriority) && tag.is_some();
+        if old.as_ref().starts_with(SECTION_TAG) || other {
+            r.remove_tag(old).await.map_err(|e| e.to_string())?;
+        }
+    }
+    if let Some(t) = tag {
+        r.set_tag(TagName::from(t), TagInfo::new())
+            .await
+            .map_err(|e| e.to_string())?;
+    }
+    let mut all = ROOM_SECTIONS.lock().unwrap();
+    match tag {
+        Some(t) => all.insert(room.to_owned(), t.to_owned()),
+        None => all.remove(room),
+    };
+    Ok(())
+}
+
 pub(crate) use matrix_sdk_ui::timeline::thread_list_service::{
     ThreadListPaginationState, ThreadListService,
 };
@@ -365,6 +494,20 @@ impl Sdk {
                 }
             },
         );
+        // Which custom section each room is in (`ROOM_SECTIONS`): as stored, then as it changes.
+        client.add_event_handler(
+            |ev: matrix_sdk::ruma::events::tag::TagEvent, room: Room| async move {
+                note_section(room.room_id(), &ev.content.tags);
+            },
+        );
+        let c = client.clone();
+        tokio::spawn(async move {
+            for r in c.joined_rooms() {
+                if let Ok(Some(tags)) = r.tags().await {
+                    note_section(r.room_id(), &tags);
+                }
+            }
+        });
         // A message is removed: who by and why are kept for its "Message removed" line (the
         // timeline's own item of a message removed while we watch has lost them).
         let ui2 = ui.clone();
@@ -813,6 +956,7 @@ impl Sdk {
                     .is_some_and(|n| n.state() == matrix_sdk::RoomState::Joined)
             })
         };
+        let custom = ROOM_SECTIONS.lock().unwrap().clone();
         let rooms: Vec<RoomSummary> = all
             .filter(|(r, _)| !r.is_space() && !replaced(r))
             .map(|(r, invite)| {
@@ -914,6 +1058,7 @@ impl Sdk {
                     marked: r.is_marked_unread(),
                     who: me.clone().into_iter().collect(),
                     threads: vec![],
+                    custom: custom.get(r.room_id()).cloned(),
                     call: r.has_active_room_call(),
                     members: r.joined_members_count(),
                     members_synced: r.are_members_synced(),

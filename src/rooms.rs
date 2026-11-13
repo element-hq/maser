@@ -68,6 +68,10 @@ pub(crate) enum RoomCmd {
     Invite(OwnedRoomId, Vec<OwnedUserId>),
     /// Favourite (true) or low priority (false), on or off.
     Tag(OwnedRoomId, bool, bool),
+    /// Into that custom section of the room list (its tag), or out of any.
+    Section(OwnedRoomId, Option<String>),
+    /// Into a new section of that name.
+    NewSection(OwnedRoomId, String),
     /// Count the room as a direct chat (People) or not: m.direct.
     Direct(OwnedRoomId, bool),
     /// Mark as unread, or as read (the flag off, and a receipt on the newest message).
@@ -1015,10 +1019,36 @@ pub(crate) fn run(client: Client, ui: UiSender, cmd: RoomCmd) {
                     }
                 });
             }
+            RoomCmd::Section(room, tag) => {
+                if let Err(e) = sdk::set_section(&client, &room, tag.as_deref()).await {
+                    eprintln!("maser: section of {room}: {e}");
+                }
+                return;
+            }
+            RoomCmd::NewSection(room, name) => {
+                match sdk::new_section(&client, &name).await {
+                    Ok(tag) => {
+                        let t = tag.clone();
+                        ui.send(move |m| {
+                            let at = m.sections.iter().position(|(s, _)| s == sdk::SECTION_CHATS);
+                            m.sections.insert(at.unwrap_or(m.sections.len()), (t, name));
+                        });
+                        if let Err(e) = sdk::set_section(&client, &room, Some(&tag)).await {
+                            eprintln!("maser: section of {room}: {e}");
+                        }
+                    }
+                    Err(e) => eprintln!("maser: new section: {e}"),
+                }
+                return;
+            }
             RoomCmd::Tag(room, fav, on) => {
                 let Some(r) = client.get_room(&room) else {
                     return;
                 };
+                // (A favourite or low priority room is in no custom section.)
+                if on && let Err(e) = sdk::set_section(&client, &room, None).await {
+                    eprintln!("maser: section of {room}: {e}");
+                }
                 if let Err(e) = if fav {
                     r.set_is_favourite(on, None).await
                 } else {
