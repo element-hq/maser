@@ -123,6 +123,35 @@ pub(crate) fn progress(ui: &egui::Ui, rect: Rect, radius: f32, frac: f32) {
         .rect_filled(rect, (radius - 1.0).max(0.0), c(ACCENT));
 }
 
+/// How many pixels a point a PNG says it was made at (its pHYs chunk: a retina screenshot's says
+/// 144 dpi, 5669 pixels a metre), 1 where it does not say or it is no PNG.
+fn png_scale(png: &[u8]) -> u32 {
+    let at = png.windows(4).take(1 << 16).position(|w| w == b"pHYs");
+    match at.and_then(|at| png.get(at + 4..at + 13)) {
+        // (Pixels a metre across, and down, then the unit: 1 is the metre.)
+        Some(&[a, b, c, d, _, _, _, _, 1]) => (u32::from_be_bytes([a, b, c, d]) as f32 / 2834.6)
+            .round()
+            .clamp(1.0, 4.0) as u32,
+        _ => 1,
+    }
+}
+
+#[test]
+fn png_scale_reads_phys() {
+    let phys = |ppm: u32| {
+        [
+            b"pHYs".as_slice(),
+            &ppm.to_be_bytes(),
+            &ppm.to_be_bytes(),
+            &[1],
+        ]
+        .concat()
+    };
+    assert_eq!(png_scale(&phys(5669)), 2);
+    assert_eq!(png_scale(&phys(2835)), 1);
+    assert_eq!(png_scale(b"no such chunk"), 1);
+}
+
 /// Image info plus a JPEG thumbnail and blurhash for an outgoing image; None if it isn't a
 /// decodable image.
 pub(crate) fn thumbnail(
@@ -134,7 +163,9 @@ pub(crate) fn thumbnail(
     use matrix_sdk::attachment::{BaseImageInfo, Thumbnail};
     let img = load_image(path)?;
     let size = std::fs::metadata(path).ok().map(|m| m.len());
-    let (w, h) = (img.width(), img.height());
+    // (Its size as sent is in points: a retina screenshot's is half its pixels.)
+    let scale = std::fs::read(path).map_or(1, |b| png_scale(&b));
+    let (w, h) = (img.width() / scale, img.height() / scale);
     let t = if w > 800 || h > 800 {
         img.thumbnail(800, 800)
     } else {
@@ -322,11 +353,8 @@ impl Maser {
                 .min(ctx.content_rect().size() - Vec2::new(SPACE_16X, 180.0));
             match tex {
                 Some((t, size)) => {
-                    // At its pixel size at most (as the timeline will show it), never scaled up.
-                    let size = size
-                        * (max.x / size.x)
-                            .min(max.y / size.y)
-                            .min(1.0 / ctx.pixels_per_point());
+                    // Never scaled up.
+                    let size = size * (max.x / size.x).min(max.y / size.y).min(1.0);
                     ui.set_width(size.x.max(320.0));
                     ui.vertical_centered(|ui| {
                         ui.add(egui::Image::from_texture((t, size)).corner_radius(4.0))
@@ -472,17 +500,11 @@ impl Maser {
     /// Thumbnail (or blurhash, or grey) fitted into 800x600 and the column; click opens the viewer.
     /// Returns where it was drawn.
     pub(crate) fn media(&mut self, ui: &mut egui::Ui, m: &Media) -> Rect {
-        // An image's pixels are the screen's (a retina screenshot is not drawn twice its size).
-        // ponytail: nothing in the event says what scale an image was made at, so a small 1x image
-        // is small on a retina screen; GIFs and video (never screenshots) keep a point per
-        // pixel.
-        let k = if m.video || m.mime == "image/gif" {
-            1.0
-        } else {
-            ui.ctx().pixels_per_point()
-        };
+        // The size an event gives is in points, as other clients draw it (and as those that know
+        // a retina screenshot's scale send it: half its pixels, as `thumbnail` does).
+        // ponytail: a retina screenshot from a client that sends its pixel size is twice as big.
         let (w, h) = if m.w > 0 && m.h > 0 {
-            (m.w as f32 / k, m.h as f32 / k)
+            (m.w as f32, m.h as f32)
         } else {
             (800.0, 600.0)
         };
