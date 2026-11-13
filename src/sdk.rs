@@ -1155,11 +1155,12 @@ impl Sdk {
     /// The room list's threads: each room's are listed (a request) when its activity or unread
     /// count changes, and their unread state read from the event cache every time.
     pub(crate) async fn threads(&mut self, rooms: &mut [RoomSummary]) {
+        const DAY: u64 = 86_400_000;
         let day = (std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_millis() as u64)
             .unwrap_or(0))
-        .saturating_sub(86_400_000);
+        .saturating_sub(DAY);
         for r in rooms.iter_mut().filter(|r| r.section != Section::Invite) {
             let Some(room) = self.client.get_room(&r.id) else {
                 continue;
@@ -1250,7 +1251,8 @@ impl Sdk {
                 .cloned()
                 .unwrap_or_default();
             thread_unread(&room, &mut rows).await;
-            rows.retain(|t| t.ts >= day || t.unread > 0);
+            // (Only those with something unread, and active in the last week.)
+            rows.retain(|t| (t.unread > 0 || t.notifs > 0) && t.ts >= day.saturating_sub(6 * DAY));
             rows.sort_by(|a, b| b.ts.cmp(&a.ts)); // the most recently active first
             r.threads = rows;
         }

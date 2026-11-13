@@ -115,7 +115,7 @@ struct RoomSummary {
     marked: bool,
     /// Which of our accounts are in it.
     who: Vec<OwnedUserId>,
-    /// Its threads worth a row under it: active in the last day, or with something unread.
+    /// Its threads worth a row under it: with something unread, and active in the last week.
     threads: Vec<ThreadRow>,
     /// The custom section it is tagged into (its tag: `sdk::SECTION_TAG`...), if any.
     custom: Option<String>,
