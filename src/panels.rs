@@ -522,73 +522,97 @@ impl Maser {
                                 ui.available_height(),
                                 ui.ctx().data(|d| d.get_temp(key)).unwrap_or(0.0),
                             );
-                            let h = egui::ScrollArea::vertical()
+                            let mut area = egui::ScrollArea::vertical()
                                 .id_salt("threads")
                                 .auto_shrink(false)
-                                .stick_to_bottom(true)
-                                .show(ui, |ui| {
-                                    ui.add_space((view - was).max(0.0));
-                                    let top = ui.cursor().top();
-                                    for (n, t) in rows.iter().rev().enumerate() {
-                                        // A hairline between one thread and the next, across the
-                                        // whole panel (through its 8 px margins).
-                                        if n > 0 {
-                                            let (line, _) = ui.allocate_exact_size(
-                                                Vec2::new(ui.available_width(), 1.0),
-                                                Sense::hover(),
-                                            );
-                                            ui.painter()
-                                                .with_clip_rect(
-                                                    ui.clip_rect()
-                                                        .expand2(Vec2::new(SPACE_2X, 0.0)),
-                                                )
-                                                .rect_filled(
-                                                    line.expand2(Vec2::new(SPACE_2X, 0.0)),
-                                                    0.0,
-                                                    c(BORDER),
-                                                );
-                                            ui.add_space(SPACE_2X);
-                                        }
-                                        // The root as the timeline has it, then (past an ellipsis
-                                        // for what is between) the newest reply.
-                                        let row = ui
-                                            .scope_builder(
-                                                egui::UiBuilder::new().sense(Sense::click()),
-                                                |ui| {
-                                                    self.said(ui, &t.first, None);
-                                                    if let Some(l) = &t.latest {
-                                                        if t.replies > 1 {
-                                                            ui.horizontal(|ui| {
-                                                                ui.add_space(AVATAR + SPACE_2X);
-                                                                ui.label(
-                                                                    RichText::new("…")
-                                                                        .color(c(TEXT_SECONDARY)),
-                                                                );
-                                                            });
-                                                        }
-                                                        ui.add_space(SPACE_1X);
-                                                        self.said(ui, l, Some(t));
-                                                    }
-                                                },
+                                .stick_to_bottom(true);
+                            let jump = egui::Id::new("threads jump");
+                            if let Some(y) = ui.ctx().data_mut(|d| d.remove_temp::<f32>(jump)) {
+                                area = area.vertical_scroll_offset(y);
+                            }
+                            let out = area.show(ui, |ui| {
+                                // (The test hook's wheel, while the pointer is over the list.)
+                                if ui.rect_contains_pointer(ui.clip_rect())
+                                    && let Some(d) = self.inject_scroll.take()
+                                {
+                                    ui.scroll_with_delta(Vec2::new(0.0, d));
+                                }
+                                ui.add_space((view - was).max(0.0));
+                                let top = ui.cursor().top();
+                                for (n, t) in rows.iter().rev().enumerate() {
+                                    // A hairline between one thread and the next, across the
+                                    // whole panel (through its 8 px margins).
+                                    if n > 0 {
+                                        let (line, _) = ui.allocate_exact_size(
+                                            Vec2::new(ui.available_width(), 1.0),
+                                            Sense::hover(),
+                                        );
+                                        ui.painter()
+                                            .with_clip_rect(
+                                                ui.clip_rect().expand2(Vec2::new(SPACE_2X, 0.0)),
                                             )
-                                            .response
-                                            .on_hover_cursor(egui::CursorIcon::PointingHand)
-                                            .on_hover_text(format!(
-                                                "{} {}",
-                                                t.replies,
-                                                if t.replies == 1 { "reply" } else { "replies" }
-                                            ));
-                                        if row.clicked() {
-                                            self.open_thread(t.root.clone());
-                                        }
+                                            .rect_filled(
+                                                line.expand2(Vec2::new(SPACE_2X, 0.0)),
+                                                0.0,
+                                                c(BORDER),
+                                            );
                                         ui.add_space(SPACE_2X);
                                     }
-                                    ui.cursor().top() - top
-                                })
-                                .inner;
+                                    // The root as the timeline has it, then (past an ellipsis
+                                    // for what is between) the newest reply.
+                                    let row = ui
+                                        .scope_builder(
+                                            egui::UiBuilder::new().sense(Sense::click()),
+                                            |ui| {
+                                                self.said(ui, &t.first, None);
+                                                if let Some(l) = &t.latest {
+                                                    if t.replies > 1 {
+                                                        ui.horizontal(|ui| {
+                                                            ui.add_space(AVATAR + SPACE_2X);
+                                                            ui.label(
+                                                                RichText::new("…")
+                                                                    .color(c(TEXT_SECONDARY)),
+                                                            );
+                                                        });
+                                                    }
+                                                    ui.add_space(SPACE_1X);
+                                                    self.said(ui, l, Some(t));
+                                                }
+                                            },
+                                        )
+                                        .response
+                                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                        .on_hover_text(format!(
+                                            "{} {}",
+                                            t.replies,
+                                            if t.replies == 1 { "reply" } else { "replies" }
+                                        ));
+                                    if row.clicked() {
+                                        self.open_thread(t.root.clone());
+                                    }
+                                    ui.add_space(SPACE_2X);
+                                }
+                                ui.cursor().top() - top
+                            });
+                            let h = out.inner;
                             if (h - was).abs() > 0.5 {
+                                // Older threads came in above: what was in view stays there.
+                                if std::mem::take(&mut self.threads_shift) && was > 0.0 {
+                                    let y = out.state.offset().y + h - was;
+                                    ui.ctx().data_mut(|d| d.insert_temp(jump, y));
+                                }
                                 ui.ctx().data_mut(|d| d.insert_temp(key, h));
                                 ui.ctx().request_discard("threads height");
+                            }
+                            // Within a screen of the oldest listed (as a list shorter than the
+                            // panel is from the start): the page before them is asked for.
+                            if self.threads_more
+                                && !self.threads_asked
+                                && out.state.offset().y < view
+                                && let Some(room) = self.selected.clone()
+                            {
+                                self.threads_asked = true;
+                                self.send(Cmd::MoreThreads(room));
                             }
                         }
                     }

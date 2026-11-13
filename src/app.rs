@@ -129,6 +129,9 @@ impl Maser {
             ac_off: None,
             ac_asked: None,
             threads: None,
+            threads_more: false,
+            threads_asked: false,
+            threads_shift: false,
             files: None,
             pending_open: None,
             thread_root: None,
@@ -651,6 +654,7 @@ impl Maser {
             return;
         } // the fields below are the thread's just now
         (self.thread, self.threads) = (None, None);
+        (self.threads_more, self.threads_asked, self.threads_shift) = (false, false, false);
         // A room come to other than by stepping through the trail goes on its end (dropping what
         // was ahead).
         if self.trail.0.get(self.trail.1) != Some(&id) {

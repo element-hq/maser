@@ -417,15 +417,39 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                             });
                         }
                     }
-                    Cmd::Threads(room) => {
-                        if let Some(r) = accounts.get(cur).and_then(|s| s.client.get_room(&room)) {
+                    // The room's threads as listed so far (their first page, when none are);
+                    // MoreThreads: and the page after. The list is kept while the room's is the
+                    // one asked for, so what was paged to stays when the panel is come back to.
+                    c @ (Cmd::Threads(_) | Cmd::MoreThreads(_)) => {
+                        let more = matches!(c, Cmd::MoreThreads(_));
+                        let (Cmd::Threads(room) | Cmd::MoreThreads(room)) = c else {
+                            continue;
+                        };
+                        if let Some(s) = accounts.get_mut(cur)
+                            && let Some(r) = s.client.get_room(&room)
+                        {
+                            let list = match &s.thread_list {
+                                Some((id, list)) if *id == room => list.clone(),
+                                _ => Arc::new(sdk::ThreadListService::new(r.clone())),
+                            };
+                            s.thread_list = Some((room.clone(), list.clone()));
                             let ui = ui.clone();
                             tokio::spawn(async move {
-                                let mut rows = list_threads(&r).await;
+                                if (more || list.items().is_empty())
+                                    && let Err(e) = list.paginate().await
+                                {
+                                    eprintln!("maser: threads: {e:?}");
+                                }
+                                let mut rows = thread_rows(&list);
                                 thread_unread(&r, &mut rows).await;
+                                let end =
+                                    sdk::ThreadListPaginationState::Idle { end_reached: true };
+                                let left = list.pagination_state() != end;
                                 ui.send(move |m| {
                                     if m.selected.as_ref() == Some(&room) {
-                                        m.threads = Some(rows);
+                                        m.threads_shift = more && m.threads.is_some();
+                                        (m.threads, m.threads_more) = (Some(rows), left);
+                                        m.threads_asked = false;
                                     }
                                 });
                             });
