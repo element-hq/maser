@@ -98,7 +98,7 @@ impl Maser {
                 Vec2::new(ui.available_width(), SPACE_9X),
                 Layout::right_to_left(Align::Center),
                 |ui| {
-                    if ui.add(action("Log out", Act::Destructive)).clicked() {
+                    if confirmed(ui.add(action("Log out", Act::Destructive))) {
                         self.send(Cmd::Logout(user.clone()));
                         self.logging_out = None;
                     }
