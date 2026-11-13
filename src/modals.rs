@@ -5,130 +5,367 @@ use super::*;
 impl Maser {
     /// Fast switcher: filters rooms by name, canonical alias and (DMs) the other's id; arrows move, Enter opens, Esc closes.
     pub(crate) fn switcher(&mut self, ctx: &egui::Context) {
-        let Some((mut q, mut sel)) = self.switcher.take() else { return };
+        let Some((mut q, mut sel)) = self.switcher.take() else {
+            return;
+        };
         let ql = q.to_lowercase();
-        let mut found: Vec<&RoomSummary> = self.rooms.iter()
-            .filter(|r| r.section != Section::Invite).filter(|r| ql.is_empty() || r.name.to_lowercase().contains(&ql) || [&r.alias, &r.dm].into_iter().flatten().any(|a| a.to_lowercase().contains(&ql))).collect();
+        let mut found: Vec<&RoomSummary> = self
+            .rooms
+            .iter()
+            .filter(|r| r.section != Section::Invite)
+            .filter(|r| {
+                ql.is_empty()
+                    || r.name.to_lowercase().contains(&ql)
+                    || [&r.alias, &r.dm]
+                        .into_iter()
+                        .flatten()
+                        .any(|a| a.to_lowercase().contains(&ql))
+            })
+            .collect();
         // Those looked at last (this session) first, then by their latest activity; the one we are in, last.
-        found.sort_by_key(|r| (self.selected.as_ref() == Some(&r.id), std::cmp::Reverse(self.trail.0.iter().rposition(|t| *t == r.id)), std::cmp::Reverse(r.ts)));
-        let mut hits: Vec<(OwnedRoomId, String, Option<String>, Option<OwnedMxcUri>)> = found.into_iter().map(|r| (r.id.clone(), r.name.clone(), r.alias.clone().or(r.dm.clone()), r.avatar.clone())).collect();
+        found.sort_by_key(|r| {
+            (
+                self.selected.as_ref() == Some(&r.id),
+                std::cmp::Reverse(self.trail.0.iter().rposition(|t| *t == r.id)),
+                std::cmp::Reverse(r.ts),
+            )
+        });
+        let mut hits: Vec<(OwnedRoomId, String, Option<String>, Option<OwnedMxcUri>)> = found
+            .into_iter()
+            .map(|r| {
+                (
+                    r.id.clone(),
+                    r.name.clone(),
+                    r.alias.clone().or(r.dm.clone()),
+                    r.avatar.clone(),
+                )
+            })
+            .collect();
         // Spaces too (after the rooms): picking one narrows the room list to it.
-        hits.extend(self.spaces.iter().filter(|s| !ql.is_empty() && s.name.to_lowercase().contains(&ql)).map(|s| (s.id.clone(), s.name.clone(), Some("Space".to_owned()), s.avatar.clone())));
+        hits.extend(
+            self.spaces
+                .iter()
+                .filter(|s| !ql.is_empty() && s.name.to_lowercase().contains(&ql))
+                .map(|s| {
+                    (
+                        s.id.clone(),
+                        s.name.clone(),
+                        Some("Space".to_owned()),
+                        s.avatar.clone(),
+                    )
+                }),
+        );
         // ponytail: the first 50 only (every row is laid out each frame); type more to narrow it.
         hits.truncate(50);
         sel = sel.min(hits.len().saturating_sub(1));
-        let (esc, enter, up, down) = ctx.input_mut(|i| (
-            i.consume_key(egui::Modifiers::NONE, egui::Key::Escape), i.consume_key(egui::Modifiers::NONE, egui::Key::Enter),
-            i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp), i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown)));
-        if up { sel = sel.saturating_sub(1); }
-        if down && sel + 1 < hits.len() { sel += 1; }
-        let mut pick = if enter { hits.get(sel).map(|h| h.0.clone()) } else { None };
+        let (esc, enter, up, down) = ctx.input_mut(|i| {
+            (
+                i.consume_key(egui::Modifiers::NONE, egui::Key::Escape),
+                i.consume_key(egui::Modifiers::NONE, egui::Key::Enter),
+                i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp),
+                i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown),
+            )
+        });
+        if up {
+            sel = sel.saturating_sub(1);
+        }
+        if down && sel + 1 < hits.len() {
+            sel += 1;
+        }
+        let mut pick = if enter {
+            hits.get(sel).map(|h| h.0.clone())
+        } else {
+            None
+        };
         let mut keep = !esc && pick.is_none();
-        let win = egui::Window::new("switcher").title_bar(false).resizable(false).collapsible(false).fixed_size([480.0, 0.0])
-            .anchor(egui::Align2::CENTER_TOP, [0.0, 80.0]).show(ctx, |ui| {
+        let win = egui::Window::new("switcher")
+            .title_bar(false)
+            .resizable(false)
+            .collapsible(false)
+            .fixed_size([480.0, 0.0])
+            .anchor(egui::Align2::CENTER_TOP, [0.0, 80.0])
+            .show(ctx, |ui| {
                 ui.set_width(480.0); // whatever the results: long names truncate
-                let edit = ui.add(egui::TextEdit::singleline(&mut q).margin(FIELD).hint_text("Switch to room…").desired_width(f32::INFINITY));
-                if edit.changed() { sel = 0; }
-                edit.request_focus();
-                if hits.is_empty() { ui.label(RichText::new("No rooms").color(c(TEXT_SECONDARY))); }
-                egui::ScrollArea::vertical().max_height(8.0 * 40.0).min_scrolled_height(8.0 * 40.0).auto_shrink([false, true]).show(ui, |ui| {
-                for (i, (id, name, alias, avatar)) in hits.iter().enumerate() {
-                    let bg = ui.painter().add(egui::Shape::Noop);
-                    let resp = ui.scope_builder(egui::UiBuilder::new().sense(Sense::click()), |ui| {
-                        ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), 36.0), Layout::left_to_right(Align::Center), |ui| {
-                            ui.set_min_width(ui.available_width());
-                            self.avatar(ui, avatar.as_ref(), id.as_str(), name, 28.0);
-                            ui.add(Label::new(bold(name)).truncate().selectable(false));
-                            if let Some(a) = alias { ui.add(Label::new(RichText::new(a).size(FONT_SIZE_BODY_SM).color(c(TEXT_SECONDARY))).truncate().selectable(false)); }
-                        });
-                    }).response;
-                    if resp.hovered() && ui.input(|i| i.pointer.is_moving()) { sel = i; } // else arrows win
-                    if resp.clicked() { pick = Some(id.clone()); keep = false; }
-                    if sel == i {
-                        ui.painter().set(bg, egui::Shape::rect_filled(resp.rect.expand(SPACE_0_5X), 6.0, c(SELECTED)));
-                        if up || down { resp.scroll_to_me(None); }
-                    }
+                let edit = ui.add(
+                    egui::TextEdit::singleline(&mut q)
+                        .margin(FIELD)
+                        .hint_text("Switch to room…")
+                        .desired_width(f32::INFINITY),
+                );
+                if edit.changed() {
+                    sel = 0;
                 }
-                });
+                edit.request_focus();
+                if hits.is_empty() {
+                    ui.label(RichText::new("No rooms").color(c(TEXT_SECONDARY)));
+                }
+                egui::ScrollArea::vertical()
+                    .max_height(8.0 * 40.0)
+                    .min_scrolled_height(8.0 * 40.0)
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| {
+                        for (i, (id, name, alias, avatar)) in hits.iter().enumerate() {
+                            let bg = ui.painter().add(egui::Shape::Noop);
+                            let resp = ui
+                                .scope_builder(egui::UiBuilder::new().sense(Sense::click()), |ui| {
+                                    ui.allocate_ui_with_layout(
+                                        Vec2::new(ui.available_width(), 36.0),
+                                        Layout::left_to_right(Align::Center),
+                                        |ui| {
+                                            ui.set_min_width(ui.available_width());
+                                            self.avatar(
+                                                ui,
+                                                avatar.as_ref(),
+                                                id.as_str(),
+                                                name,
+                                                28.0,
+                                            );
+                                            ui.add(
+                                                Label::new(bold(name)).truncate().selectable(false),
+                                            );
+                                            if let Some(a) = alias {
+                                                ui.add(
+                                                    Label::new(
+                                                        RichText::new(a)
+                                                            .size(FONT_SIZE_BODY_SM)
+                                                            .color(c(TEXT_SECONDARY)),
+                                                    )
+                                                    .truncate()
+                                                    .selectable(false),
+                                                );
+                                            }
+                                        },
+                                    );
+                                })
+                                .response;
+                            if resp.hovered() && ui.input(|i| i.pointer.is_moving()) {
+                                sel = i;
+                            } // else arrows win
+                            if resp.clicked() {
+                                pick = Some(id.clone());
+                                keep = false;
+                            }
+                            if sel == i {
+                                ui.painter().set(
+                                    bg,
+                                    egui::Shape::rect_filled(
+                                        resp.rect.expand(SPACE_0_5X),
+                                        6.0,
+                                        c(SELECTED),
+                                    ),
+                                );
+                                if up || down {
+                                    resp.scroll_to_me(None);
+                                }
+                            }
+                        }
+                    });
             });
         // Click outside the window closes it.
-        if let Some(w) = win && let Some(p) = ctx.input(|i| i.pointer.interact_pos().filter(|_| i.pointer.any_click())) && !w.response.rect.contains(p) { keep = false; }
-        if let Some(id) = pick { if self.spaces.iter().any(|s| s.id == id) { self.space = Some(id); } else { self.open(id); } }
-        if keep { self.switcher = Some((q, sel)); }
+        if let Some(w) = win
+            && let Some(p) =
+                ctx.input(|i| i.pointer.interact_pos().filter(|_| i.pointer.any_click()))
+            && !w.response.rect.contains(p)
+        {
+            keep = false;
+        }
+        if let Some(id) = pick {
+            if self.spaces.iter().any(|s| s.id == id) {
+                self.space = Some(id);
+            } else {
+                self.open(id);
+            }
+        }
+        if keep {
+            self.switcher = Some((q, sel));
+        }
     }
     /// Search messages (the SDK's index of what the event cache has seen): of the open room or
     /// all of them, searched as the term is typed; a result goes to its message.
     // ponytail: the index holds what has been received since it was turned on (sync and scrollback), not a room's whole history; ask the server too if older messages matter.
     pub(crate) fn search_modal(&mut self, ctx: &egui::Context) {
-        let Some(mut s) = self.search.take() else { return };
-        let (was, mut go, mut close) = ((s.q.clone(), s.all), None, ctx.input(|i| i.key_pressed(egui::Key::Escape)));
+        let Some(mut s) = self.search.take() else {
+            return;
+        };
+        let (was, mut go, mut close) = (
+            (s.q.clone(), s.all),
+            None,
+            ctx.input(|i| i.key_pressed(egui::Key::Escape)),
+        );
         let opening = !s.focused; // the click that opened it is not a click away from it
         // A sheet hung from the room header: as wide as the room (to a point), most of its height.
         let width = (self.centre.width() - SPACE_8X).clamp(320.0, 960.0);
         let height = (ctx.content_rect().height() - HEADER - SPACE_16X).max(240.0);
-        let area = egui::Area::new(egui::Id::unique("search")).order(egui::Order::Foreground).fixed_pos(pos2(self.centre.center().x - width / 2.0, HEADER - 1.0)).show(ctx, |ui| egui::Frame::popup(ui.style()).inner_margin(SPACE_3X as i8).corner_radius(egui::CornerRadius { nw: 0, ne: 0, sw: 10, se: 10 }).show(ui, |ui| {
-            ui.set_width(width - SPACE_6X);
-            ui.set_height(height);
-            ui.horizontal(|ui| {
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    close |= self.icon_button(ui, "close").clicked();
-                    let edit = ui.add(TextEdit::singleline(&mut s.q).margin(FIELD).hint_text("Search messages…").desired_width(f32::INFINITY));
-                    if !std::mem::replace(&mut s.focused, true) { edit.request_focus(); }
-                });
-            });
-            ui.add_space(SPACE_1X);
-            ui.horizontal(|ui| {
-                ui.radio_value(&mut s.all, false, "This room");
-                ui.radio_value(&mut s.all, true, "All rooms");
-                if s.busy { ui.spinner(); }
-            });
-            ui.add_space(SPACE_2X);
-            egui::ScrollArea::vertical().id_salt("search").auto_shrink(false).show(ui, |ui| {
-                if s.hits.is_empty() && !s.busy && !s.q.trim().is_empty() { ui.label(RichText::new("Nothing found").color(c(TEXT_SECONDARY))); }
-                for (n, h) in s.hits.iter().enumerate() {
-                    // Each as the timeline has it, between the messages either side (dimmed); hairlines between results.
-                    if n > 0 { ui.painter().hline(ui.max_rect().x_range(), ui.cursor().top(), ui.visuals().widgets.noninteractive.bg_stroke); }
-                    ui.add_space(SPACE_3X);
-                    let bg = ui.painter().add(egui::Shape::Noop);
-                    let row = ui.scope_builder(egui::UiBuilder::new().sense(Sense::click()), |ui| {
-                        ui.set_width(ui.available_width());
-                        if s.all { ui.add(Label::new(RichText::new(&h.room_name).size(FONT_SIZE_BODY_SM).color(c(TEXT_SECONDARY))).truncate().selectable(false)); ui.add_space(SPACE_1X); }
-                        if let Some(b) = &h.before { ui.scope(|ui| { ui.set_opacity(0.45); self.said(ui, b, None); }); ui.add_space(SPACE_1_5X); }
-                        self.said_with(ui, &h.hit, None, &s.q, 8);
-                        if let Some(a) = &h.after { ui.add_space(SPACE_1_5X); ui.scope(|ui| { ui.set_opacity(0.45); self.said(ui, a, None); }); }
-                    }).response.on_hover_cursor(egui::CursorIcon::PointingHand);
-                    if row.hovered() { ui.painter().set(bg, egui::Shape::rect_filled(row.rect.expand2(Vec2::new(SPACE_1X, SPACE_1_5X)), 6.0, veil(8))); }
-                    if row.clicked() { go = Some((h.room.clone(), h.id.clone())); }
-                    ui.add_space(SPACE_3X);
-                }
-            });
-        })).response;
+        let area = egui::Area::new(egui::Id::unique("search"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(pos2(self.centre.center().x - width / 2.0, HEADER - 1.0))
+            .show(ctx, |ui| {
+                egui::Frame::popup(ui.style())
+                    .inner_margin(SPACE_3X as i8)
+                    .corner_radius(egui::CornerRadius {
+                        nw: 0,
+                        ne: 0,
+                        sw: 10,
+                        se: 10,
+                    })
+                    .show(ui, |ui| {
+                        ui.set_width(width - SPACE_6X);
+                        ui.set_height(height);
+                        ui.horizontal(|ui| {
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                close |= self.icon_button(ui, "close").clicked();
+                                let edit = ui.add(
+                                    TextEdit::singleline(&mut s.q)
+                                        .margin(FIELD)
+                                        .hint_text("Search messages…")
+                                        .desired_width(f32::INFINITY),
+                                );
+                                if !std::mem::replace(&mut s.focused, true) {
+                                    edit.request_focus();
+                                }
+                            });
+                        });
+                        ui.add_space(SPACE_1X);
+                        ui.horizontal(|ui| {
+                            ui.radio_value(&mut s.all, false, "This room");
+                            ui.radio_value(&mut s.all, true, "All rooms");
+                            if s.busy {
+                                ui.spinner();
+                            }
+                        });
+                        ui.add_space(SPACE_2X);
+                        egui::ScrollArea::vertical()
+                            .id_salt("search")
+                            .auto_shrink(false)
+                            .show(ui, |ui| {
+                                if s.hits.is_empty() && !s.busy && !s.q.trim().is_empty() {
+                                    ui.label(
+                                        RichText::new("Nothing found").color(c(TEXT_SECONDARY)),
+                                    );
+                                }
+                                for (n, h) in s.hits.iter().enumerate() {
+                                    // Each as the timeline has it, between the messages either side (dimmed); hairlines between results.
+                                    if n > 0 {
+                                        ui.painter().hline(
+                                            ui.max_rect().x_range(),
+                                            ui.cursor().top(),
+                                            ui.visuals().widgets.noninteractive.bg_stroke,
+                                        );
+                                    }
+                                    ui.add_space(SPACE_3X);
+                                    let bg = ui.painter().add(egui::Shape::Noop);
+                                    let row = ui
+                                        .scope_builder(
+                                            egui::UiBuilder::new().sense(Sense::click()),
+                                            |ui| {
+                                                ui.set_width(ui.available_width());
+                                                if s.all {
+                                                    ui.add(
+                                                        Label::new(
+                                                            RichText::new(&h.room_name)
+                                                                .size(FONT_SIZE_BODY_SM)
+                                                                .color(c(TEXT_SECONDARY)),
+                                                        )
+                                                        .truncate()
+                                                        .selectable(false),
+                                                    );
+                                                    ui.add_space(SPACE_1X);
+                                                }
+                                                if let Some(b) = &h.before {
+                                                    ui.scope(|ui| {
+                                                        ui.set_opacity(0.45);
+                                                        self.said(ui, b, None);
+                                                    });
+                                                    ui.add_space(SPACE_1_5X);
+                                                }
+                                                self.said_with(ui, &h.hit, None, &s.q, 8);
+                                                if let Some(a) = &h.after {
+                                                    ui.add_space(SPACE_1_5X);
+                                                    ui.scope(|ui| {
+                                                        ui.set_opacity(0.45);
+                                                        self.said(ui, a, None);
+                                                    });
+                                                }
+                                            },
+                                        )
+                                        .response
+                                        .on_hover_cursor(egui::CursorIcon::PointingHand);
+                                    if row.hovered() {
+                                        ui.painter().set(
+                                            bg,
+                                            egui::Shape::rect_filled(
+                                                row.rect.expand2(Vec2::new(SPACE_1X, SPACE_1_5X)),
+                                                6.0,
+                                                veil(8),
+                                            ),
+                                        );
+                                    }
+                                    if row.clicked() {
+                                        go = Some((h.room.clone(), h.id.clone()));
+                                    }
+                                    ui.add_space(SPACE_3X);
+                                }
+                            });
+                    })
+            })
+            .response;
         close |= !opening && area.clicked_elsewhere();
         // Searched again whenever what is asked changes; an answer to an earlier asking is dropped.
         if (s.q.clone(), s.all) != was {
             s.seq += 1;
-            if s.q.trim().is_empty() { (s.hits, s.busy) = (vec![], false); }
-            else if let Some(room) = self.selected.clone() { s.busy = true; self.send(Cmd::Search(s.q.clone(), room, s.all, s.seq)); }
+            if s.q.trim().is_empty() {
+                (s.hits, s.busy) = (vec![], false);
+            } else if let Some(room) = self.selected.clone() {
+                s.busy = true;
+                self.send(Cmd::Search(s.q.clone(), room, s.all, s.seq));
+            }
         }
         if let Some((room, id)) = go {
-            if self.selected.as_ref() != Some(&room) { self.open(room); }
-            self.goto = Some(Goto { id, pages: 0, settle: 3 });
-        } else if !close { self.search = Some(s); }
+            if self.selected.as_ref() != Some(&room) {
+                self.open(room);
+            }
+            self.goto = Some(Goto {
+                id,
+                pages: 0,
+                settle: 3,
+            });
+        } else if !close {
+            self.search = Some(s);
+        }
     }
 
     /// An unverified device: recovery key or emoji comparison with another device. There is no
     /// putting it off: the only other way out is to log out.
     /// Also hosts an incoming request from another device, whatever the state.
     pub(crate) fn verify_modal(&mut self, ctx: &egui::Context) {
-        if self.logging_out.is_some() { return; } // being asked about, from here
+        if self.logging_out.is_some() {
+            return;
+        } // being asked about, from here
         if self.verified == Some(true) && matches!(self.verify, Verify::Idle | Verify::Done) {
             self.verify = Verify::Idle;
             self.recovery_key.clear(); // used: not there for the next account's
             // On to the next account left unverified: none gets by.
-            match self.unverified.iter().next().cloned() { Some(u) => (self.verify_as, self.verified) = (Some(u), Some(false)), None => return }
+            match self.unverified.iter().next().cloned() {
+                Some(u) => (self.verify_as, self.verified) = (Some(u), Some(false)),
+                None => return,
+            }
         }
-        if self.verify == Verify::Idle && (self.verified != Some(false) || self.verify_later) { return; }
-        if std::env::var_os("MASER_TRACE").is_some() && ctx.current_pass_index() == 0 { eprintln!("modal: t {:.3} {}", t(), match &self.verify { Verify::Idle => "idle", Verify::Busy(_) => "busy", Verify::Emoji(_) => "emoji", Verify::Done => "done", Verify::Failed(_) => "failed" }); }
+        if self.verify == Verify::Idle && (self.verified != Some(false) || self.verify_later) {
+            return;
+        }
+        if std::env::var_os("MASER_TRACE").is_some() && ctx.current_pass_index() == 0 {
+            eprintln!(
+                "modal: t {:.3} {}",
+                t(),
+                match &self.verify {
+                    Verify::Idle => "idle",
+                    Verify::Busy(_) => "busy",
+                    Verify::Emoji(_) => "emoji",
+                    Verify::Done => "done",
+                    Verify::Failed(_) => "failed",
+                }
+            );
+        }
         let mut send = None;
         dialog(egui::Id::new("verify"), ctx).show(ctx, |ui| {
             ui.set_width(MEDIUM);
@@ -189,6 +426,8 @@ impl Maser {
                 ui.add_space(SPACE_2X);
             });
         });
-        if let Some(cmd) = send { self.send_as(self.verify_as.clone(), cmd); }
+        if let Some(cmd) = send {
+            self.send_as(self.verify_as.clone(), cmd);
+        }
     }
 }

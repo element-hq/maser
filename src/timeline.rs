@@ -6,8 +6,14 @@ use super::*;
 /// outside the current one.
 pub(crate) fn day_of(ts: u64) -> (i32, String) {
     use chrono::{Datelike, TimeZone};
-    let Some(t) = chrono::Local.timestamp_millis_opt(ts as i64).single() else { return (0, String::new()) };
-    let label = if t.year() == chrono::Local::now().year() { t.format("%A, %-d %B") } else { t.format("%A, %-d %B %Y") };
+    let Some(t) = chrono::Local.timestamp_millis_opt(ts as i64).single() else {
+        return (0, String::new());
+    };
+    let label = if t.year() == chrono::Local::now().year() {
+        t.format("%A, %-d %B")
+    } else {
+        t.format("%A, %-d %B %Y")
+    };
     (t.num_days_from_ce(), label.to_string())
 }
 
@@ -24,7 +30,9 @@ pub(crate) const AVATAR: f32 = 30.0;
 /// between it and the message bodies: two grid units from the edge and two between (Element
 /// Web has about three of each, which reads loose beside the rest of the app). The thread
 /// panel is too narrow for either: flush left there, and a grid unit between.
-pub(crate) fn columns(thread: bool) -> (f32, f32) { if thread { (0.0, 8.0) } else { (8.0, 16.0) } }
+pub(crate) fn columns(thread: bool) -> (f32, f32) {
+    if thread { (0.0, 8.0) } else { (8.0, 16.0) }
+}
 /// Element Web's group layout (EventTileView.module.css): body-md text on a 22 px line with
 /// 1 px above and 3 px below, so single lines pitch at 26 px and wrapped ones at 22 px.
 pub(crate) const BODY: f32 = FONT_SIZE_BODY_MD;
@@ -36,56 +44,123 @@ pub(crate) const RECEIPTS: f32 = SPACE_20X;
 /// The same in the (narrow) thread panel: only what this message's own pile takes, so text
 /// reflows as readers arrive rather than every message giving up the full margin.
 fn thread_margin(readers: usize) -> f32 {
-    match readers { 0 => 24.0, 1..=4 => 18.0 + 12.0 * readers as f32, _ => RECEIPTS }
+    match readers {
+        0 => 24.0,
+        1..=4 => 18.0 + 12.0 * readers as f32,
+        _ => RECEIPTS,
+    }
 }
 
 /// `y`: centre of the line of the row it goes beside; shown while the pointer is on the row's tile.
 pub(crate) fn stamp(ui: &egui::Ui, row: Rect, indent: f32, y: f32, ts: u64, always: bool) {
-    let full = Rect::from_min_max(pos2(ui.max_rect().left(), row.top()), pos2(ui.max_rect().right(), row.bottom()));
+    let full = Rect::from_min_max(
+        pos2(ui.max_rect().left(), row.top()),
+        pos2(ui.max_rect().right(), row.bottom()),
+    );
     if always || ui.rect_contains_pointer(full) {
-        ui.painter().text(pos2(row.left() + indent + AVATAR / 2.0, y), egui::Align2::CENTER_CENTER, clock(ts), FontId::proportional(FONT_SIZE_BODY_XS), c(TEXT_DISABLED));
+        ui.painter().text(
+            pos2(row.left() + indent + AVATAR / 2.0, y),
+            egui::Align2::CENTER_CENTER,
+            clock(ts),
+            FontId::proportional(FONT_SIZE_BODY_XS),
+            c(TEXT_DISABLED),
+        );
     }
 }
 
 /// An in-flow day pill: a full-width band (so the stuck copy can take its place), 8 px margins.
 pub(crate) fn day_pill(ui: &mut egui::Ui, label: &str) -> Rect {
     ui.add_space(SPACE_2X);
-    let (band, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), DAY_PILL), Sense::hover());
+    let (band, _) =
+        ui.allocate_exact_size(Vec2::new(ui.available_width(), DAY_PILL), Sense::hover());
     paint_day_pill(ui.painter(), band, label, 1.0);
     ui.add_space(SPACE_2X);
     band
 }
 
 pub(crate) fn paint_day_pill(p: &egui::Painter, band: Rect, label: &str, alpha: f32) {
-    let galley = p.layout_no_wrap(label.to_owned(), FontId::new(FONT_SIZE_BODY_XS, bold_family()), c(TEXT_SECONDARY).gamma_multiply(alpha));
-    let pill = Rect::from_center_size(band.center(), Vec2::new(galley.size().x + SPACE_6X, DAY_PILL));
+    let galley = p.layout_no_wrap(
+        label.to_owned(),
+        FontId::new(FONT_SIZE_BODY_XS, bold_family()),
+        c(TEXT_SECONDARY).gamma_multiply(alpha),
+    );
+    let pill = Rect::from_center_size(
+        band.center(),
+        Vec2::new(galley.size().x + SPACE_6X, DAY_PILL),
+    );
     p.rect_filled(pill, DAY_PILL / 2.0, c(SELECTED).gamma_multiply(alpha));
-    p.galley(pill.center() - galley.size() / 2.0, galley, Color32::PLACEHOLDER);
+    p.galley(
+        pill.center() - galley.size() / 2.0,
+        galley,
+        Color32::PLACEHOLDER,
+    );
 }
 
 impl Maser {
     pub(crate) fn reactions(&mut self, ui: &mut egui::Ui, i: &Item) {
-        if i.reactions.is_empty() { return; }
-        let Some(room) = self.selected.clone() else { return };
+        if i.reactions.is_empty() {
+            return;
+        }
+        let Some(room) = self.selected.clone() else {
+            return;
+        };
         ui.add_space(SPACE_1X);
         ui.horizontal_wrapped(|ui| {
             // Chips: smaller than buttons, and pills.
             let s = ui.spacing_mut();
-            (s.item_spacing, s.button_padding, s.interact_size.y) = (Vec2::splat(SPACE_1X), Vec2::new(SPACE_2X, SPACE_0_5X), SPACE_6X);
+            (s.item_spacing, s.button_padding, s.interact_size.y) = (
+                Vec2::splat(SPACE_1X),
+                Vec2::new(SPACE_2X, SPACE_0_5X),
+                SPACE_6X,
+            );
             for (key, by, mine) in &i.reactions {
                 let count = by.len();
                 // A custom emoji (its key is the image's URI) is painted in the room left for it ahead of the count.
                 let custom = key.starts_with("mxc://");
-                let mut label = Text::plain(&if custom { count.to_string() } else { format!("{key} {count}") }, FONT_SIZE_BODY_SM, ui.visuals().text_color()).job;
-                if custom { label.sections[0].leading_space = 20.0; }
-                let mut chip = ui.add(egui::Button::new(label).corner_radius(SPACE_3X).selected(*mine));
+                let mut label = Text::plain(
+                    &if custom {
+                        count.to_string()
+                    } else {
+                        format!("{key} {count}")
+                    },
+                    FONT_SIZE_BODY_SM,
+                    ui.visuals().text_color(),
+                )
+                .job;
                 if custom {
-                    self.paint_emote(ui, Rect::from_center_size(pos2(chip.rect.left() + ui.spacing().button_padding.x + SPACE_2X, chip.rect.center().y), Vec2::splat(SPACE_4X)), key);
+                    label.sections[0].leading_space = 20.0;
+                }
+                let mut chip = ui.add(
+                    egui::Button::new(label)
+                        .corner_radius(SPACE_3X)
+                        .selected(*mine),
+                );
+                if custom {
+                    self.paint_emote(
+                        ui,
+                        Rect::from_center_size(
+                            pos2(
+                                chip.rect.left() + ui.spacing().button_padding.x + SPACE_2X,
+                                chip.rect.center().y,
+                            ),
+                            Vec2::splat(SPACE_4X),
+                        ),
+                        key,
+                    );
                 }
                 // Pointed at: who gave it, and what it is called.
-                let name = if custom { self.emote_name(key) } else { emojis::get(key).and_then(|e| e.shortcode()).map(|s| format!(":{s}:")) }.unwrap_or_else(|| key.clone());
+                let name = if custom {
+                    self.emote_name(key)
+                } else {
+                    emojis::get(key)
+                        .and_then(|e| e.shortcode())
+                        .map(|s| format!(":{s}:"))
+                }
+                .unwrap_or_else(|| key.clone());
                 chip = chip.on_hover_text(format!("{} reacted with {name}", listed(by)));
-                if chip.clicked() { self.send(Cmd::React(room.clone(), i.id.clone(), key.clone())); }
+                if chip.clicked() {
+                    self.send(Cmd::React(room.clone(), i.id.clone(), key.clone()));
+                }
             }
         });
         ui.add_space(SPACE_1X);
@@ -96,77 +171,184 @@ impl Maser {
     /// for everyone and when they got here.
     fn facepile(&mut self, ui: &mut egui::Ui, y: f32, who: &[(String, u64)]) {
         const FACE: f32 = SPACE_4X;
-        let rect = Rect::from_center_size(pos2(ui.max_rect().right() - RECEIPTS / 2.0, y), Vec2::new(RECEIPTS, FACE));
+        let rect = Rect::from_center_size(
+            pos2(ui.max_rect().right() - RECEIPTS / 2.0, y),
+            Vec2::new(RECEIPTS, FACE),
+        );
         let shown = if who.len() > 4 { 3 } else { who.len() };
         let mut x = rect.right() - SPACE_2X;
         let mut names = vec![];
-        let mut tex = |m: &mut Maser, ui: &egui::Ui, avatar: Option<String>| avatar.as_ref().and_then(|u| m.tex(ui.ctx(), u).map(|t| t.0).or_else(|| { if !m.images.contains_key(u) { m.send(Cmd::Avatar(u.as_str().into())); } None }));
+        let mut tex = |m: &mut Maser, ui: &egui::Ui, avatar: Option<String>| {
+            avatar.as_ref().and_then(|u| {
+                m.tex(ui.ctx(), u).map(|t| t.0).or_else(|| {
+                    if !m.images.contains_key(u) {
+                        m.send(Cmd::Avatar(u.as_str().into()));
+                    }
+                    None
+                })
+            })
+        };
         for (id, _) in &who[..shown] {
             let (name, avatar) = face(id);
             let tex = tex(self, ui, avatar);
             let r = Rect::from_min_size(pos2(x - FACE, rect.top()), Vec2::splat(FACE));
             // A ring in the background's colour sets each face off from the one it overlaps.
-            ui.painter().circle_filled(r.center(), FACE / 2.0 + 1.5, c(BG_CANVAS));
+            ui.painter()
+                .circle_filled(r.center(), FACE / 2.0 + 1.5, c(BG_CANVAS));
             paint_avatar(ui.painter(), r, tex, id, &name);
             names.push(name);
             x -= FACE - SPACE_1X;
         }
         if who.len() > shown {
-            let more = ui.painter().layout_no_wrap(format!("+{}", who.len() - shown), FontId::proportional(FONT_SIZE_BODY_XS), c(TEXT_SECONDARY));
+            let more = ui.painter().layout_no_wrap(
+                format!("+{}", who.len() - shown),
+                FontId::proportional(FONT_SIZE_BODY_XS),
+                c(TEXT_SECONDARY),
+            );
             x -= 8.0 + more.size().x;
-            ui.painter().galley(pos2(x, rect.center().y - more.size().y / 2.0), more, Color32::PLACEHOLDER);
+            ui.painter().galley(
+                pos2(x, rect.center().y - more.size().y / 2.0),
+                more,
+                Color32::PLACEHOLDER,
+            );
             names.push(format!("and {} more", who.len() - shown));
         }
-        let resp = ui.interact(rect.with_min_x(x - SPACE_1X), ui.id().with(("read by", &who[0].0)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(format!("Read by {}", names.join(", ")));
-        egui::Popup::menu(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
-            ui.set_width(260.0);
-            ui.label(bold(format!("Read by {}", who.len())));
-            egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| for (id, ts) in who {
-                let (name, avatar) = face(id);
-                let tex = tex(self, ui, avatar.clone());
-                // Today's by the clock, older ones by their day too.
-                let when = match (brief(*ts), clock(*ts)) { _ if *ts == 0 => String::new(), (day, at) if day == at => at, (day, at) => format!("{day} {at}") };
-                let row = ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), 28.0), Layout::right_to_left(Align::Center), |ui| {
-                    ui.add(Label::new(RichText::new(when).size(FONT_SIZE_BODY_XS).color(c(TEXT_SECONDARY))).selectable(false));
-                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                        let (r, _) = ui.allocate_exact_size(Vec2::splat(SPACE_6X), Sense::hover());
-                        paint_avatar(ui.painter(), r, tex, id, &name);
-                        ui.add(Label::new(RichText::new(&name).size(FONT_SIZE_BODY_SM)).truncate().selectable(false));
+        let resp = ui
+            .interact(
+                rect.with_min_x(x - SPACE_1X),
+                ui.id().with(("read by", &who[0].0)),
+                Sense::click(),
+            )
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text(format!("Read by {}", names.join(", ")));
+        egui::Popup::menu(&resp)
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+            .show(|ui| {
+                ui.set_width(260.0);
+                ui.label(bold(format!("Read by {}", who.len())));
+                egui::ScrollArea::vertical()
+                    .max_height(320.0)
+                    .show(ui, |ui| {
+                        for (id, ts) in who {
+                            let (name, avatar) = face(id);
+                            let tex = tex(self, ui, avatar.clone());
+                            // Today's by the clock, older ones by their day too.
+                            let when = match (brief(*ts), clock(*ts)) {
+                                _ if *ts == 0 => String::new(),
+                                (day, at) if day == at => at,
+                                (day, at) => format!("{day} {at}"),
+                            };
+                            let row = ui
+                                .allocate_ui_with_layout(
+                                    Vec2::new(ui.available_width(), 28.0),
+                                    Layout::right_to_left(Align::Center),
+                                    |ui| {
+                                        ui.add(
+                                            Label::new(
+                                                RichText::new(when)
+                                                    .size(FONT_SIZE_BODY_XS)
+                                                    .color(c(TEXT_SECONDARY)),
+                                            )
+                                            .selectable(false),
+                                        );
+                                        ui.with_layout(
+                                            Layout::left_to_right(Align::Center),
+                                            |ui| {
+                                                let (r, _) = ui.allocate_exact_size(
+                                                    Vec2::splat(SPACE_6X),
+                                                    Sense::hover(),
+                                                );
+                                                paint_avatar(ui.painter(), r, tex, id, &name);
+                                                ui.add(
+                                                    Label::new(
+                                                        RichText::new(&name)
+                                                            .size(FONT_SIZE_BODY_SM),
+                                                    )
+                                                    .truncate()
+                                                    .selectable(false),
+                                                );
+                                            },
+                                        );
+                                    },
+                                )
+                                .response
+                                .rect;
+                            // Who they are: their page in the right panel.
+                            let row = ui
+                                .interact(row, ui.id().with(("reader", id)), Sense::click())
+                                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                .on_hover_text(id);
+                            if row.hovered() {
+                                ui.painter()
+                                    .rect_filled(row.rect.expand(SPACE_0_5X), 4.0, veil(8));
+                            }
+                            if row.clicked() {
+                                self.panel = Panel::Member(Member {
+                                    id: id.clone(),
+                                    name,
+                                    avatar: avatar.map(Into::into),
+                                    resolved: true,
+                                });
+                                ui.close();
+                            }
+                        }
                     });
-                }).response.rect;
-                // Who they are: their page in the right panel.
-                let row = ui.interact(row, ui.id().with(("reader", id)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(id);
-                if row.hovered() { ui.painter().rect_filled(row.rect.expand(SPACE_0_5X), 4.0, veil(8)); }
-                if row.clicked() {
-                    self.panel = Panel::Member(Member { id: id.clone(), name, avatar: avatar.map(Into::into), resolved: true });
-                    ui.close();
-                }
             });
-        });
     }
 
     pub(crate) fn timeline(&mut self, ui: &mut egui::Ui) {
         let (indent, gap) = columns(self.in_thread);
         // Nothing yet of a room or thread that is open (each has something: its creation, its
         // root): still loading, the spinner where its newest message will be.
-        if self.items.is_empty() && self.selected.is_some() { if !self.at_start { self.paginate(); let r = ui.available_rect_before_wrap(); egui::Spinner::new().paint_at(ui, Rect::from_center_size(pos2(r.center().x, r.bottom() - SPACE_5X), Vec2::splat(SPACE_5X))); } return; }
+        if self.items.is_empty() && self.selected.is_some() {
+            if !self.at_start {
+                self.paginate();
+                let r = ui.available_rect_before_wrap();
+                egui::Spinner::new().paint_at(
+                    ui,
+                    Rect::from_center_size(
+                        pos2(r.center().x, r.bottom() - SPACE_5X),
+                        Vec2::splat(SPACE_5X),
+                    ),
+                );
+            }
+            return;
+        }
         // A freshly opened room paints at the top until scroll_to_cursor lands next frame: hide it until then.
         if self.rescroll > 0 {
             ui.set_invisible();
             // And those passes are not shown at all (once there is something to scroll to): the
             // frame is run again until the scroll has landed, so nothing blinks on a send or a room opening.
-            if !self.items.is_empty() { ui.ctx().request_discard("timeline rescroll"); }
+            if !self.items.is_empty() {
+                ui.ctx().request_discard("timeline rescroll");
+            }
         }
         // A permalink's event: widen the rendered window to it, or page back towards it.
-        if let Some(g) = self.goto.clone() && self.rescroll == 0 && !self.items.is_empty() {
+        if let Some(g) = self.goto.clone()
+            && self.rescroll == 0
+            && !self.items.is_empty()
+        {
             match self.items.iter().rposition(|i| i.id == g.id) {
                 Some(idx) => self.shown = self.shown.max(self.items.len() - idx + 10),
-                None if g.pages < 30 && !self.at_start => if !self.paginating { self.goto = Some(Goto { pages: g.pages + 1, ..g }); self.paginate(); },
+                None if g.pages < 30 && !self.at_start => {
+                    if !self.paginating {
+                        self.goto = Some(Goto {
+                            pages: g.pages + 1,
+                            ..g
+                        });
+                        self.paginate();
+                    }
+                }
                 None => self.goto = None,
             }
         }
-        let mut sa = egui::ScrollArea::vertical().auto_shrink(false).stick_to_bottom(true).id_salt("timeline");
-        if let Some(off) = self.set_offset.take() { sa = sa.vertical_scroll_offset(off); }
+        let mut sa = egui::ScrollArea::vertical()
+            .auto_shrink(false)
+            .stick_to_bottom(true)
+            .id_salt("timeline");
+        if let Some(off) = self.set_offset.take() {
+            sa = sa.vertical_scroll_offset(off);
+        }
         let mut first = None;
         let mut pills: Vec<(Rect, String)> = Vec::new();
         // Where each rendered day starts (its pill, or the first item when that has none).
@@ -419,34 +601,88 @@ impl Maser {
         let hold = self.hairline + SPACE_2X;
         let now = ui.input(|i| i.time);
         let key = egui::Id::unique(("day scroll", self.in_thread));
-        let (was, mut moved): (f32, f64) = ui.ctx().data(|d| d.get_temp(key)).unwrap_or((off, f64::NEG_INFINITY));
-        if self.rescroll > 0 { moved = f64::NEG_INFINITY; } else if (off - was).abs() > 0.5 { moved = now; }
+        let (was, mut moved): (f32, f64) = ui
+            .ctx()
+            .data(|d| d.get_temp(key))
+            .unwrap_or((off, f64::NEG_INFINITY));
+        if self.rescroll > 0 {
+            moved = f64::NEG_INFINITY;
+        } else if (off - was).abs() > 0.5 {
+            moved = now;
+        }
         ui.ctx().data_mut(|d| d.insert_temp(key, (off, moved)));
         let recent = now - moved < STICKY_DAY;
-        if recent { ui.ctx().request_repaint_after(Duration::from_secs_f64(STICKY_DAY - (now - moved) + 0.05)); }
+        if recent {
+            ui.ctx()
+                .request_repaint_after(Duration::from_secs_f64(STICKY_DAY - (now - moved) + 0.05));
+        }
         if let Some((_, label)) = days.iter().filter(|(top, _)| *top <= hold).last() {
             let next = pills.iter().find(|(r, _)| r.top() > hold);
-            let visible = recent && !next.is_some_and(|(r, _)| r.top() - hold < DAY_PILL + SPACE_2X);
-            let a = ui.ctx().animate_bool_with_time(egui::Id::unique(("stuck day", self.in_thread)), visible, 0.25);
+            let visible =
+                recent && !next.is_some_and(|(r, _)| r.top() - hold < DAY_PILL + SPACE_2X);
+            let a = ui.ctx().animate_bool_with_time(
+                egui::Id::unique(("stuck day", self.in_thread)),
+                visible,
+                0.25,
+            );
             if a > 0.0 {
-                let band = Rect::from_min_size(pos2(view.left(), hold), Vec2::new(view.width(), DAY_PILL));
+                let band =
+                    Rect::from_min_size(pos2(view.left(), hold), Vec2::new(view.width(), DAY_PILL));
                 // `Painter::with_clip_rect` intersects with the panel's clip; the layer painter doesn't.
-                paint_day_pill(&ui.ctx().layer_painter(ui.layer_id()).with_clip_rect(view.with_min_y(self.hairline)), band, label, a);
+                paint_day_pill(
+                    &ui.ctx()
+                        .layer_painter(ui.layer_id())
+                        .with_clip_rect(view.with_min_y(self.hairline)),
+                    band,
+                    label,
+                    a,
+                );
             }
         }
         // Just above the oldest message: at the top, or (a short timeline sits at the bottom) over it.
         // Overlay, not a layout item: in the content it would change the height and the first-item
         // key every time pagination starts or stops, each needing another pass to re-anchor.
         // Scrolled up: a button at the bottom right goes back to the newest message.
-        if out.content_size.y - out.inner_rect.height() - out.state.offset().y > 200.0 && self.rescroll == 0 {
-            let r = Rect::from_center_size(out.inner_rect.right_bottom() - Vec2::new(SPACE_9X, SPACE_7X), Vec2::splat(SPACE_9X));
-            let b = ui.interact(r, ui.scope_id().with("to bottom"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Jump to bottom");
-            ui.painter().circle(r.center(), 18.0, c(if b.hovered() { SELECTED } else { BG_SUBTLE }), Stroke::new(1.0, c(BORDER)));
+        if out.content_size.y - out.inner_rect.height() - out.state.offset().y > 200.0
+            && self.rescroll == 0
+        {
+            let r = Rect::from_center_size(
+                out.inner_rect.right_bottom() - Vec2::new(SPACE_9X, SPACE_7X),
+                Vec2::splat(SPACE_9X),
+            );
+            let b = ui
+                .interact(r, ui.scope_id().with("to bottom"), Sense::click())
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .on_hover_text("Jump to bottom");
+            ui.painter().circle(
+                r.center(),
+                18.0,
+                c(if b.hovered() { SELECTED } else { BG_SUBTLE }),
+                Stroke::new(1.0, c(BORDER)),
+            );
             let down = self.icon(ui.ctx(), "chevron-down");
-            egui::Image::from_texture((down, Vec2::splat(SPACE_12X))).tint(ui.visuals().text_color()).paint_at(ui, Rect::from_center_size(r.center(), Vec2::splat(SPACE_5X)));
-            if b.clicked() { self.rescroll = 3; }
+            egui::Image::from_texture((down, Vec2::splat(SPACE_12X)))
+                .tint(ui.visuals().text_color())
+                .paint_at(
+                    ui,
+                    Rect::from_center_size(r.center(), Vec2::splat(SPACE_5X)),
+                );
+            if b.clicked() {
+                self.rescroll = 3;
+            }
         }
-        if self.paginating { egui::Spinner::new().paint_at(ui, Rect::from_center_size(pos2(out.inner_rect.center().x, out.inner_rect.top() + (self.pad - SPACE_5X).max(20.0)), Vec2::splat(SPACE_5X))); }
+        if self.paginating {
+            egui::Spinner::new().paint_at(
+                ui,
+                Rect::from_center_size(
+                    pos2(
+                        out.inner_rect.center().x,
+                        out.inner_rect.top() + (self.pad - SPACE_5X).max(20.0),
+                    ),
+                    Vec2::splat(SPACE_5X),
+                ),
+            );
+        }
         // egui lays the content out with last frame's offset and only sticks to the bottom and
         // clamps afterwards, so a frame whose content or viewport height changed (resize, rewrap)
         // paints with a stale offset. Re-run it with the final one.
@@ -454,12 +690,21 @@ impl Maser {
         // Short timelines sit at the bottom: pad the top by the shortfall (re-run the frame when it changes).
         let pad = (out.inner_rect.height() - (h - self.pad)).max(0.0);
         let pad_delta = pad - self.pad;
-        if pad_delta.abs() > 0.5 { self.pad = pad; ui.ctx().request_discard("timeline pad"); }
+        if pad_delta.abs() > 0.5 {
+            self.pad = pad;
+            ui.ctx().request_discard("timeline pad");
+        }
         // Items were prepended (first rendered item changed) and the content grew: shift the
         // offset by the growth so nothing jumps (the frame is discarded and re-run with it).
         // Appends leave the offset alone; stick_to_bottom handles the at-bottom case.
         let was = self.last.as_ref().map(|l| l.0);
-        if let Some((h0, f0)) = self.last.take() && f0.is_some() && first != f0 && h != h0 && self.rescroll == 0 && self.goto.is_none() {
+        if let Some((h0, f0)) = self.last.take()
+            && f0.is_some()
+            && first != f0
+            && h != h0
+            && self.rescroll == 0
+            && self.goto.is_none()
+        {
             // The pad shrinks in the same frame the content grows: count both, or the offset
             // overshoots the bottom and egui paints one pass with blank space under the content.
             // From the painted offset, not the final one: when stuck to the bottom egui has
@@ -472,15 +717,35 @@ impl Maser {
             ui.ctx().request_discard("timeline stale offset");
         }
         if std::env::var_os("MASER_TRACE").is_some() && (was != Some(h) || off != self.last_off) {
-            eprintln!("tl: t {:.3} pass {} h {:?}->{h} off {off} painted {painted} pad {} view {} first {:?} rescroll {} n {} shown {} set {:?}", ui.input(|i| i.time), ui.ctx().current_pass_index(), was, self.pad, out.inner_rect.height(), first.as_deref().map(|f| &f[..f.len().min(12)]), self.rescroll, self.items.len(), self.shown, self.set_offset);
+            eprintln!(
+                "tl: t {:.3} pass {} h {:?}->{h} off {off} painted {painted} pad {} view {} first {:?} rescroll {} n {} shown {} set {:?}",
+                ui.input(|i| i.time),
+                ui.ctx().current_pass_index(),
+                was,
+                self.pad,
+                out.inner_rect.height(),
+                first.as_deref().map(|f| &f[..f.len().min(12)]),
+                self.rescroll,
+                self.items.len(),
+                self.shown,
+                self.set_offset
+            );
         }
-        self.last = Some((h, first)); self.last_off = off;
-        if self.anchor.is_some_and(|h0| h != h0) { self.anchor = None; }
+        self.last = Some((h, first));
+        self.last_off = off;
+        if self.anchor.is_some_and(|h0| h != h0) {
+            self.anchor = None;
+        }
         // Infinite scroll: near the top (or the content doesn't fill the view), widen the rendered
         // window, then back-paginate. `anchor` holds it until the content grows or a page completes.
         if off < 400.0 && self.rescroll == 0 && self.anchor.is_none() {
-            if self.shown < self.items.len() { self.shown += WINDOW; self.anchor = Some(h); }
-            else if !self.paginating && !self.at_start { self.paginate(); self.anchor = Some(h); }
+            if self.shown < self.items.len() {
+                self.shown += WINDOW;
+                self.anchor = Some(h);
+            } else if !self.paginating && !self.at_start {
+                self.paginate();
+                self.anchor = Some(h);
+            }
         }
     }
 }
@@ -494,13 +759,22 @@ fn typing_text(names: &[String]) -> String {
         [] => String::new(),
         [a] => format!("{a} is typing"),
         [a, b] => format!("{a} and {b} are typing"),
-        [a, b, rest @ ..] => format!("{a}, {b} and {} other{} are typing", rest.len(), if rest.len() == 1 { "" } else { "s" }),
+        [a, b, rest @ ..] => format!(
+            "{a}, {b} and {} other{} are typing",
+            rest.len(),
+            if rest.len() == 1 { "" } else { "s" }
+        ),
     }
 }
 
 #[test]
 fn typing_texts() {
-    let n = |k: usize| ["Alice", "Bob", "Carol", "Dan", "Eve"][..k].iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    let n = |k: usize| {
+        ["Alice", "Bob", "Carol", "Dan", "Eve"][..k]
+            .iter()
+            .map(|s| s.to_string())
+            .collect::<Vec<_>>()
+    };
     assert_eq!(typing_text(&n(1)), "Alice is typing");
     assert_eq!(typing_text(&n(2)), "Alice and Bob are typing");
     assert_eq!(typing_text(&n(3)), "Alice, Bob and 1 other are typing");
@@ -509,7 +783,11 @@ fn typing_texts() {
 
 /// Names as a phrase: "Ann", "Ann and Bob", "Ann, Bob and Cy", and past six "Ann, Bob, Cy, Di, Ed, Flo and 3 others".
 fn listed(names: &[String]) -> String {
-    let (shown, more) = if names.len() > 7 { (&names[..6], names.len() - 6) } else { (names, 0) };
+    let (shown, more) = if names.len() > 7 {
+        (&names[..6], names.len() - 6)
+    } else {
+        (names, 0)
+    };
     match (shown, more) {
         ([], _) => String::new(),
         ([one], 0) => one.clone(),

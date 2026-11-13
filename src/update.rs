@@ -5,7 +5,10 @@
 use super::*;
 
 /// What this build is: the tag it was released as (CI sets MASER_VERSION), or the crate's version.
-pub(crate) const VERSION: &str = match option_env!("MASER_VERSION") { Some(v) => v, None => env!("CARGO_PKG_VERSION") };
+pub(crate) const VERSION: &str = match option_env!("MASER_VERSION") {
+    Some(v) => v,
+    None => env!("CARGO_PKG_VERSION"),
+};
 /// The public repo the manifest is published to (.github/workflows/release.yml); the builds themselves stay private.
 const MANIFEST: &str = "https://raw.githubusercontent.com/ara4n/maser-releases/main/latest.json";
 /// The ed25519 key releases are signed with (its private half is the release workflow's UPDATE_KEY secret).
@@ -30,7 +33,12 @@ pub(crate) struct Update {
 
 /// Dotted versions, compared number by number ("0.10.0" is newer than "0.9.1").
 pub(crate) fn newer(a: &str, than: &str) -> bool {
-    let parts = |v: &str| v.trim_start_matches('v').split('.').map(|n| n.parse::<u64>().unwrap_or(0)).collect::<Vec<_>>();
+    let parts = |v: &str| {
+        v.trim_start_matches('v')
+            .split('.')
+            .map(|n| n.parse::<u64>().unwrap_or(0))
+            .collect::<Vec<_>>()
+    };
     parts(a) > parts(than)
 }
 
@@ -42,7 +50,13 @@ fn newer_compares_numbers() {
 
 /// The .app we run from, if we do (…/maser.app/Contents/MacOS/maser).
 fn bundle() -> Option<std::path::PathBuf> {
-    let app = std::env::current_exe().ok()?.canonicalize().ok()?.ancestors().nth(3)?.to_owned();
+    let app = std::env::current_exe()
+        .ok()?
+        .canonicalize()
+        .ok()?
+        .ancestors()
+        .nth(3)?
+        .to_owned();
     (cfg!(target_os = "macos") && app.extension().is_some_and(|e| e == "app")).then_some(app)
 }
 
@@ -50,12 +64,15 @@ fn bundle() -> Option<std::path::PathBuf> {
 /// (MASER_UPDATE_URL points a test at another manifest).
 pub(crate) fn source() -> Option<String> {
     let test = std::env::var("MASER_UPDATE_URL").ok();
-    (bundle().is_some() && (option_env!("MASER_VERSION").is_some() || test.is_some())).then(|| test.unwrap_or_else(|| MANIFEST.to_owned()))
+    (bundle().is_some() && (option_env!("MASER_VERSION").is_some() || test.is_some()))
+        .then(|| test.unwrap_or_else(|| MANIFEST.to_owned()))
 }
 
 /// Settings' "Check for updates": the poll below, now.
 static CHECK: tokio::sync::Notify = tokio::sync::Notify::const_new();
-pub(crate) fn check() { CHECK.notify_one(); }
+pub(crate) fn check() {
+    CHECK.notify_one();
+}
 
 /// Look for a newer release now, every few minutes and when asked, offering it (once: not again
 /// after "Later", until asked), and saying what was found for the settings to show.
@@ -63,13 +80,32 @@ pub(crate) fn watch(ui: UiSender) {
     let Some(url) = source() else { return };
     tokio::spawn(async move {
         loop {
-            let got = async { matrix_sdk::reqwest::get(&url).await.ok()?.error_for_status().ok()?.bytes().await.ok().and_then(|b| serde_json::from_slice::<Update>(&b).ok()) }.await;
+            let got = async {
+                matrix_sdk::reqwest::get(&url)
+                    .await
+                    .ok()?
+                    .error_for_status()
+                    .ok()?
+                    .bytes()
+                    .await
+                    .ok()
+                    .and_then(|b| serde_json::from_slice::<Update>(&b).ok())
+            }
+            .await;
             ui.send(move |m| match got {
                 None => m.update_status = "Could not check for updates".into(),
-                Some(u) if !newer(&u.version, VERSION) => m.update_status = "This is the latest version".into(),
+                Some(u) if !newer(&u.version, VERSION) => {
+                    m.update_status = "This is the latest version".into()
+                }
                 Some(u) => {
                     m.update_status = format!("maser {} is available", u.version);
-                    if m.update_skipped.as_deref() != Some(&u.version) && m.update.as_ref().is_none_or(|x| x.state.is_none() && x.version != u.version) { m.update = Some(u); }
+                    if m.update_skipped.as_deref() != Some(&u.version)
+                        && m.update
+                            .as_ref()
+                            .is_none_or(|x| x.state.is_none() && x.version != u.version)
+                    {
+                        m.update = Some(u);
+                    }
                 }
             });
             tokio::select! { _ = tokio::time::sleep(POLL) => {}, _ = CHECK.notified() => {} }
@@ -80,16 +116,38 @@ pub(crate) fn watch(ui: UiSender) {
 /// Have the browser fetch the release, check it is ours and newer, put it where the bundle is, and start it once we have gone.
 pub(crate) async fn apply(u: Update, ui: UiSender) -> Result<(), String> {
     use ed25519_dalek::{Signature, VerifyingKey};
-    let unhex = |s: &str| (0..s.len() / 2).map(|i| u8::from_str_radix(s.get(2 * i..2 * i + 2)?, 16).ok()).collect::<Option<Vec<u8>>>();
-    let say = |s: &str| { let s = s.to_owned(); ui.send(move |m| if let Some(u) = &mut m.update { u.state = Some(Ok(s)); }); };
+    let unhex = |s: &str| {
+        (0..s.len() / 2)
+            .map(|i| u8::from_str_radix(s.get(2 * i..2 * i + 2)?, 16).ok())
+            .collect::<Option<Vec<u8>>>()
+    };
+    let say = |s: &str| {
+        let s = s.to_owned();
+        ui.send(move |m| {
+            if let Some(u) = &mut m.update {
+                u.state = Some(Ok(s));
+            }
+        });
+    };
     let app = bundle().ok_or("maser is not running from an app bundle")?;
     let e = |what: &'static str| move |e: std::io::Error| format!("{what}: {e}");
-    let key = unhex(KEY).and_then(|k| VerifyingKey::from_bytes(&k.try_into().ok()?).ok()).ok_or("bad key")?;
-    let sig = unhex(&u.sig).and_then(|s| Signature::from_slice(&s).ok()).ok_or("The release has no valid signature")?;
+    let key = unhex(KEY)
+        .and_then(|k| VerifyingKey::from_bytes(&k.try_into().ok()?).ok())
+        .ok_or("bad key")?;
+    let sig = unhex(&u.sig)
+        .and_then(|s| Signature::from_slice(&s).ok())
+        .ok_or("The release has no valid signature")?;
     // Where browsers put it. ponytail: this exact name in ~/Downloads only (not "name (1)", not a
     // browser set to save elsewhere); a file picker as the fallback if that bites.
-    let name = u.url.rsplit('/').next().filter(|n| n.starts_with("maser-")).ok_or("The release has no download")?;
-    let file = std::path::PathBuf::from(std::env::var_os("HOME").ok_or("No home folder")?).join("Downloads").join(name);
+    let name = u
+        .url
+        .rsplit('/')
+        .next()
+        .filter(|n| n.starts_with("maser-"))
+        .ok_or("The release has no download")?;
+    let file = std::path::PathBuf::from(std::env::var_os("HOME").ok_or("No home folder")?)
+        .join("Downloads")
+        .join(name);
     // Signed by the release workflow: anything else (a tampered or half-fetched file) is not it.
     let signed = || std::fs::read(&file).is_ok_and(|zip| key.verify_strict(&zip, &sig).is_ok());
     CANCEL.store(false, std::sync::atomic::Ordering::Relaxed);
@@ -97,7 +155,9 @@ pub(crate) async fn apply(u: Update, ui: UiSender) -> Result<(), String> {
         open_external(&u.url);
         say("Waiting for your browser to download it (signed in to GitHub, with access to maser)…");
         while !signed() {
-            if CANCEL.load(std::sync::atomic::Ordering::Relaxed) { return Ok(()); }
+            if CANCEL.load(std::sync::atomic::Ordering::Relaxed) {
+                return Ok(());
+            }
             tokio::time::sleep(Duration::from_secs(1)).await;
         }
     }
@@ -106,21 +166,73 @@ pub(crate) async fn apply(u: Update, ui: UiSender) -> Result<(), String> {
     let (dir, old) = (app.with_extension("update"), app.with_extension("old"));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).map_err(e("Could not unpack beside the app"))?;
-    let run = |cmd: &str, args: &[&std::ffi::OsStr]| std::process::Command::new(cmd).args(args).output().ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned());
-    run("/usr/bin/ditto", &["-x".as_ref(), "-k".as_ref(), file.as_os_str(), dir.as_os_str()]).ok_or("Could not unpack the download")?;
+    let run = |cmd: &str, args: &[&std::ffi::OsStr]| {
+        std::process::Command::new(cmd)
+            .args(args)
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
+    };
+    run(
+        "/usr/bin/ditto",
+        &[
+            "-x".as_ref(),
+            "-k".as_ref(),
+            file.as_os_str(),
+            dir.as_os_str(),
+        ],
+    )
+    .ok_or("Could not unpack the download")?;
     // (The browser's quarantine mark: the signature above is the check that it is ours.)
-    let _ = run("/usr/bin/xattr", &["-dr".as_ref(), "com.apple.quarantine".as_ref(), dir.as_os_str()]);
+    let _ = run(
+        "/usr/bin/xattr",
+        &[
+            "-dr".as_ref(),
+            "com.apple.quarantine".as_ref(),
+            dir.as_os_str(),
+        ],
+    );
     let new = dir.join("maser.app");
     // (A signed build, but an old one, offered as new: no going back.)
-    let version = run("/usr/bin/plutil", &["-extract".as_ref(), "CFBundleShortVersionString".as_ref(), "raw".as_ref(), new.join("Contents/Info.plist").as_os_str()]).ok_or("The download is not a maser app")?;
-    if !newer(&version, VERSION) { return Err(format!("The download is maser {version}, which is not newer than this one")); }
+    let version = run(
+        "/usr/bin/plutil",
+        &[
+            "-extract".as_ref(),
+            "CFBundleShortVersionString".as_ref(),
+            "raw".as_ref(),
+            new.join("Contents/Info.plist").as_os_str(),
+        ],
+    )
+    .ok_or("The download is not a maser app")?;
+    if !newer(&version, VERSION) {
+        return Err(format!(
+            "The download is maser {version}, which is not newer than this one"
+        ));
+    }
     let _ = std::fs::remove_dir_all(&old);
-    std::fs::rename(&app, &old).map_err(e("Could not replace the app (is it somewhere read-only?)"))?;
-    if let Err(err) = std::fs::rename(&new, &app) { let _ = std::fs::rename(&old, &app); return Err(format!("Could not replace the app: {err}")); }
-    let (_, _, _) = (std::fs::remove_dir_all(&dir), std::fs::remove_dir_all(&old), std::fs::remove_file(&file));
+    std::fs::rename(&app, &old)
+        .map_err(e("Could not replace the app (is it somewhere read-only?)"))?;
+    if let Err(err) = std::fs::rename(&new, &app) {
+        let _ = std::fs::rename(&old, &app);
+        return Err(format!("Could not replace the app: {err}"));
+    }
+    let (_, _, _) = (
+        std::fs::remove_dir_all(&dir),
+        std::fs::remove_dir_all(&old),
+        std::fs::remove_file(&file),
+    );
     // The new one starts when this one has gone (they share the stores), with this one's environment.
-    let wait = format!("while kill -0 {} 2>/dev/null; do sleep 0.2; done; exec \"$0\"", std::process::id());
-    std::process::Command::new("/bin/sh").arg("-c").arg(wait).arg(app.join("Contents/MacOS/maser")).spawn().map_err(e("Could not restart"))?;
+    let wait = format!(
+        "while kill -0 {} 2>/dev/null; do sleep 0.2; done; exec \"$0\"",
+        std::process::id()
+    );
+    std::process::Command::new("/bin/sh")
+        .arg("-c")
+        .arg(wait)
+        .arg(app.join("Contents/MacOS/maser"))
+        .spawn()
+        .map_err(e("Could not restart"))?;
     ui.send(|m| m.quit = true);
     Ok(())
 }
@@ -128,7 +240,9 @@ pub(crate) async fn apply(u: Update, ui: UiSender) -> Result<(), String> {
 impl Maser {
     /// A newer release: where its notes are, and whether to take it now.
     pub(crate) fn update_modal(&mut self, ctx: &egui::Context) {
-        if std::mem::take(&mut self.quit) { ctx.send_viewport_cmd(egui::ViewportCommand::Close); }
+        if std::mem::take(&mut self.quit) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
         let Some(u) = self.update.clone() else { return };
         let (mut go, mut later, mut cancel) = (false, false, false);
         let resp = dialog(egui::Id::unique("update"), ctx).show(ctx, |ui| {
@@ -136,18 +250,46 @@ impl Maser {
             ui.label(bold(format!("maser {} is available", u.version)).size(FONT_SIZE_HEADING_SM));
             ui.label(RichText::new(format!("You have {VERSION}.")).color(c(TEXT_SECONDARY)));
             ui.add_space(SPACE_2X);
-            if ui.link("Release notes on GitHub").on_hover_text("What changed (for those with access to the repository)").clicked() { open_external(&u.notes_url); }
+            if ui
+                .link("Release notes on GitHub")
+                .on_hover_text("What changed (for those with access to the repository)")
+                .clicked()
+            {
+                open_external(&u.notes_url);
+            }
             ui.add_space(SPACE_3X);
             match &u.state {
                 Some(Ok(doing)) => {
-                    ui.horizontal_wrapped(|ui| { ui.spinner(); ui.label(doing); });
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| cancel = ui.add(action("Cancel", Act::Secondary)).clicked());
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spinner();
+                        ui.label(doing);
+                    });
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        cancel = ui.add(action("Cancel", Act::Secondary)).clicked()
+                    });
                 }
                 state => {
-                    if let Some(Err(why)) = state { ui.label(RichText::new(why).color(c(CRITICAL))); ui.add_space(SPACE_2X); }
+                    if let Some(Err(why)) = state {
+                        ui.label(RichText::new(why).color(c(CRITICAL)));
+                        ui.add_space(SPACE_2X);
+                    }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ui.add(action(if state.is_some() { "Try again" } else { "Update and restart" }, Act::Primary)).clicked() { go = true; }
-                        if ui.add(action("Later", Act::Secondary)).clicked() { later = true; }
+                        if ui
+                            .add(action(
+                                if state.is_some() {
+                                    "Try again"
+                                } else {
+                                    "Update and restart"
+                                },
+                                Act::Primary,
+                            ))
+                            .clicked()
+                        {
+                            go = true;
+                        }
+                        if ui.add(action("Later", Act::Secondary)).clicked() {
+                            later = true;
+                        }
                     });
                 }
             }
@@ -155,9 +297,13 @@ impl Maser {
         let busy = matches!(u.state, Some(Ok(_)));
         if cancel {
             CANCEL.store(true, std::sync::atomic::Ordering::Relaxed);
-            if let Some(x) = &mut self.update { x.state = None; }
+            if let Some(x) = &mut self.update {
+                x.state = None;
+            }
         } else if go {
-            if let Some(x) = &mut self.update { x.state = Some(Ok("Starting…".into())); }
+            if let Some(x) = &mut self.update {
+                x.state = Some(Ok("Starting…".into()));
+            }
             self.send(Cmd::Update(u));
         } else if !busy && (later || resp.should_close()) {
             // Not offered again until the next release (or the next launch).

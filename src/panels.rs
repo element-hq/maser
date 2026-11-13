@@ -6,9 +6,18 @@ impl Maser {
     /// The app icon (assets/icon.png) as a texture, for the login page.
     pub(crate) fn icon_tex(&mut self, ctx: &egui::Context) -> Option<(egui::TextureId, Vec2)> {
         if !self.images.contains_key("icon") {
-            let mut img = image::load_from_memory(include_bytes!("../assets/icon.png")).ok()?.to_rgba8();
-            for p in img.pixels_mut() { if p.0[0] < 24 && p.0[1] < 24 && p.0[2] < 24 { p.0[3] = 0; } } // black corners -> transparent
-            let img = egui::ColorImage::from_rgba_unmultiplied([img.width() as usize, img.height() as usize], &img);
+            let mut img = image::load_from_memory(include_bytes!("../assets/icon.png"))
+                .ok()?
+                .to_rgba8();
+            for p in img.pixels_mut() {
+                if p.0[0] < 24 && p.0[1] < 24 && p.0[2] < 24 {
+                    p.0[3] = 0;
+                }
+            } // black corners -> transparent
+            let img = egui::ColorImage::from_rgba_unmultiplied(
+                [img.width() as usize, img.height() as usize],
+                &img,
+            );
             self.images.insert("icon".into(), Arc::new(img));
         }
         self.tex(ctx, "icon")
@@ -17,43 +26,49 @@ impl Maser {
     /// Texture for an avatar we have decoded, uploaded on first use.
     /// A Compound icon (assets/icons, white 48 px rasters of the SVGs) in a 32 px round button.
     pub(crate) fn icon(&mut self, ctx: &egui::Context, name: &'static str) -> egui::TextureId {
-        self.icons.entry(name).or_insert_with(|| {
-            let png: &[u8] = match name {
-                "close" => include_bytes!("../assets/icons/close.png"),
-                "react" => include_bytes!("../assets/icons/reaction-add.png"),
-                "reply" => include_bytes!("../assets/icons/reply.png"),
-                "edit" => include_bytes!("../assets/icons/edit.png"),
-                "more" => include_bytes!("../assets/icons/overflow-horizontal.png"),
-                "back" => include_bytes!("../assets/icons/chevron-left.png"),
-                "members" => include_bytes!("../assets/icons/user-profile.png"),
-                "video-call" => include_bytes!("../assets/icons/video-call.png"),
-                "video-call-solid" => include_bytes!("../assets/icons/video-call-solid.png"),
-                "plus" => include_bytes!("../assets/icons/plus.png"),
-                "chevron-down" => include_bytes!("../assets/icons/chevron-down.png"),
-                "chevron-right" => include_bytes!("../assets/icons/chevron-right.png"),
-                "play" => include_bytes!("../assets/icons/play-solid.png"),
-                "pause" => include_bytes!("../assets/icons/pause-solid.png"),
-                "volume-on" => include_bytes!("../assets/icons/volume-on-solid.png"),
-                "volume-off" => include_bytes!("../assets/icons/volume-off-solid.png"),
-                "explore" => include_bytes!("../assets/icons/explore.png"),
-                "settings" => include_bytes!("../assets/icons/settings.png"),
-                "threads" => include_bytes!("../assets/icons/threads.png"),
-                "home" => include_bytes!("../assets/icons/home-solid.png"),
-                "info" => include_bytes!("../assets/icons/info.png"),
-                "search" => include_bytes!("../assets/icons/search.png"),
-                "theme" => include_bytes!("../assets/icons/theme.png"),
-                "files" => include_bytes!("../assets/icons/files.png"),
-                "user-add" => include_bytes!("../assets/icons/user-add.png"),
-                "document" => include_bytes!("../assets/icons/document.png"),
-                "download" => include_bytes!("../assets/icons/download.png"),
-                "verified" => include_bytes!("../assets/icons/verified.png"),
-                "error" => include_bytes!("../assets/icons/error-solid.png"),
-                _ => include_bytes!("../assets/icons/send-solid.png"),
-            };
-            let img = image::load_from_memory(png).expect("icon").to_rgba8();
-            let img = egui::ColorImage::from_rgba_unmultiplied([img.width() as usize, img.height() as usize], &img);
-            ctx.load_texture(name, img, egui::TextureOptions::LINEAR)
-        }).id()
+        self.icons
+            .entry(name)
+            .or_insert_with(|| {
+                let png: &[u8] = match name {
+                    "close" => include_bytes!("../assets/icons/close.png"),
+                    "react" => include_bytes!("../assets/icons/reaction-add.png"),
+                    "reply" => include_bytes!("../assets/icons/reply.png"),
+                    "edit" => include_bytes!("../assets/icons/edit.png"),
+                    "more" => include_bytes!("../assets/icons/overflow-horizontal.png"),
+                    "back" => include_bytes!("../assets/icons/chevron-left.png"),
+                    "members" => include_bytes!("../assets/icons/user-profile.png"),
+                    "video-call" => include_bytes!("../assets/icons/video-call.png"),
+                    "video-call-solid" => include_bytes!("../assets/icons/video-call-solid.png"),
+                    "plus" => include_bytes!("../assets/icons/plus.png"),
+                    "chevron-down" => include_bytes!("../assets/icons/chevron-down.png"),
+                    "chevron-right" => include_bytes!("../assets/icons/chevron-right.png"),
+                    "play" => include_bytes!("../assets/icons/play-solid.png"),
+                    "pause" => include_bytes!("../assets/icons/pause-solid.png"),
+                    "volume-on" => include_bytes!("../assets/icons/volume-on-solid.png"),
+                    "volume-off" => include_bytes!("../assets/icons/volume-off-solid.png"),
+                    "explore" => include_bytes!("../assets/icons/explore.png"),
+                    "settings" => include_bytes!("../assets/icons/settings.png"),
+                    "threads" => include_bytes!("../assets/icons/threads.png"),
+                    "home" => include_bytes!("../assets/icons/home-solid.png"),
+                    "info" => include_bytes!("../assets/icons/info.png"),
+                    "search" => include_bytes!("../assets/icons/search.png"),
+                    "theme" => include_bytes!("../assets/icons/theme.png"),
+                    "files" => include_bytes!("../assets/icons/files.png"),
+                    "user-add" => include_bytes!("../assets/icons/user-add.png"),
+                    "document" => include_bytes!("../assets/icons/document.png"),
+                    "download" => include_bytes!("../assets/icons/download.png"),
+                    "verified" => include_bytes!("../assets/icons/verified.png"),
+                    "error" => include_bytes!("../assets/icons/error-solid.png"),
+                    _ => include_bytes!("../assets/icons/send-solid.png"),
+                };
+                let img = image::load_from_memory(png).expect("icon").to_rgba8();
+                let img = egui::ColorImage::from_rgba_unmultiplied(
+                    [img.width() as usize, img.height() as usize],
+                    &img,
+                );
+                ctx.load_texture(name, img, egui::TextureOptions::LINEAR)
+            })
+            .id()
     }
 
     /// A Compound icon in a 32 px round button.
@@ -61,8 +76,21 @@ impl Maser {
         let tex = self.icon(ui.ctx(), name);
         let (rect, resp) = ui.allocate_exact_size(Vec2::splat(SPACE_8X), Sense::click());
         let v = ui.style().interact(&resp);
-        ui.painter().circle_filled(rect.center(), 16.0, if resp.hovered() { v.bg_fill } else { ui.visuals().faint_bg_color });
-        egui::Image::from_texture((tex, Vec2::splat(SPACE_12X))).tint(v.text_color()).paint_at(ui, egui::Rect::from_center_size(rect.center(), Vec2::splat(SPACE_5X)));
+        ui.painter().circle_filled(
+            rect.center(),
+            16.0,
+            if resp.hovered() {
+                v.bg_fill
+            } else {
+                ui.visuals().faint_bg_color
+            },
+        );
+        egui::Image::from_texture((tex, Vec2::splat(SPACE_12X)))
+            .tint(v.text_color())
+            .paint_at(
+                ui,
+                egui::Rect::from_center_size(rect.center(), Vec2::splat(SPACE_5X)),
+            );
         resp.on_hover_cursor(egui::CursorIcon::PointingHand)
     }
 
@@ -73,141 +101,330 @@ impl Maser {
         // As much room under the content as the panel's margin leaves over it: it sits at the middle of HEADER.
         let pad = ui.cursor().top() - top;
         let h = HEADER - 2.0 * pad;
-        let inner = ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), h), Layout::left_to_right(Align::Center), add).response.rect;
+        let inner = ui
+            .allocate_ui_with_layout(
+                Vec2::new(ui.available_width(), h),
+                Layout::left_to_right(Align::Center),
+                add,
+            )
+            .response
+            .rect;
         // A header grown past HEADER (an expanded topic) keeps a grid unit under its content.
-        let y = if inner.bottom() > top + HEADER - pad { inner.bottom() + SPACE_2X } else { top + HEADER - 1.0 };
-        ui.painter().hline(ui.clip_rect().x_range(), y, ui.visuals().widgets.noninteractive.bg_stroke);
+        let y = if inner.bottom() > top + HEADER - pad {
+            inner.bottom() + SPACE_2X
+        } else {
+            top + HEADER - 1.0
+        };
+        ui.painter().hline(
+            ui.clip_rect().x_range(),
+            y,
+            ui.visuals().widgets.noninteractive.bg_stroke,
+        );
         ui.add_space((y - ui.cursor().top()).max(0.0)); // from the cursor, which is an item spacing past `inner`
         y
     }
 
     pub(crate) fn call(&mut self, id: OwnedRoomId) {
-        (self.call, self.call_room) = (Some(rtc::CallState { status: "Joining…".into(), ..Default::default() }), Some(id.clone()));
+        (self.call, self.call_room) = (
+            Some(rtc::CallState {
+                status: "Joining…".into(),
+                ..Default::default()
+            }),
+            Some(id.clone()),
+        );
         self.rings.retain(|r| r.room != id);
-        self.send(Cmd::Devices(self.layout.mic.clone(), self.layout.cam.clone()));
+        self.send(Cmd::Devices(
+            self.layout.mic.clone(),
+            self.layout.cam.clone(),
+        ));
         let sfu = self.layout.sfu.trim();
-        self.send(Cmd::Call(id, if sfu.is_empty() { rtc::SFU } else { sfu }.to_owned()));
+        self.send(Cmd::Call(
+            id,
+            if sfu.is_empty() { rtc::SFU } else { sfu }.to_owned(),
+        ));
     }
 
     /// Take the call on offer (open its room and join) or decline it.
     pub(crate) fn answer(&mut self, ring: &Ring, accept: bool) {
         self.rings.retain(|r| r.event != ring.event);
-        if accept { self.open(ring.room.clone()); self.call(ring.room.clone()); } else { self.send(Cmd::Decline(ring.room.clone(), ring.event.clone())); }
+        if accept {
+            self.open(ring.room.clone());
+            self.call(ring.room.clone());
+        } else {
+            self.send(Cmd::Decline(ring.room.clone(), ring.event.clone()));
+        }
     }
 
     /// Calls on offer, as toasts down the top left: accept, decline, or close (which only puts
     /// the toast away). One goes when its notification lapses or the call it announced is over.
     pub(crate) fn ring_toasts(&mut self, ctx: &egui::Context) {
-        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis() as u64);
         let rooms = &self.rooms;
         self.rings.retain_mut(|r| {
             let on = rooms.iter().any(|s| s.id == r.room && s.call);
             r.seen |= on;
             now < r.until && (on || !r.seen)
         });
-        if self.rings.is_empty() { return }
+        if self.rings.is_empty() {
+            return;
+        }
         ctx.request_repaint_after(Duration::from_secs(1)); // lapsing needs no event
-        egui::Area::new(egui::Id::unique("rings")).order(egui::Order::Foreground).anchor(egui::Align2::LEFT_TOP, Vec2::splat(SPACE_3X)).show(ctx, |ui| {
-            for ring in self.rings.clone() {
-                let name = self.rooms.iter().find(|s| s.id == ring.room).map(|s| s.name.clone()).unwrap_or_default();
-                egui::Frame::popup(ui.style()).inner_margin(SPACE_3X as i8).show(ui, |ui| {
-                    ui.set_width(260.0);
-                    ui.horizontal(|ui| {
-                        ui.vertical(|ui| {
-                            ui.set_width(220.0);
-                            ui.add(Label::new(bold(&if ring.ring { format!("{} is calling", ring.who) } else { format!("{} started a call", ring.who) })).wrap());
-                            if !ring.ring || name != ring.who { ui.add(Label::new(RichText::new(&name).color(c(TEXT_SECONDARY))).truncate()); }
+        egui::Area::new(egui::Id::unique("rings"))
+            .order(egui::Order::Foreground)
+            .anchor(egui::Align2::LEFT_TOP, Vec2::splat(SPACE_3X))
+            .show(ctx, |ui| {
+                for ring in self.rings.clone() {
+                    let name = self
+                        .rooms
+                        .iter()
+                        .find(|s| s.id == ring.room)
+                        .map(|s| s.name.clone())
+                        .unwrap_or_default();
+                    egui::Frame::popup(ui.style())
+                        .inner_margin(SPACE_3X as i8)
+                        .show(ui, |ui| {
+                            ui.set_width(260.0);
+                            ui.horizontal(|ui| {
+                                ui.vertical(|ui| {
+                                    ui.set_width(220.0);
+                                    ui.add(
+                                        Label::new(bold(&if ring.ring {
+                                            format!("{} is calling", ring.who)
+                                        } else {
+                                            format!("{} started a call", ring.who)
+                                        }))
+                                        .wrap(),
+                                    );
+                                    if !ring.ring || name != ring.who {
+                                        ui.add(
+                                            Label::new(
+                                                RichText::new(&name).color(c(TEXT_SECONDARY)),
+                                            )
+                                            .truncate(),
+                                        );
+                                    }
+                                });
+                                ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
+                                    if self.icon_button(ui, "close").clicked() {
+                                        self.rings.retain(|r| r.event != ring.event);
+                                    }
+                                });
+                            });
+                            ui.add_space(SPACE_2X);
+                            ui.horizontal(|ui| {
+                                if ui
+                                    .add(
+                                        egui::Button::new(
+                                            RichText::new("Accept").color(Color32::WHITE),
+                                        )
+                                        .fill(c(ACCENT)),
+                                    )
+                                    .clicked()
+                                {
+                                    self.answer(&ring, true);
+                                }
+                                if ui.button("Decline").clicked() {
+                                    self.answer(&ring, false);
+                                }
+                            });
                         });
-                        ui.with_layout(Layout::right_to_left(Align::Min), |ui| if self.icon_button(ui, "close").clicked() { self.rings.retain(|r| r.event != ring.event); });
-                    });
                     ui.add_space(SPACE_2X);
-                    ui.horizontal(|ui| {
-                        if ui.add(egui::Button::new(RichText::new("Accept").color(Color32::WHITE)).fill(c(ACCENT))).clicked() { self.answer(&ring, true); }
-                        if ui.button("Decline").clicked() { self.answer(&ring, false); }
-                    });
-                });
-                ui.add_space(SPACE_2X);
-            }
-        });
+                }
+            });
     }
 
     /// The call strip under the room header: status, who is in, video tiles, mute and hang up.
     pub(crate) fn call_bar(&mut self, ui: &mut egui::Ui) {
-        let Some(call) = self.call.clone() else { self.call_frames.clear(); self.call_tex.clear(); self.call_tile_h.clear(); return };
-        if self.call_room != self.selected { return; } // it belongs to the room it is in
+        let Some(call) = self.call.clone() else {
+            self.call_frames.clear();
+            self.call_tex.clear();
+            self.call_tile_h.clear();
+            return;
+        };
+        if self.call_room != self.selected {
+            return;
+        } // it belongs to the room it is in
         // Resizable at its bottom edge; the tiles fill whatever height it has.
-        let panel = egui::Panel::top("call").resizable(true).default_size(320.0).min_size(60.0).frame(egui::Frame::NONE.inner_margin(SPACE_2X as i8).fill(c(SELECTED))).show_separator_line(false).show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(bold(&call.status));
-                if !call.participants.is_empty() { ui.label(RichText::new(call.participants.join(", ")).color(c(TEXT_SECONDARY))); }
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if call.ended {
-                        if self.icon_button(ui, "close").clicked() { (self.call, self.call_room) = (None, None); }
-                    } else {
-                        if ui.button("Hang up").clicked() { self.send(Cmd::Hangup); (self.call, self.call_room) = (None, None); }
-                        // Which microphone and camera: remembered, and switched under the call.
-                        let (mics, cams) = self.call_devices.clone();
-                        for (what, list, cam) in [("Camera", cams, true), ("Microphone", mics, false)] {
-                            if list.len() < 2 { continue }
-                            let cur = if cam { self.layout.cam.clone() } else { self.layout.mic.clone() };
-                            let mut pick = cur.clone();
-                            egui::ComboBox::from_id_salt(what).width(120.0).selected_text(cur.as_deref().filter(|n| list.iter().any(|l| l == n)).unwrap_or(what)).show_ui(ui, |ui| {
-                                for name in &list { ui.selectable_value(&mut pick, Some(name.clone()), name); }
-                            });
-                            if pick != cur {
-                                if cam { self.layout.cam = pick; } else { self.layout.mic = pick; }
-                                self.send(Cmd::Devices(self.layout.mic.clone(), self.layout.cam.clone()));
+        let panel = egui::Panel::top("call")
+            .resizable(true)
+            .default_size(320.0)
+            .min_size(60.0)
+            .frame(
+                egui::Frame::NONE
+                    .inner_margin(SPACE_2X as i8)
+                    .fill(c(SELECTED)),
+            )
+            .show_separator_line(false)
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(bold(&call.status));
+                    if !call.participants.is_empty() {
+                        ui.label(
+                            RichText::new(call.participants.join(", ")).color(c(TEXT_SECONDARY)),
+                        );
+                    }
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if call.ended {
+                            if self.icon_button(ui, "close").clicked() {
+                                (self.call, self.call_room) = (None, None);
+                            }
+                        } else {
+                            if ui.button("Hang up").clicked() {
+                                self.send(Cmd::Hangup);
+                                (self.call, self.call_room) = (None, None);
+                            }
+                            // Which microphone and camera: remembered, and switched under the call.
+                            let (mics, cams) = self.call_devices.clone();
+                            for (what, list, cam) in
+                                [("Camera", cams, true), ("Microphone", mics, false)]
+                            {
+                                if list.len() < 2 {
+                                    continue;
+                                }
+                                let cur = if cam {
+                                    self.layout.cam.clone()
+                                } else {
+                                    self.layout.mic.clone()
+                                };
+                                let mut pick = cur.clone();
+                                egui::ComboBox::from_id_salt(what)
+                                    .width(120.0)
+                                    .selected_text(
+                                        cur.as_deref()
+                                            .filter(|n| list.iter().any(|l| l == n))
+                                            .unwrap_or(what),
+                                    )
+                                    .show_ui(ui, |ui| {
+                                        for name in &list {
+                                            ui.selectable_value(
+                                                &mut pick,
+                                                Some(name.clone()),
+                                                name,
+                                            );
+                                        }
+                                    });
+                                if pick != cur {
+                                    if cam {
+                                        self.layout.cam = pick;
+                                    } else {
+                                        self.layout.mic = pick;
+                                    }
+                                    self.send(Cmd::Devices(
+                                        self.layout.mic.clone(),
+                                        self.layout.cam.clone(),
+                                    ));
+                                }
+                            }
+                            if ui
+                                .button(if call.muted { "Unmute" } else { "Mute" })
+                                .clicked()
+                            {
+                                self.send(Cmd::Mute(!call.muted));
+                                if let Some(c) = &mut self.call {
+                                    c.muted = !call.muted;
+                                }
+                            }
+                            if ui
+                                .button(if call.video_muted {
+                                    "Video on"
+                                } else {
+                                    "Video off"
+                                })
+                                .clicked()
+                            {
+                                self.send(Cmd::Video(!call.video_muted));
+                                if let Some(c) = &mut self.call {
+                                    c.video_muted = !call.video_muted;
+                                }
                             }
                         }
-                        if ui.button(if call.muted { "Unmute" } else { "Mute" }).clicked() { self.send(Cmd::Mute(!call.muted)); if let Some(c) = &mut self.call { c.muted = !call.muted; } }
-                        if ui.button(if call.video_muted { "Video on" } else { "Video off" }).clicked() { self.send(Cmd::Video(!call.video_muted)); if let Some(c) = &mut self.call { c.video_muted = !call.video_muted; } }
-                    }
+                    });
                 });
+                // The panel is as tall as its content, so claim the height it was given (its default,
+                // or where the handle was dragged to) whether or not tiles fill it yet.
+                let fill = |ui: &mut egui::Ui| {
+                    ui.allocate_space(ui.available_size());
+                };
+                if call.ended || self.call_frames.is_empty() {
+                    return fill(ui);
+                }
+                // Tiles: our preview first, then peers, in the grid whose tiles come out widest for the
+                // space (every column count tried, aspect kept); textures re-upload when a frame landed.
+                let mut ids: Vec<String> = self.call_frames.keys().cloned().collect();
+                ids.sort_by_key(|id| (id != "you", id.clone()));
+                let (n, gap, label_h) = (ids.len(), 8.0, 16.0);
+                let aspect = {
+                    let s = self.call_frames[&ids[0]].size;
+                    s[0] as f32 / s[1].max(1) as f32
+                };
+                let avail = ui.available_size();
+                let (mut cols, mut tw) = (1, 0.0f32);
+                for cands in 1..=n {
+                    let rows = n.div_ceil(cands) as f32;
+                    let w = ((avail.x - gap * (cands - 1) as f32) / cands as f32)
+                        .min((avail.y - (label_h + gap) * rows) / rows * aspect);
+                    if w > tw {
+                        (cols, tw) = (cands, w);
+                    }
+                }
+                let th = tw / aspect;
+                let grid_w = cols as f32 * tw + gap * (cols - 1) as f32;
+                // Tell the call how big each peer is drawn, so it subscribes a fitting layer.
+                let ppp = ui.ctx().pixels_per_point();
+                for id in ids.iter().filter(|id| *id != "you") {
+                    let h = (th * ppp) as u32;
+                    if self.call_tile_h.get(id) != Some(&h) {
+                        self.call_tile_h.insert(id.clone(), h);
+                        self.send(Cmd::Tile(id.clone(), (tw * ppp) as u32, h));
+                    }
+                }
+                for row in ids.chunks(cols) {
+                    ui.horizontal(|ui| {
+                        ui.add_space(((avail.x - grid_w) / 2.0).max(0.0));
+                        for id in row {
+                            let img = self.call_frames[id].clone();
+                            let stamp = Arc::as_ptr(&img) as usize;
+                            let tex = self.call_tex.entry(id.clone()).or_insert_with(|| {
+                                (
+                                    ui.ctx().load_texture(
+                                        format!("call:{id}"),
+                                        (*img).clone(),
+                                        egui::TextureOptions::LINEAR,
+                                    ),
+                                    stamp,
+                                )
+                            });
+                            if tex.1 != stamp {
+                                tex.0.set((*img).clone(), egui::TextureOptions::LINEAR);
+                                tex.1 = stamp;
+                            }
+                            ui.vertical(|ui| {
+                                ui.set_width(tw);
+                                ui.add(
+                                    egui::Image::from_texture((tex.0.id(), Vec2::new(tw, th)))
+                                        .corner_radius(6.0),
+                                );
+                                ui.add(
+                                    Label::new(
+                                        RichText::new(if id == "you" {
+                                            "you"
+                                        } else {
+                                            id.rsplit_once(':').map_or(id.as_str(), |(u, _)| u)
+                                        })
+                                        .size(FONT_SIZE_BODY_XS)
+                                        .color(c(TEXT_SECONDARY)),
+                                    )
+                                    .truncate(),
+                                );
+                            });
+                        }
+                    });
+                }
+                ui.ctx().request_repaint_after(Duration::from_millis(66)); // frames arrive off the UI thread
+                fill(ui);
             });
-            // The panel is as tall as its content, so claim the height it was given (its default,
-            // or where the handle was dragged to) whether or not tiles fill it yet.
-            let fill = |ui: &mut egui::Ui| { ui.allocate_space(ui.available_size()); };
-            if call.ended || self.call_frames.is_empty() { return fill(ui) }
-            // Tiles: our preview first, then peers, in the grid whose tiles come out widest for the
-            // space (every column count tried, aspect kept); textures re-upload when a frame landed.
-            let mut ids: Vec<String> = self.call_frames.keys().cloned().collect();
-            ids.sort_by_key(|id| (id != "you", id.clone()));
-            let (n, gap, label_h) = (ids.len(), 8.0, 16.0);
-            let aspect = { let s = self.call_frames[&ids[0]].size; s[0] as f32 / s[1].max(1) as f32 };
-            let avail = ui.available_size();
-            let (mut cols, mut tw) = (1, 0.0f32);
-            for cands in 1..=n {
-                let rows = n.div_ceil(cands) as f32;
-                let w = ((avail.x - gap * (cands - 1) as f32) / cands as f32).min((avail.y - (label_h + gap) * rows) / rows * aspect);
-                if w > tw { (cols, tw) = (cands, w); }
-            }
-            let th = tw / aspect;
-            let grid_w = cols as f32 * tw + gap * (cols - 1) as f32;
-            // Tell the call how big each peer is drawn, so it subscribes a fitting layer.
-            let ppp = ui.ctx().pixels_per_point();
-            for id in ids.iter().filter(|id| *id != "you") {
-                let h = (th * ppp) as u32;
-                if self.call_tile_h.get(id) != Some(&h) { self.call_tile_h.insert(id.clone(), h); self.send(Cmd::Tile(id.clone(), (tw * ppp) as u32, h)); }
-            }
-            for row in ids.chunks(cols) {
-                ui.horizontal(|ui| {
-                    ui.add_space(((avail.x - grid_w) / 2.0).max(0.0));
-                    for id in row {
-                        let img = self.call_frames[id].clone();
-                        let stamp = Arc::as_ptr(&img) as usize;
-                        let tex = self.call_tex.entry(id.clone()).or_insert_with(|| (ui.ctx().load_texture(format!("call:{id}"), (*img).clone(), egui::TextureOptions::LINEAR), stamp));
-                        if tex.1 != stamp { tex.0.set((*img).clone(), egui::TextureOptions::LINEAR); tex.1 = stamp; }
-                        ui.vertical(|ui| {
-                            ui.set_width(tw);
-                            ui.add(egui::Image::from_texture((tex.0.id(), Vec2::new(tw, th))).corner_radius(6.0));
-                            ui.add(Label::new(RichText::new(if id == "you" { "you" } else { id.rsplit_once(':').map_or(id.as_str(), |(u, _)| u) }).size(FONT_SIZE_BODY_XS).color(c(TEXT_SECONDARY))).truncate());
-                        });
-                    }
-                });
-            }
-            ui.ctx().request_repaint_after(Duration::from_millis(66)); // frames arrive off the UI thread
-            fill(ui);
-        });
         // The timeline now starts under the call panel: the stuck day pill straddles that edge.
         self.hairline = panel.response.rect.bottom();
     }
@@ -215,16 +432,34 @@ impl Maser {
     pub(crate) fn right_panel(&mut self, ui: &mut egui::Ui) {
         // Each view the panel moves on from is remembered for Back (not a thread, which is closed
         // on leaving; nor when the move was Back, or the same view with its details filled in).
-        let key = |p: &Panel| (std::mem::discriminant(p), match p { Panel::Member(m) => m.id.clone(), _ => String::new() });
+        let key = |p: &Panel| {
+            (
+                std::mem::discriminant(p),
+                match p {
+                    Panel::Member(m) => m.id.clone(),
+                    _ => String::new(),
+                },
+            )
+        };
         if key(&self.panel) != key(&self.panel_was) {
             let was = std::mem::replace(&mut self.panel_was, self.panel.clone());
-            if self.panel == Panel::None { self.panel_stack.clear(); }
-            else if !self.panel_back && !matches!(was, Panel::None | Panel::Thread) { self.panel_stack.push(was); }
+            if self.panel == Panel::None {
+                self.panel_stack.clear();
+            } else if !self.panel_back && !matches!(was, Panel::None | Panel::Thread) {
+                self.panel_stack.push(was);
+            }
             // However the member list was reached (Back, in a room whose members were never asked for), it is loaded.
-            if self.panel == Panel::Members && self.members.is_empty() && let Some(room) = self.selected.clone() { self.send(Cmd::Members(room)); }
+            if self.panel == Panel::Members
+                && self.members.is_empty()
+                && let Some(room) = self.selected.clone()
+            {
+                self.send(Cmd::Members(room));
+            }
         }
         self.panel_back = false;
-        if self.panel == Panel::None { return; }
+        if self.panel == Panel::None {
+            return;
+        }
         let right_max = (ui.available_width() - Self::CENTRE_MIN).max(160.0);
         let right = egui::Panel::right(("right", self.selected.as_ref().map(|r| r.to_string()))).default_size(self.layout.right.unwrap_or(260.0)).min_size(160.0).max_size(right_max)
             // A thread fills the panel edge to edge, as the room does its own: composer, hairlines and all.
@@ -538,60 +773,160 @@ impl Maser {
     pub(crate) const CENTRE_MIN: f32 = 200.0; // the room header and timeline never get narrower than this
 
     pub(crate) fn main(&mut self, ui: &mut egui::Ui) {
-        let right = if self.panel == Panel::None { 0.0 } else { self.layout.right.unwrap_or(260.0) };
+        let right = if self.panel == Panel::None {
+            0.0
+        } else {
+            self.layout.right.unwrap_or(260.0)
+        };
         let left_max = (ui.available_width() - right - Self::CENTRE_MIN).max(200.0);
         self.space_panel(ui);
         self.room_list(ui, left_max);
         self.right_panel(ui);
         self.composer(ui);
-        let room = self.selected.as_ref().and_then(|id| self.rooms.iter().find(|r| &r.id == id)).cloned();
-        egui::Panel::top("header").frame(egui::Frame::NONE.inner_margin(egui::Margin { left: SPACE_2X as i8, right: SPACE_2X as i8, top: SPACE_2X as i8, bottom: 0 }).fill(ui.visuals().panel_fill)).show_separator_line(false).show(ui, |ui| self.hairline = Self::header(ui, |ui| {
-                match &room {
-                    Some(r) => {
-                        // In the timeline's columns: the avatar over its avatars, name and topic over its message bodies.
-                        let (indent, gap) = columns(false);
-                        ui.add_space(indent);
-                        self.avatar(ui, r.avatar.as_ref(), r.id.as_str(), &r.name, AVATAR);
-                        ui.add_space(gap - ui.spacing().item_spacing.x);
-                        let topic = self.topic.clone().filter(|(t, _)| !t.trim().is_empty());
-                        ui.vertical(|ui| {
-                            ui.set_max_width(ui.available_width() - (5.0 * 40.0 + SPACE_4X)); // room for the five buttons and a gap before them, so the topic truncates (or wraps) short of them
-                            // The column fills the row's height, so without a topic centre the name by hand.
-                            if topic.is_none() { ui.add_space((ui.available_height() - ui.fonts_mut(|f| f.row_height(&FontId::proportional(FONT_SIZE_BODY_LG)))).max(0.0) / 2.0); }
-                            ui.add(Label::new(bold(&r.name).size(FONT_SIZE_BODY_LG)).truncate());
-                            if let Some((plain, html)) = topic {
-                                let text = match html { Some(h) => rich(&h, "", FONT_SIZE_BODY_SM, c(TEXT_SECONDARY)), None => Text::plain(&plain, FONT_SIZE_BODY_SM, c(TEXT_SECONDARY)) };
-                                // ponytail: collapsed = one truncated line; click (not on a link) toggles the full topic
-                                let (resp, opened) = text.show(ui, !self.topic_open, Sense::click());
-                                if resp.clicked() && !opened { self.topic_open = !self.topic_open; }
-                            }
-                        });
-                    }
-                    None if self.restoring || self.restore_room.is_some() => {}
-                    None => { ui.label(RichText::new("Pick a room").color(c(TEXT_SECONDARY))); }
-                }
-                self.centre = ui.clip_rect();
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if self.icon_button(ui, "members").clicked() && let Some(id) = self.selected.clone() {
-                        self.panel = if self.panel == Panel::Members { Panel::None } else { self.send(Cmd::Members(id)); Panel::Members };
-                    }
-                    if let Some(r) = &room {
-                        let b = self.icon_button(ui, "threads").on_hover_text("Threads");
-                        // What is unread in its threads, on the button: notifications missed (green), else how many threads have something new (grey).
-                        let (notifs, unread) = (r.threads.iter().map(|t| t.notifs).sum::<u64>(), r.threads.iter().filter(|t| t.unread > 0).count() as u64);
-                        if notifs + unread > 0 {
-                            let n = ui.painter().layout_no_wrap((if notifs > 0 { notifs } else { unread }).to_string(), FontId::proportional(FONT_SIZE_BODY_XS), Color32::WHITE);
-                            let badge = Rect::from_center_size(b.rect.right_top() + Vec2::new(-5.0, 5.0), Vec2::new((n.size().x + SPACE_2X).max(16.0), 16.0));
-                            ui.painter().rect_filled(badge, 8.0, c(if notifs > 0 { ACCENT } else { BORDER }));
-                            ui.painter().galley(badge.center() - n.size() / 2.0, n, Color32::PLACEHOLDER);
+        let room = self
+            .selected
+            .as_ref()
+            .and_then(|id| self.rooms.iter().find(|r| &r.id == id))
+            .cloned();
+        egui::Panel::top("header")
+            .frame(
+                egui::Frame::NONE
+                    .inner_margin(egui::Margin {
+                        left: SPACE_2X as i8,
+                        right: SPACE_2X as i8,
+                        top: SPACE_2X as i8,
+                        bottom: 0,
+                    })
+                    .fill(ui.visuals().panel_fill),
+            )
+            .show_separator_line(false)
+            .show(ui, |ui| {
+                self.hairline = Self::header(ui, |ui| {
+                    match &room {
+                        Some(r) => {
+                            // In the timeline's columns: the avatar over its avatars, name and topic over its message bodies.
+                            let (indent, gap) = columns(false);
+                            ui.add_space(indent);
+                            self.avatar(ui, r.avatar.as_ref(), r.id.as_str(), &r.name, AVATAR);
+                            ui.add_space(gap - ui.spacing().item_spacing.x);
+                            let topic = self.topic.clone().filter(|(t, _)| !t.trim().is_empty());
+                            ui.vertical(|ui| {
+                                ui.set_max_width(ui.available_width() - (5.0 * 40.0 + SPACE_4X)); // room for the five buttons and a gap before them, so the topic truncates (or wraps) short of them
+                                // The column fills the row's height, so without a topic centre the name by hand.
+                                if topic.is_none() {
+                                    ui.add_space(
+                                        (ui.available_height()
+                                            - ui.fonts_mut(|f| {
+                                                f.row_height(&FontId::proportional(
+                                                    FONT_SIZE_BODY_LG,
+                                                ))
+                                            }))
+                                        .max(0.0)
+                                            / 2.0,
+                                    );
+                                }
+                                ui.add(
+                                    Label::new(bold(&r.name).size(FONT_SIZE_BODY_LG)).truncate(),
+                                );
+                                if let Some((plain, html)) = topic {
+                                    let text = match html {
+                                        Some(h) => {
+                                            rich(&h, "", FONT_SIZE_BODY_SM, c(TEXT_SECONDARY))
+                                        }
+                                        None => Text::plain(
+                                            &plain,
+                                            FONT_SIZE_BODY_SM,
+                                            c(TEXT_SECONDARY),
+                                        ),
+                                    };
+                                    // ponytail: collapsed = one truncated line; click (not on a link) toggles the full topic
+                                    let (resp, opened) =
+                                        text.show(ui, !self.topic_open, Sense::click());
+                                    if resp.clicked() && !opened {
+                                        self.topic_open = !self.topic_open;
+                                    }
+                                }
+                            });
                         }
-                        if b.clicked() { self.toggle_threads(); }
+                        None if self.restoring || self.restore_room.is_some() => {}
+                        None => {
+                            ui.label(RichText::new("Pick a room").color(c(TEXT_SECONDARY)));
+                        }
                     }
-                    if room.is_some() && self.call.as_ref().is_none_or(|c| c.ended) && self.icon_button(ui, "video-call").clicked() && let Some(id) = self.selected.clone() { self.call(id); }
-                    if room.is_some() && self.icon_button(ui, "search").on_hover_text("Search messages").clicked() { self.search = Some(Search::default()); }
-                    if room.is_some() && self.icon_button(ui, "info").on_hover_text("Room info").clicked() { self.panel = if self.panel == Panel::Info { Panel::None } else { Panel::Info }; }
-                });
-        }));
+                    self.centre = ui.clip_rect();
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if self.icon_button(ui, "members").clicked()
+                            && let Some(id) = self.selected.clone()
+                        {
+                            self.panel = if self.panel == Panel::Members {
+                                Panel::None
+                            } else {
+                                self.send(Cmd::Members(id));
+                                Panel::Members
+                            };
+                        }
+                        if let Some(r) = &room {
+                            let b = self.icon_button(ui, "threads").on_hover_text("Threads");
+                            // What is unread in its threads, on the button: notifications missed (green), else how many threads have something new (grey).
+                            let (notifs, unread) = (
+                                r.threads.iter().map(|t| t.notifs).sum::<u64>(),
+                                r.threads.iter().filter(|t| t.unread > 0).count() as u64,
+                            );
+                            if notifs + unread > 0 {
+                                let n = ui.painter().layout_no_wrap(
+                                    (if notifs > 0 { notifs } else { unread }).to_string(),
+                                    FontId::proportional(FONT_SIZE_BODY_XS),
+                                    Color32::WHITE,
+                                );
+                                let badge = Rect::from_center_size(
+                                    b.rect.right_top() + Vec2::new(-5.0, 5.0),
+                                    Vec2::new((n.size().x + SPACE_2X).max(16.0), 16.0),
+                                );
+                                ui.painter().rect_filled(
+                                    badge,
+                                    8.0,
+                                    c(if notifs > 0 { ACCENT } else { BORDER }),
+                                );
+                                ui.painter().galley(
+                                    badge.center() - n.size() / 2.0,
+                                    n,
+                                    Color32::PLACEHOLDER,
+                                );
+                            }
+                            if b.clicked() {
+                                self.toggle_threads();
+                            }
+                        }
+                        if room.is_some()
+                            && self.call.as_ref().is_none_or(|c| c.ended)
+                            && self.icon_button(ui, "video-call").clicked()
+                            && let Some(id) = self.selected.clone()
+                        {
+                            self.call(id);
+                        }
+                        if room.is_some()
+                            && self
+                                .icon_button(ui, "search")
+                                .on_hover_text("Search messages")
+                                .clicked()
+                        {
+                            self.search = Some(Search::default());
+                        }
+                        if room.is_some()
+                            && self
+                                .icon_button(ui, "info")
+                                .on_hover_text("Room info")
+                                .clicked()
+                        {
+                            self.panel = if self.panel == Panel::Info {
+                                Panel::None
+                            } else {
+                                Panel::Info
+                            };
+                        }
+                    });
+                })
+            });
         self.call_bar(ui);
         egui::CentralPanel::default().show(ui, |ui| self.timeline(ui));
     }
@@ -602,26 +937,55 @@ impl Maser {
 impl Maser {
     /// Back, in a right panel's header: to the view it was showing before, else the room's info.
     fn back_button(&mut self, ui: &mut egui::Ui) {
-        if self.icon_button(ui, "back").on_hover_text("Back").clicked() { self.panel = self.panel_stack.pop().unwrap_or(Panel::Info); self.panel_back = true; }
+        if self.icon_button(ui, "back").on_hover_text("Back").clicked() {
+            self.panel = self.panel_stack.pop().unwrap_or(Panel::Info);
+            self.panel_back = true;
+        }
     }
 
     /// A message in brief, as the timeline has one: the sender's avatar, their name (when it was
     /// sent at the right, over `badge`'s unread count) and two lines at most of what they said.
-    pub(crate) fn said(&mut self, ui: &mut egui::Ui, s: &Said, badge: Option<&ThreadRow>) { self.said_with(ui, s, badge, "", 2) }
+    pub(crate) fn said(&mut self, ui: &mut egui::Ui, s: &Said, badge: Option<&ThreadRow>) {
+        self.said_with(ui, s, badge, "", 2)
+    }
 
     /// As `said`, with the words of `marked` highlighted where the message has them, in `rows` lines at most.
-    pub(crate) fn said_with(&mut self, ui: &mut egui::Ui, s: &Said, badge: Option<&ThreadRow>, marked: &str, rows: usize) {
+    pub(crate) fn said_with(
+        &mut self,
+        ui: &mut egui::Ui,
+        s: &Said,
+        badge: Option<&ThreadRow>,
+        marked: &str,
+        rows: usize,
+    ) {
         ui.horizontal_top(|ui| {
             self.avatar(ui, s.avatar.as_ref(), &s.id, &s.who, AVATAR);
             ui.vertical(|ui| {
                 ui.horizontal(|ui| {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if let Some(t) = badge { thread_badge(ui, t); }
-                        ui.label(RichText::new(brief(s.ts)).size(FONT_SIZE_BODY_XS).color(c(TEXT_SECONDARY)));
-                        ui.with_layout(Layout::left_to_right(Align::Center), |ui| ui.add(Label::new(bold(&s.who).size(BODY).color(c(decorative(&s.id).1))).truncate().selectable(false)));
+                        if let Some(t) = badge {
+                            thread_badge(ui, t);
+                        }
+                        ui.label(
+                            RichText::new(brief(s.ts))
+                                .size(FONT_SIZE_BODY_XS)
+                                .color(c(TEXT_SECONDARY)),
+                        );
+                        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                            ui.add(
+                                Label::new(bold(&s.who).size(BODY).color(c(decorative(&s.id).1)))
+                                    .truncate()
+                                    .selectable(false),
+                            )
+                        });
                     });
                 });
-                let mut body = marked_job(&s.body, marked, FONT_SIZE_BODY_SM, ui.visuals().text_color());
+                let mut body = marked_job(
+                    &s.body,
+                    marked,
+                    FONT_SIZE_BODY_SM,
+                    ui.visuals().text_color(),
+                );
                 body.wrap.max_rows = rows;
                 ui.add(Label::new(body).selectable(false));
             });
@@ -631,12 +995,21 @@ impl Maser {
 
 pub(crate) fn thread_badge(ui: &mut egui::Ui, t: &ThreadRow) {
     if t.notifs > 0 {
-        let count = ui.painter().layout_no_wrap(t.notifs.to_string(), FontId::proportional(FONT_SIZE_BODY_XS), Color32::WHITE);
-        let (b, _) = ui.allocate_exact_size(Vec2::new((count.size().x + SPACE_2X).max(16.0), 16.0), Sense::hover());
+        let count = ui.painter().layout_no_wrap(
+            t.notifs.to_string(),
+            FontId::proportional(FONT_SIZE_BODY_XS),
+            Color32::WHITE,
+        );
+        let (b, _) = ui.allocate_exact_size(
+            Vec2::new((count.size().x + SPACE_2X).max(16.0), 16.0),
+            Sense::hover(),
+        );
         ui.painter().rect_filled(b, 8.0, c(ACCENT));
-        ui.painter().galley(b.center() - count.size() / 2.0, count, Color32::PLACEHOLDER);
+        ui.painter()
+            .galley(b.center() - count.size() / 2.0, count, Color32::PLACEHOLDER);
     } else if t.unread > 0 {
         let (b, _) = ui.allocate_exact_size(Vec2::new(SPACE_4X, SPACE_4X), Sense::hover());
-        ui.painter().circle_filled(b.center(), 3.5, c(TEXT_SECONDARY));
+        ui.painter()
+            .circle_filled(b.center(), 3.5, c(TEXT_SECONDARY));
     }
 }

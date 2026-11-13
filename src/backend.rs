@@ -13,60 +13,126 @@ fn item_id(item: &str) -> TimelineEventItemId {
 /// Text typed in the composer as message content (`/me ` makes an emote): Markdown, sent
 /// with its HTML when it has any formatting.
 fn text_content(body: &str) -> RoomMessageEventContent {
-    let mut c = match body.strip_prefix("/me ") { Some(e) => RoomMessageEventContent::emote_markdown(e), None => RoomMessageEventContent::text_markdown(body) };
+    let mut c = match body.strip_prefix("/me ") {
+        Some(e) => RoomMessageEventContent::emote_markdown(e),
+        None => RoomMessageEventContent::text_markdown(body),
+    };
     // The plain body names a pill by its label, not as the Markdown link it travels as.
     use matrix_sdk::ruma::events::room::message::MessageType;
     // People named by a pill are mentioned (and so notified).
-    let users: Vec<OwnedUserId> = body.split("](https://matrix.to/#/").skip(1).filter_map(|s| s.split(')').next()?.parse().ok()).collect();
-    if !users.is_empty() { c = c.add_mentions(matrix_sdk::ruma::events::Mentions::with_user_ids(users)); }
-    match &mut c.msgtype { MessageType::Text(t) => t.body = pill_plain(&t.body), MessageType::Emote(t) => t.body = pill_plain(&t.body), _ => {} }
+    let users: Vec<OwnedUserId> = body
+        .split("](https://matrix.to/#/")
+        .skip(1)
+        .filter_map(|s| s.split(')').next()?.parse().ok())
+        .collect();
+    if !users.is_empty() {
+        c = c.add_mentions(matrix_sdk::ruma::events::Mentions::with_user_ids(users));
+    }
+    match &mut c.msgtype {
+        MessageType::Text(t) => t.body = pill_plain(&t.body),
+        MessageType::Emote(t) => t.body = pill_plain(&t.body),
+        _ => {}
+    }
     c
 }
 
 /// Where accounts keep their session and stores: the first in `~/.maser` itself (as when there
 /// was only ever one), the others in `~/.maser/accounts/<n>`.
 fn slots() -> Vec<std::path::PathBuf> {
-    let mut more: Vec<_> = std::fs::read_dir(data_dir().join("accounts")).into_iter().flatten().flatten().map(|e| e.path()).collect();
+    let mut more: Vec<_> = std::fs::read_dir(data_dir().join("accounts"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .collect();
     more.sort();
     std::iter::once(data_dir()).chain(more).collect()
 }
 
 /// A slot no account is saved in, for a new login.
 fn free_slot(accounts: &[Sdk]) -> std::path::PathBuf {
-    let free = |d: &std::path::PathBuf| !d.join("session.json").exists() && !accounts.iter().any(|s| &s.dir == d);
-    if free(&data_dir()) { return data_dir(); }
-    (1..).map(|n| data_dir().join("accounts").join(n.to_string())).find(free).unwrap()
+    let free = |d: &std::path::PathBuf| {
+        !d.join("session.json").exists() && !accounts.iter().any(|s| &s.dir == d)
+    };
+    if free(&data_dir()) {
+        return data_dir();
+    }
+    (1..)
+        .map(|n| data_dir().join("accounts").join(n.to_string()))
+        .find(free)
+        .unwrap()
 }
 
 /// Forget an account's session and stores (the layout and other accounts' directories stay).
 fn wipe(dir: &std::path::Path) {
     for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
-        if e.path().is_file() && e.file_name() != "layout" { let _ = std::fs::remove_file(e.path()); }
+        if e.path().is_file() && e.file_name() != "layout" {
+            let _ = std::fs::remove_file(e.path());
+        }
     }
     let _ = std::fs::remove_dir(dir); // only once empty: not `~/.maser` itself
 }
 
-fn is(s: &Sdk, user: &OwnedUserId) -> bool { s.client.user_id() == Some(&**user) }
+fn is(s: &Sdk, user: &OwnedUserId) -> bool {
+    s.client.user_id() == Some(&**user)
+}
 
 /// Tell the view who is logged in (in order), then fill in each profile.
 fn announce(accounts: &[Sdk], ui: &UiSender) {
-    let list: Vec<Account> = accounts.iter().filter_map(|s| {
-        let user = s.client.user_id()?.to_owned();
-        Some(Account { name: user.localpart().to_owned(), avatar: None, user, hs: s.client.homeserver().to_string(), oidc: matches!(s.client.session(), Some(matrix_sdk::AuthSession::OAuth(_))) })
-    }).collect();
+    let list: Vec<Account> = accounts
+        .iter()
+        .filter_map(|s| {
+            let user = s.client.user_id()?.to_owned();
+            Some(Account {
+                name: user.localpart().to_owned(),
+                avatar: None,
+                user,
+                hs: s.client.homeserver().to_string(),
+                oidc: matches!(s.client.session(), Some(matrix_sdk::AuthSession::OAuth(_))),
+            })
+        })
+        .collect();
     ui.send(move |m| {
-        let list = list.into_iter().map(|a| m.accounts.iter().find(|b| b.user == a.user).cloned().unwrap_or(a)).collect();
+        let list = list
+            .into_iter()
+            .map(|a| {
+                m.accounts
+                    .iter()
+                    .find(|b| b.user == a.user)
+                    .cloned()
+                    .unwrap_or(a)
+            })
+            .collect();
         m.accounts = list;
     });
     for s in accounts {
         let (client, ui, tx) = (s.client.clone(), ui.clone(), s.avatar_tx.clone());
         tokio::spawn(async move {
-            let (Some(user), Ok(p)) = (client.user_id().map(|u| u.to_owned()), client.account().fetch_user_profile().await) else { return };
-            let (name, avatar) = (p.get_static::<matrix_sdk::ruma::api::client::profile::DisplayName>().ok().flatten(), p.get_static::<matrix_sdk::ruma::api::client::profile::AvatarUrl>().ok().flatten());
+            let (Some(user), Ok(p)) = (
+                client.user_id().map(|u| u.to_owned()),
+                client.account().fetch_user_profile().await,
+            ) else {
+                return;
+            };
+            let (name, avatar) = (
+                p.get_static::<matrix_sdk::ruma::api::client::profile::DisplayName>()
+                    .ok()
+                    .flatten(),
+                p.get_static::<matrix_sdk::ruma::api::client::profile::AvatarUrl>()
+                    .ok()
+                    .flatten(),
+            );
             // From its own server: the account being acted as may be on one that cannot fetch it.
-            if let Some(u) = &avatar { crate::sdk::fetch_avatar(client.media(), u.clone(), tx, false); }
+            if let Some(u) = &avatar {
+                crate::sdk::fetch_avatar(client.media(), u.clone(), tx, false);
+            }
             ui.send(move |m| {
-                if let Some(a) = m.accounts.iter_mut().find(|a| a.user == user) { if let Some(n) = name { a.name = n; } a.avatar = avatar; }
+                if let Some(a) = m.accounts.iter_mut().find(|a| a.user == user) {
+                    if let Some(n) = name {
+                        a.name = n;
+                    }
+                    a.avatar = avatar;
+                }
             });
         });
     }
@@ -76,14 +142,25 @@ fn announce(accounts: &[Sdk], ui: &UiSender) {
 pub(crate) static LOGIN_CANCEL: tokio::sync::Notify = tokio::sync::Notify::const_new();
 
 /// A login, unless cancelled first.
-async fn cancellable(login: impl Future<Output = anyhow_lite::Result<Sdk>>) -> anyhow_lite::Result<Sdk> {
+async fn cancellable(
+    login: impl Future<Output = anyhow_lite::Result<Sdk>>,
+) -> anyhow_lite::Result<Sdk> {
     tokio::select! { r = login => r, _ = LOGIN_CANCEL.notified() => Err("Cancelled".to_owned()) }
 }
 
 /// A login finished: one more account (unless that user already is one).
-async fn add(r: anyhow_lite::Result<Sdk>, dir: &std::path::Path, accounts: &mut Vec<Sdk>, ui: &UiSender) {
+async fn add(
+    r: anyhow_lite::Result<Sdk>,
+    dir: &std::path::Path,
+    accounts: &mut Vec<Sdk>,
+    ui: &UiSender,
+) {
     let r = match r {
-        Ok(s) if accounts.iter().any(|a| a.client.user_id() == s.client.user_id()) => {
+        Ok(s)
+            if accounts
+                .iter()
+                .any(|a| a.client.user_id() == s.client.user_id()) =>
+        {
             let _ = s.client.logout().await;
             let _ = s.sync.stop().await;
             Err("That account is already logged in here".to_owned())
@@ -94,15 +171,26 @@ async fn add(r: anyhow_lite::Result<Sdk>, dir: &std::path::Path, accounts: &mut 
         Ok(s) => {
             accounts.push(s);
             announce(accounts, ui);
-            ui.send(|m| { m.logged_in = true; m.adding = false; m.logging_in = false; m.pass.clear(); m.status.clear(); });
+            ui.send(|m| {
+                m.logged_in = true;
+                m.adding = false;
+                m.logging_in = false;
+                m.pass.clear();
+                m.status.clear();
+            });
         }
-        Err(e) => { wipe(dir); ui.send(move |m| (m.status, m.logging_in) = (e, false)); }
+        Err(e) => {
+            wipe(dir);
+            ui.send(move |m| (m.status, m.logging_in) = (e, false));
+        }
     }
 }
 
 pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
     let set = |ui: &UiSender, f: fn(&mut Maser, String), s: String| {
-        ui.send(move |m| { f(m, s); });
+        ui.send(move |m| {
+            f(m, s);
+        });
     };
     // Every logged-in account. `cur` is the one commands act as: the view says which with
     // Cmd::As (the identity talking in the open room). `off`: accounts toggled off.
@@ -117,26 +205,48 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
     // Restore the saved sessions.
     let mut failed = None;
     for dir in slots() {
-        let Ok(bytes) = std::fs::read(dir.join("session.json")) else { continue };
+        let Ok(bytes) = std::fs::read(dir.join("session.json")) else {
+            continue;
+        };
         let restored: anyhow_lite::Result<Sdk> = async {
-            let (hs, saved): (String, Saved) = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+            let (hs, saved): (String, Saved) =
+                serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
             let client = build_client(&hs, &dir).await?;
             match saved {
                 Saved::Matrix(s) => client.restore_session(s).await,
-                Saved::OAuth { client_id, user } => client.restore_session(OAuthSession { client_id: ClientId::new(client_id), user }).await,
-            }.map_err(|e| e.to_string())?;
+                Saved::OAuth { client_id, user } => {
+                    client
+                        .restore_session(OAuthSession {
+                            client_id: ClientId::new(client_id),
+                            user,
+                        })
+                        .await
+                }
+            }
+            .map_err(|e| e.to_string())?;
             Sdk::start(client, dir.clone(), avatar_tx.clone(), ui.clone()).await
-        }.await;
+        }
+        .await;
         match restored {
             Ok(s) => accounts.push(s),
-            Err(e) => { eprintln!("maser: restoring {}: {e}", dir.display()); failed = Some(e); }
+            Err(e) => {
+                eprintln!("maser: restoring {}: {e}", dir.display());
+                failed = Some(e);
+            }
         }
     }
     if !accounts.is_empty() {
         announce(&accounts, &ui);
         ui.send(|m| m.logged_in = true);
     } else if let Some(e) = failed {
-        set(&ui, |m, s| { m.status = s; m.restoring = false; }, format!("Restore failed: {e}"));
+        set(
+            &ui,
+            |m, s| {
+                m.status = s;
+                m.restoring = false;
+            },
+            format!("Restore failed: {e}"),
+        );
     }
 
     update::watch(ui.clone());
@@ -146,9 +256,13 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
     loop {
         // The next diffs of the open room's timeline or (true) of the open thread's.
         let diffs = async {
-            let Some(s) = accounts.get_mut(cur) else { return std::future::pending().await };
+            let Some(s) = accounts.get_mut(cur) else {
+                return std::future::pending().await;
+            };
             match (s.live.as_mut(), s.thread.as_mut()) {
-                (Some((_, a, _)), Some((_, b, _))) => tokio::select! { d = a.next() => (false, d), d = b.next() => (true, d) },
+                (Some((_, a, _)), Some((_, b, _))) => {
+                    tokio::select! { d = a.next() => (false, d), d = b.next() => (true, d) }
+                }
                 (Some((_, a, _)), None) => (false, a.next().await),
                 (None, Some((_, b, _))) => (true, b.next().await),
                 (None, None) => std::future::pending().await,
@@ -587,7 +701,7 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                         let resolved = Member { id: id.clone(), name, avatar, resolved: true };
                         if let Ok(i) = m.members.binary_search_by(|x| x.id.cmp(&id)) { m.members[i] = resolved.clone(); }
                         if matches!(&m.panel, Panel::Member(p) if p.id == id) { m.panel = Panel::Member(resolved); }
-                       
+
                     });
                 }
                 Cmd::Typing(room, on) => if let Some(r) = accounts.get(cur).and_then(|s| s.client.get_room(&room)) {
@@ -727,7 +841,7 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                     ui.send(move |m| {
                         let (tx, rx) = (m.tx.clone(), std::mem::replace(&mut m.rx, std::sync::mpsc::channel().1));
                         *m = Maser { status: "Logged out".into(), ..Maser::fresh(tx, rx) };
-                       
+
                     });
                 }
             } },
