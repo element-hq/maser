@@ -387,6 +387,9 @@ impl Maser {
         }
         if self.uploading.is_none() {
             ctx.data_mut(|d| d.remove_temp::<bool>(egui::Id::unique("upload focused")));
+            // Not sent either: typing goes on in the composer it was for (the caption had the
+            // keyboard).
+            self.within(self.to_thread, |m| m.focus_composer = true);
         }
     }
 
@@ -405,6 +408,7 @@ impl Maser {
             // Into the thread it was picked from (dropped if that has been closed since).
             self.within(self.to_thread, |m| {
                 m.rescroll = 3;
+                m.focus_composer = true;
                 m.send(Cmd::Attach(id, path, caption));
             });
         }
