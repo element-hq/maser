@@ -1664,6 +1664,14 @@ impl eframe::App for Maser {
         } else if self.restoring {
             self.main(ui); // empty skeleton in the saved layout
         } else {
+            // Smoke test: MASER_LOGIN="user:password" logs in from the login page, at MASER_HS.
+            if let Ok(up) = std::env::var("MASER_LOGIN")
+                && let Some((u, p)) = up.split_once(':')
+            {
+                unsafe { std::env::remove_var("MASER_LOGIN") };
+                (self.user, self.pass) = (u.to_owned(), p.to_owned());
+                self.password_login();
+            }
             egui::CentralPanel::default().show(ui, |ui| self.login(ui));
         }
         self.persist(ctx);

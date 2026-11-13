@@ -62,7 +62,9 @@ pub(crate) async fn build_client(hs: &str, dir: &std::path::Path) -> anyhow_lite
         })
         .build()
         .await
-        .map_err(|e| e.to_string())?;
+        // (The SDK's error is its first attempt's, the .well-known lookup, though the name was
+        // then tried as the homeserver's own address too: say that it is neither.)
+        .map_err(|e| format!("No homeserver found at {hs} ({e})"))?;
     let (c, mut changes) = (client.clone(), client.subscribe_to_session_changes());
     tokio::spawn(async move {
         while let Ok(change) = changes.recv().await {
