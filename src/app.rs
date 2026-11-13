@@ -139,6 +139,8 @@ impl Maser {
             opened: false,
             members: vec![],
             invited: HashSet::new(),
+            members_stale: false,
+            members_asked: 0.0,
             shown: WINDOW,
             rescroll: 0,
             last: None,
@@ -727,6 +729,8 @@ impl Maser {
         self.topic_open = false;
         self.members.clear();
         self.invited.clear();
+        // (Asked for below, if its panel is showing.)
+        (self.members_stale, self.members_asked) = (false, t());
         self.member_filter.clear();
         self.panel_stack.clear(); // Back does not lead to another room's views
         self.shown = WINDOW;
