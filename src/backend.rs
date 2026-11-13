@@ -254,6 +254,9 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
     // The timeline is live (Timeline::subscribe diffs); the room list is a 1 s poll + diff.
     let mut tick = tokio::time::interval(Duration::from_secs(1));
     let (mut ticks, mut last_spaces) = (0u32, Vec::<Space>::new());
+    // When a message was last sent, until its echo (the next timeline diffs) is in.
+    let mut sent: Option<std::time::Instant> = None;
+    const SLOW: Duration = Duration::from_millis(250);
     loop {
         // The next diffs of the open room's timeline or (true) of the open thread's.
         let diffs = async {
@@ -283,6 +286,29 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
             Some(cmd) = rx.recv() => Wake::Cmd(cmd),
             _ = tick.tick() => Wake::Tick,
         };
+        // Everything below runs one at a time: whatever is slow holds up what follows it (a
+        // message's own echo among it), so say what was. (A command is named by where it comes
+        // in `Cmd`.)
+        let (began, what) = (
+            std::time::Instant::now(),
+            match &wake {
+                Wake::Image(_) => "image".to_owned(),
+                Wake::Diffs(..) => "diffs".to_owned(),
+                Wake::Cmd(c) => format!("cmd {:?}", std::mem::discriminant(c)),
+                Wake::Tick => "tick".to_owned(),
+            },
+        );
+        if let (Wake::Diffs(..), Some(at)) = (&wake, sent.take())
+            && at.elapsed() > SLOW
+        {
+            note(&format!(
+                "slow: echo {} ms after send",
+                at.elapsed().as_millis()
+            ));
+        }
+        if matches!(&wake, Wake::Cmd(Cmd::Send(..))) {
+            sent = Some(began);
+        }
         match wake {
             Wake::Image((key, img)) => {
                 ui.send(move |m| {
@@ -1990,6 +2016,12 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                     }
                 }
             }
+        }
+        if began.elapsed() > SLOW {
+            note(&format!(
+                "slow: {what} took {} ms",
+                began.elapsed().as_millis()
+            ));
         }
     }
 }
