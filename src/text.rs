@@ -369,7 +369,9 @@ impl Text {
     pub(crate) fn note(mut self, text: &str, url: &str) -> Text {
         // On the last block, where the text ends.
         if let Some(last) = self.then.pop() { self.then.push(last.note(text, url)); return self; }
-        let f = TextFormat { font_id: FontId::proportional(FONT_SIZE_BODY_SM), color: c(TEXT_SECONDARY), line_height: self.job.sections.last().and_then(|s| s.format.line_height), ..Default::default() };
+        // A size below the text it trails (on a system line, itself small, the smallest), so it reads as a marker.
+        let size = if self.job.sections.last().is_some_and(|s| s.format.font_id.size <= FONT_SIZE_BODY_SM) { FONT_SIZE_BODY_XS } else { FONT_SIZE_BODY_SM };
+        let f = TextFormat { font_id: FontId::proportional(size), color: c(TEXT_SECONDARY), line_height: self.job.sections.last().and_then(|s| s.format.line_height), ..Default::default() };
         append(&mut self.job, " ", &f);
         let start = self.job.text.len();
         append(&mut self.job, text, &f);
