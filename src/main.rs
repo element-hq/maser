@@ -99,6 +99,8 @@ struct RoomSummary {
     /// and its HTML.
     rich: Option<(String, String)>,
     members: u64,
+    /// Whether all its members are known to the store (not after a gap in the sync).
+    members_synced: bool,
     /// Sort key: the latest activity.
     ts: u64,
     /// When the previewed event was sent (0: none).
@@ -1200,6 +1202,10 @@ struct Maser {
     /// asked for again no sooner than `MEMBERS_EVERY` later, however much changes or fails).
     members_stale: bool,
     members_asked: f64,
+    /// How many the open room said had joined, and whether its members were all known, when
+    /// the list was last found out of date: a change in either is one more way to find that out
+    /// (after a gap in the sync, the SDK says the members are no longer all known).
+    members_count: Option<(u64, bool)>,
     /// How many of the newest timeline items are rendered; grows as the user scrolls up.
     shown: usize,
     /// Scroll the timeline to its newest message on the next frame (room just opened / sent).

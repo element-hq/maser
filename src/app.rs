@@ -141,6 +141,7 @@ impl Maser {
             invited: HashSet::new(),
             members_stale: false,
             members_asked: 0.0,
+            members_count: None,
             shown: WINDOW,
             rescroll: 0,
             last: None,
@@ -731,6 +732,11 @@ impl Maser {
         self.invited.clear();
         // (Asked for below, if its panel is showing.)
         (self.members_stale, self.members_asked) = (false, t());
+        self.members_count = self
+            .rooms
+            .iter()
+            .find(|r| r.id == id)
+            .map(|r| (r.members, r.members_synced));
         self.member_filter.clear();
         self.panel_stack.clear(); // Back does not lead to another room's views
         self.shown = WINDOW;

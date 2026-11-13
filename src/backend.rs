@@ -794,8 +794,18 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                                 s.live = Some((items, Box::pin(stream), tl.clone()));
                                 // Paginated events only get sender names/avatars once the member
                                 // list is known.
-                                let tl = tl.clone();
-                                tokio::spawn(async move { tl.fetch_members().await });
+                                // (Read from the server, the store's members may have changed
+                                // under the list showing: someone who joined in a gap the sync
+                                // skipped is no longer "invited".)
+                                let (tl, ui, id) = (tl.clone(), ui.clone(), id.clone());
+                                tokio::spawn(async move {
+                                    tl.fetch_members().await;
+                                    ui.send(move |m| {
+                                        if m.selected.as_ref() == Some(&id) {
+                                            m.members_stale = true;
+                                        }
+                                    });
+                                });
                             }
                             if let Some(room) = s.client.get_room(&id) {
                                 let topic = room_topic(&room).await;

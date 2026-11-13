@@ -879,6 +879,7 @@ impl Sdk {
                     threads: vec![],
                     call: r.has_active_room_call(),
                     members: r.joined_members_count(),
+                    members_synced: r.are_members_synced(),
                     ts: ts.max(r.recency_stamp().map(u64::from).unwrap_or(0)),
                 }
             })
