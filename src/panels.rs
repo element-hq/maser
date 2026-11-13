@@ -465,57 +465,152 @@ impl Maser {
         let right_max = (ui.available_width() - Self::CENTRE_MIN).max(160.0);
         // (Its frame:) a thread fills the panel edge to edge, as the room does its own: composer,
         // hairlines and all.
-        let right = egui::Panel::right(("right", self.selected.as_ref().map(|r| r.to_string()))).default_size(self.layout.right.unwrap_or(260.0)).min_size(160.0).max_size(right_max)
-            .frame(egui::Frame::side_top_panel(ui.style()).inner_margin(if self.panel == Panel::Thread { egui::Margin::ZERO } else { egui::Margin::symmetric(SPACE_2X as i8, SPACE_0_5X as i8) })).show(ui, |ui| {
+        let margin = if self.panel == Panel::Thread {
+            egui::Margin::ZERO
+        } else {
+            egui::Margin::symmetric(SPACE_2X as i8, SPACE_0_5X as i8)
+        };
+        let panel = egui::Panel::right(("right", self.selected.as_ref().map(|r| r.to_string())))
+            .default_size(self.layout.right.unwrap_or(260.0))
+            .min_size(160.0)
+            .max_size(right_max)
+            .frame(egui::Frame::side_top_panel(ui.style()).inner_margin(margin));
+        let shown = panel.show(ui, |ui| {
             match self.panel.clone() {
                 Panel::None => {}
                 Panel::Threads => {
                     Self::header(ui, |ui| {
                         self.back_button(ui);
                         ui.label(bold("Threads"));
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| if self.icon_button(ui, "close").clicked() { self.panel = Panel::None; });
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if self.icon_button(ui, "close").clicked() {
+                                self.panel = Panel::None;
+                            }
+                        });
                     });
                     ui.add_space(SPACE_2X);
                     match self.threads.clone() {
                         // Loading: the spinner where the newest thread will be.
-                        None => { let r = ui.available_rect_before_wrap(); egui::Spinner::new().paint_at(ui, Rect::from_center_size(pos2(r.center().x, r.bottom() - SPACE_5X), Vec2::splat(SPACE_5X))); }
-                        Some(rows) if rows.is_empty() => { ui.label(RichText::new("No threads in this room yet. Start one from a message's menu.").color(c(TEXT_SECONDARY))); }
+                        None => {
+                            let r = ui.available_rect_before_wrap();
+                            egui::Spinner::new().paint_at(
+                                ui,
+                                Rect::from_center_size(
+                                    pos2(r.center().x, r.bottom() - SPACE_5X),
+                                    Vec2::splat(SPACE_5X),
+                                ),
+                            );
+                        }
+                        Some(rows) if rows.is_empty() => {
+                            ui.label(
+                                RichText::new(
+                                    "No threads in this room yet. Start one from a message's menu.",
+                                )
+                                .color(c(TEXT_SECONDARY)),
+                            );
+                        }
                         // As a timeline: oldest at the top, newest at the bottom (where it opens), and
                         // a short list sits at the bottom (padded by its height as last measured).
                         Some(rows) => {
                             let key = egui::Id::unique("threads height");
-                            let (view, was): (f32, f32) = (ui.available_height(), ui.ctx().data(|d| d.get_temp(key)).unwrap_or(0.0));
-                            let h = egui::ScrollArea::vertical().id_salt("threads").auto_shrink(false).stick_to_bottom(true).show(ui, |ui| {
-                                ui.add_space((view - was).max(0.0));
-                                let top = ui.cursor().top();
-                                for (n, t) in rows.iter().rev().enumerate() {
-                                    // A hairline between one thread and the next, across the whole panel (through its 8 px margins).
-                                    if n > 0 { let (line, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 1.0), Sense::hover()); ui.painter().with_clip_rect(ui.clip_rect().expand2(Vec2::new(SPACE_2X, 0.0))).rect_filled(line.expand2(Vec2::new(SPACE_2X, 0.0)), 0.0, c(BORDER)); ui.add_space(SPACE_2X); }
-                                    // The root as the timeline has it, then (past an ellipsis for what is between) the newest reply.
-                                    let row = ui.scope_builder(egui::UiBuilder::new().sense(Sense::click()), |ui| {
-                                        self.said(ui, &t.first, None);
-                                        if let Some(l) = &t.latest {
-                                            if t.replies > 1 { ui.horizontal(|ui| { ui.add_space(AVATAR + SPACE_2X); ui.label(RichText::new("…").color(c(TEXT_SECONDARY))); }); }
-                                            ui.add_space(SPACE_1X);
-                                            self.said(ui, l, Some(t));
+                            let (view, was): (f32, f32) = (
+                                ui.available_height(),
+                                ui.ctx().data(|d| d.get_temp(key)).unwrap_or(0.0),
+                            );
+                            let h = egui::ScrollArea::vertical()
+                                .id_salt("threads")
+                                .auto_shrink(false)
+                                .stick_to_bottom(true)
+                                .show(ui, |ui| {
+                                    ui.add_space((view - was).max(0.0));
+                                    let top = ui.cursor().top();
+                                    for (n, t) in rows.iter().rev().enumerate() {
+                                        // A hairline between one thread and the next, across the whole panel (through its 8 px margins).
+                                        if n > 0 {
+                                            let (line, _) = ui.allocate_exact_size(
+                                                Vec2::new(ui.available_width(), 1.0),
+                                                Sense::hover(),
+                                            );
+                                            ui.painter()
+                                                .with_clip_rect(
+                                                    ui.clip_rect()
+                                                        .expand2(Vec2::new(SPACE_2X, 0.0)),
+                                                )
+                                                .rect_filled(
+                                                    line.expand2(Vec2::new(SPACE_2X, 0.0)),
+                                                    0.0,
+                                                    c(BORDER),
+                                                );
+                                            ui.add_space(SPACE_2X);
                                         }
-                                    }).response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(format!("{} {}", t.replies, if t.replies == 1 { "reply" } else { "replies" }));
-                                    if row.clicked() { self.open_thread(t.root.clone()); }
-                                    ui.add_space(SPACE_2X);
-                                }
-                                ui.cursor().top() - top
-                            }).inner;
-                            if (h - was).abs() > 0.5 { ui.ctx().data_mut(|d| d.insert_temp(key, h)); ui.ctx().request_discard("threads height"); }
+                                        // The root as the timeline has it, then (past an ellipsis for what is between) the newest reply.
+                                        let row = ui
+                                            .scope_builder(
+                                                egui::UiBuilder::new().sense(Sense::click()),
+                                                |ui| {
+                                                    self.said(ui, &t.first, None);
+                                                    if let Some(l) = &t.latest {
+                                                        if t.replies > 1 {
+                                                            ui.horizontal(|ui| {
+                                                                ui.add_space(AVATAR + SPACE_2X);
+                                                                ui.label(
+                                                                    RichText::new("…")
+                                                                        .color(c(TEXT_SECONDARY)),
+                                                                );
+                                                            });
+                                                        }
+                                                        ui.add_space(SPACE_1X);
+                                                        self.said(ui, l, Some(t));
+                                                    }
+                                                },
+                                            )
+                                            .response
+                                            .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                            .on_hover_text(format!(
+                                                "{} {}",
+                                                t.replies,
+                                                if t.replies == 1 { "reply" } else { "replies" }
+                                            ));
+                                        if row.clicked() {
+                                            self.open_thread(t.root.clone());
+                                        }
+                                        ui.add_space(SPACE_2X);
+                                    }
+                                    ui.cursor().top() - top
+                                })
+                                .inner;
+                            if (h - was).abs() > 0.5 {
+                                ui.ctx().data_mut(|d| d.insert_temp(key, h));
+                                ui.ctx().request_discard("threads height");
+                            }
                         }
                     }
                 }
                 Panel::Thread => {
-                    let bottom = egui::Frame::NONE.inner_margin(egui::Margin { left: SPACE_2X as i8, right: SPACE_2X as i8, top: SPACE_0_5X as i8, bottom: 0 }).show(ui, |ui| Self::header(ui, |ui| {
-                        // Back is to where we came from, else the room's threads.
-                        if self.icon_button(ui, "back").on_hover_text("Back").clicked() { let to = self.panel_stack.pop().unwrap_or(Panel::Threads); self.panel_back = true; self.close_thread(to); }
-                        ui.label(bold("Thread"));
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| if self.icon_button(ui, "close").clicked() { self.close_thread(Panel::None); });
-                    })).inner;
+                    let bottom = egui::Frame::NONE
+                        .inner_margin(egui::Margin {
+                            left: SPACE_2X as i8,
+                            right: SPACE_2X as i8,
+                            top: SPACE_0_5X as i8,
+                            bottom: 0,
+                        })
+                        .show(ui, |ui| {
+                            Self::header(ui, |ui| {
+                                // Back is to where we came from, else the room's threads.
+                                if self.icon_button(ui, "back").on_hover_text("Back").clicked() {
+                                    let to = self.panel_stack.pop().unwrap_or(Panel::Threads);
+                                    self.panel_back = true;
+                                    self.close_thread(to);
+                                }
+                                ui.label(bold("Thread"));
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    if self.icon_button(ui, "close").clicked() {
+                                        self.close_thread(Panel::None);
+                                    }
+                                });
+                            })
+                        })
+                        .inner;
                     self.within(true, |m| {
                         m.hairline = bottom;
                         m.composer(ui);
@@ -525,253 +620,739 @@ impl Maser {
                 Panel::Member(m) => {
                     // A profile the member list resolved (before or since this was opened) is this one's too.
                     let m = match self.members.binary_search_by(|x| x.id.cmp(&m.id)) {
-                        Ok(i) if !m.resolved && self.members[i].resolved => { let found = self.members[i].clone(); self.panel = Panel::Member(found.clone()); found }
+                        Ok(i) if !m.resolved && self.members[i].resolved => {
+                            let found = self.members[i].clone();
+                            self.panel = Panel::Member(found.clone());
+                            found
+                        }
                         _ => m,
                     };
                     Self::header(ui, |ui| {
                         self.back_button(ui);
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| if self.icon_button(ui, "close").clicked() { self.panel = Panel::None; });
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if self.icon_button(ui, "close").clicked() {
+                                self.panel = Panel::None;
+                            }
+                        });
                     });
                     let (room, user) = (self.selected.clone(), m.id.parse::<OwnedUserId>().ok());
-                    if self.power_asked != m.id && let (Some(room), Some(user)) = (room.clone(), user.clone()) {
+                    if self.power_asked != m.id
+                        && let (Some(room), Some(user)) = (room.clone(), user.clone())
+                    {
                         // (What is shown stays until the answer, if it is theirs: a level just set is not blanked while it is read back.)
                         (self.custom_level, self.power_asked) = (None, m.id.clone());
                         self.send(Cmd::Power(room, user));
                         self.trust.remove(&m.id); // asked afresh
-
                     }
                     let power = self.power.clone().filter(|p| p.user == m.id);
-                    egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| ui.vertical_centered(|ui| {
-                        ui.add_space(SPACE_6X);
-                        // The avatar fills the panel (less three grid units a side), up to 256 px.
-                        let size = (ui.available_width() - SPACE_12X).clamp(64.0, 256.0);
-                        if self.big_avatar(ui, m.avatar.as_ref(), &m.id, &m.name, size).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && let Some(u) = &m.avatar {
-                            self.open_lightbox(u.as_str(), MediaSource::Plain(u.clone()), (0, 0));
-                        }
-                        ui.add_space(SPACE_2X);
-                        ui.label(bold(&m.name).size(FONT_SIZE_BODY_LG));
-                        ui.label(RichText::new(&m.id).size(FONT_SIZE_BODY_SM).color(c(TEXT_SECONDARY)));
-                        let (Some(room), Some(user)) = (room, user) else { return };
-                        if let Some(p) = &power {
-                            ui.add_space(SPACE_2X);
-                            if p.promote {
-                                // Levels above our own cannot be given.
-                                egui::ComboBox::from_id_salt("power").selected_text(role(p.level)).show_ui(ui, |ui| {
-                                    for l in [150, 100, 50, 0] {
-                                        if ui.add_enabled(l <= p.mine, egui::Button::selectable(l == p.level, role(l))).clicked() && l != p.level {
-                                            self.dialog_err = None;
-                                            if let Some(x) = &mut self.power { x.level = l; } // shown at once
-                                            self.send(Cmd::Rooms(RoomCmd::Level(room.clone(), user.clone(), l)));
-                                        }
-                                    }
-                                    if ui.selectable_label(self.custom_level.is_some(), "Custom…").clicked() { self.custom_level = Some(if p.level == i64::MAX { 0 } else { p.level }); }
-                                });
-                                if let Some(mut l) = self.custom_level {
-                                    ui.allocate_ui_with_layout(Vec2::new(140.0, SPACE_6X), Layout::left_to_right(Align::Center), |ui| {
-                                        ui.add(egui::DragValue::new(&mut l).range(-1000..=p.mine.min(1000)));
-                                        self.custom_level = Some(l);
-                                        if ui.button("Set level").clicked() { self.dialog_err = None; if let Some(x) = &mut self.power { x.level = l; } self.send(Cmd::Rooms(RoomCmd::Level(room.clone(), user.clone(), l))); }
-                                    });
-                                }
-                            } else {
-                                ui.label(RichText::new(role(p.level)).color(c(TEXT_SECONDARY)));
-                            }
-                        }
-                        // Their standing with us: verified or not, and the devices they have not verified themselves.
-                        if let Some(t) = self.trust_of(&m.id) {
-                            // (`fold`: a chevron after it, down while what it heads is showing; a click turns it.)
-                            let mut line = |m: &mut Maser, ui: &mut egui::Ui, icon: &'static str, colour: Tok, text: String, fold: Option<bool>| {
-                                let galley = ui.painter().layout_no_wrap(text, FontId::proportional(FONT_SIZE_BODY_SM), c(colour));
-                                let (rect, resp) = ui.allocate_exact_size(Vec2::new(20.0 + galley.size().x + if fold.is_some() { 18.0 } else { 0.0 }, 20.0), if fold.is_some() { Sense::click() } else { Sense::hover() });
-                                let tex = m.icon(ui.ctx(), icon);
-                                egui::Image::from_texture((tex, Vec2::splat(SPACE_12X))).tint(c(colour)).paint_at(ui, Rect::from_min_size(rect.min + Vec2::new(0.0, SPACE_0_5X), Vec2::splat(SPACE_4X)));
-                                if let Some(open) = fold {
-                                    let chevron = m.icon(ui.ctx(), if open { "chevron-down" } else { "chevron-right" });
-                                    egui::Image::from_texture((chevron, Vec2::splat(SPACE_12X))).tint(c(TEXT_SECONDARY)).paint_at(ui, Rect::from_min_size(pos2(rect.right() - SPACE_4X, rect.top() + SPACE_0_5X), Vec2::splat(SPACE_4X)));
-                                }
-                                ui.painter().galley(pos2(rect.left() + SPACE_5X, rect.center().y - galley.size().y / 2.0), galley, Color32::PLACEHOLDER);
-                                resp.on_hover_cursor(if fold.is_some() { egui::CursorIcon::PointingHand } else { egui::CursorIcon::Default }).clicked()
-                            };
-                            if t.verified { ui.add_space(SPACE_2X); line(self, ui, "verified", ACCENT, "Verified".into(), None); }
-                            // The devices: lines that start together, the block of them centred (as wide as its widest line).
-                            let groups = [(&t.unverified, "error", CRITICAL, "unverified"), (&t.signed, "verified", ACCENT, "verified")].map(|(devices, icon, colour, kind)| {
-                                let names: Vec<String> = devices.iter().map(|(id, name)| if name.is_empty() { id.clone() } else { format!("{name} ({id})") }).collect();
-                                (format!("{} {kind} device{}", names.len(), if names.len() == 1 { "" } else { "s" }), names, icon, colour)
-                            });
-                            // The verified ones (there can be many, and nothing to do about them) stay folded away until asked for.
-                            let key = egui::Id::unique(("verified devices", &m.id));
-                            let open = ui.data(|d| d.get_temp(key)).unwrap_or(false);
-                            let shown = |icon: &str| icon != "verified" || open;
-                            let width = groups.iter().filter(|g| !g.1.is_empty()).flat_map(|g| g.1.iter().filter(|_| shown(g.2)).map(|n| (n, 12.0, 0.0)).chain([(&g.0, 13.0, if g.2 == "verified" { 38.0 } else { 20.0 })]))
-                                .map(|(text, size, pad)| pad + ui.painter().layout_no_wrap(text.clone(), FontId::proportional(size), Color32::PLACEHOLDER).size().x).fold(0.0, f32::max).min(ui.available_width());
-                            if width > 0.0 {
-                                ui.add_space(SPACE_3X);
-                                ui.allocate_ui_with_layout(Vec2::new(width, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| for (head, names, icon, colour) in groups {
-                                    if names.is_empty() { continue }
-                                    if line(self, ui, icon, colour, head, (icon == "verified").then_some(open)) { ui.data_mut(|d| d.insert_temp(key, !open)); }
-                                    if !shown(icon) { continue }
-                                    for n in names { ui.add(Label::new(RichText::new(n).size(FONT_SIZE_BODY_SM).color(c(TEXT_SECONDARY))).wrap()); }
-                                });
-                            }
-                        }
-                        ui.add_space(SPACE_3X);
-                        if self.acting.as_ref() != Some(&user) && ui.button("Message").on_hover_text("Open a chat with them").clicked() { self.dialog_err = None; self.send(Cmd::Rooms(RoomCmd::StartDm(vec![user.clone()]))); }
-                        if let Some(p) = &power {
-                            let danger = |t: &str| RichText::new(t).color(c(CRITICAL));
-                            if p.kick && ui.button(danger("Remove from room")).clicked() { self.moderate = Some((false, user.clone(), String::new())); }
-                            if p.ban && ui.button(danger("Ban from room")).clicked() { self.moderate = Some((true, user.clone(), String::new())); }
-                        }
-                        if self.dialog.is_none() && let Some(e) = &self.dialog_err { ui.add_space(SPACE_1X); ui.label(RichText::new(e).color(c(CRITICAL))); }
-                    }));
+                    egui::ScrollArea::vertical()
+                        .auto_shrink(false)
+                        .show(ui, |ui| {
+                            ui.vertical_centered(|ui| self.member_body(ui, &m, room, user, power))
+                        });
                 }
                 Panel::Info => {
                     Self::header(ui, |ui| {
-                        if !self.panel_stack.is_empty() { self.back_button(ui); }
+                        if !self.panel_stack.is_empty() {
+                            self.back_button(ui);
+                        }
                         ui.label(bold("Room info"));
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| if self.icon_button(ui, "close").clicked() { self.panel = Panel::None; });
-                    });
-                    let room = self.selected.as_ref().and_then(|id| self.rooms.iter().find(|r| &r.id == id)).cloned();
-                    if let Some(r) = room { egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-                        ui.add_space(SPACE_4X);
-                        ui.vertical_centered(|ui| {
-                            self.avatar(ui, r.avatar.as_ref(), r.id.as_str(), &r.name, 88.0);
-                            ui.add_space(SPACE_2X);
-                            ui.label(bold(&r.name).size(FONT_SIZE_HEADING_SM));
-                            if let Some(a) = &r.alias { ui.label(RichText::new(a).size(FONT_SIZE_BODY_SM).color(c(TEXT_SECONDARY))); }
-                        });
-                        if let Some((plain, html)) = self.topic.clone().filter(|(t, _)| !t.trim().is_empty()) {
-                            ui.add_space(SPACE_3X);
-                            match html { Some(h) => rich(&h, "", FONT_SIZE_BODY_SM, c(TEXT_SECONDARY)), None => Text::plain(&plain, FONT_SIZE_BODY_SM, c(TEXT_SECONDARY)) }.show(ui, false, Sense::hover());
-                        }
-                        ui.add_space(SPACE_4X);
-                        // On to the other panels, and the room's settings.
-                        for (icon, label) in [("members", "People"), ("threads", "Threads"), ("files", "Files"), ("settings", "Settings")] {
-                            let (rect, row) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 40.0), Sense::click());
-                            if row.hovered() { ui.painter().rect_filled(rect, 8.0, veil(8)); }
-                            let tex = self.icon(ui.ctx(), icon);
-                            egui::Image::from_texture((tex, Vec2::splat(SPACE_12X))).tint(c(TEXT_SECONDARY)).paint_at(ui, Rect::from_center_size(pos2(rect.left() + SPACE_5X, rect.center().y), Vec2::splat(SPACE_5X)));
-                            ui.painter().text(pos2(rect.left() + SPACE_11X, rect.center().y), egui::Align2::LEFT_CENTER, label, FontId::proportional(FONT_SIZE_BODY_SM), ui.visuals().text_color());
-                            if row.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                                match icon {
-                                    "members" => { self.panel = Panel::Members; self.send(Cmd::Members(r.id.clone())); }
-                                    "threads" => self.toggle_threads(),
-                                    "files" => self.panel = Panel::Files,
-                                    _ => self.room_settings(),
-                                }
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if self.icon_button(ui, "close").clicked() {
+                                self.panel = Panel::None;
                             }
-                        }
-                    }); }
+                        });
+                    });
+                    let room = self
+                        .selected
+                        .as_ref()
+                        .and_then(|id| self.rooms.iter().find(|r| &r.id == id))
+                        .cloned();
+                    if let Some(r) = room {
+                        egui::ScrollArea::vertical()
+                            .auto_shrink(false)
+                            .show(ui, |ui| {
+                                ui.add_space(SPACE_4X);
+                                ui.vertical_centered(|ui| {
+                                    self.avatar(
+                                        ui,
+                                        r.avatar.as_ref(),
+                                        r.id.as_str(),
+                                        &r.name,
+                                        88.0,
+                                    );
+                                    ui.add_space(SPACE_2X);
+                                    ui.label(bold(&r.name).size(FONT_SIZE_HEADING_SM));
+                                    if let Some(a) = &r.alias {
+                                        ui.label(
+                                            RichText::new(a)
+                                                .size(FONT_SIZE_BODY_SM)
+                                                .color(c(TEXT_SECONDARY)),
+                                        );
+                                    }
+                                });
+                                if let Some((plain, html)) =
+                                    self.topic.clone().filter(|(t, _)| !t.trim().is_empty())
+                                {
+                                    ui.add_space(SPACE_3X);
+                                    match html {
+                                        Some(h) => {
+                                            rich(&h, "", FONT_SIZE_BODY_SM, c(TEXT_SECONDARY))
+                                        }
+                                        None => Text::plain(
+                                            &plain,
+                                            FONT_SIZE_BODY_SM,
+                                            c(TEXT_SECONDARY),
+                                        ),
+                                    }
+                                    .show(
+                                        ui,
+                                        false,
+                                        Sense::hover(),
+                                    );
+                                }
+                                ui.add_space(SPACE_4X);
+                                // On to the other panels, and the room's settings.
+                                for (icon, label) in [
+                                    ("members", "People"),
+                                    ("threads", "Threads"),
+                                    ("files", "Files"),
+                                    ("settings", "Settings"),
+                                ] {
+                                    let (rect, row) = ui.allocate_exact_size(
+                                        Vec2::new(ui.available_width(), 40.0),
+                                        Sense::click(),
+                                    );
+                                    if row.hovered() {
+                                        ui.painter().rect_filled(rect, 8.0, veil(8));
+                                    }
+                                    let tex = self.icon(ui.ctx(), icon);
+                                    egui::Image::from_texture((tex, Vec2::splat(SPACE_12X)))
+                                        .tint(c(TEXT_SECONDARY))
+                                        .paint_at(
+                                            ui,
+                                            Rect::from_center_size(
+                                                pos2(rect.left() + SPACE_5X, rect.center().y),
+                                                Vec2::splat(SPACE_5X),
+                                            ),
+                                        );
+                                    ui.painter().text(
+                                        pos2(rect.left() + SPACE_11X, rect.center().y),
+                                        egui::Align2::LEFT_CENTER,
+                                        label,
+                                        FontId::proportional(FONT_SIZE_BODY_SM),
+                                        ui.visuals().text_color(),
+                                    );
+                                    if row
+                                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                        .clicked()
+                                    {
+                                        match icon {
+                                            "members" => {
+                                                self.panel = Panel::Members;
+                                                self.send(Cmd::Members(r.id.clone()));
+                                            }
+                                            "threads" => self.toggle_threads(),
+                                            "files" => self.panel = Panel::Files,
+                                            _ => self.room_settings(),
+                                        }
+                                    }
+                                }
+                            });
+                    }
                 }
                 Panel::Files => {
                     Self::header(ui, |ui| {
                         self.back_button(ui);
                         ui.label(bold("Files"));
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| if self.icon_button(ui, "close").clicked() { self.panel = Panel::None; });
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if self.icon_button(ui, "close").clicked() {
+                                self.panel = Panel::None;
+                            }
+                        });
                     });
                     ui.add_space(SPACE_2X);
                     // Asked for when the panel opens on a room (and again for each room it is open on).
-                    if self.files.is_none() && let Some(room) = self.selected.clone() && self.files_asked.as_ref() != Some(&room) { self.files_asked = Some(room.clone()); self.send(Cmd::Files(room)); }
+                    if self.files.is_none()
+                        && let Some(room) = self.selected.clone()
+                        && self.files_asked.as_ref() != Some(&room)
+                    {
+                        self.files_asked = Some(room.clone());
+                        self.send(Cmd::Files(room));
+                    }
                     match self.files.clone() {
-                        None => { let r = ui.available_rect_before_wrap(); egui::Spinner::new().paint_at(ui, Rect::from_center_size(pos2(r.center().x, r.bottom() - SPACE_5X), Vec2::splat(SPACE_5X))); }
-                        Some(files) if files.is_empty() => { ui.label(RichText::new("No files in this room's recent history.").color(c(TEXT_SECONDARY))); }
+                        None => {
+                            let r = ui.available_rect_before_wrap();
+                            egui::Spinner::new().paint_at(
+                                ui,
+                                Rect::from_center_size(
+                                    pos2(r.center().x, r.bottom() - SPACE_5X),
+                                    Vec2::splat(SPACE_5X),
+                                ),
+                            );
+                        }
+                        Some(files) if files.is_empty() => {
+                            ui.label(
+                                RichText::new("No files in this room's recent history.")
+                                    .color(c(TEXT_SECONDARY)),
+                            );
+                        }
                         // As a timeline: oldest at the top, newest at the bottom (where it opens), a short list at the bottom.
                         Some(files) => {
                             let key = egui::Id::unique("files height");
-                            let (view, was): (f32, f32) = (ui.available_height(), ui.ctx().data(|d| d.get_temp(key)).unwrap_or(0.0));
-                            let h = egui::ScrollArea::vertical().id_salt("files").auto_shrink(false).stick_to_bottom(true).show(ui, |ui| {
-                                ui.add_space((view - was).max(0.0));
-                                let top = ui.cursor().top();
-                                for (m, who, ts, id) in &files {
-                                    // Who sent it (to their profile) and when (to it in the room); then the image or video as its
-                                    // thumbnail, anything else as its card; then its caption, name and size.
-                                    if let Some(u) = &who.avatar && !self.images.contains_key(u.as_str()) { self.send(Cmd::Avatar(u.clone())); }
-                                    ui.horizontal(|ui| {
-                                        self.member_avatar(ui, who, 32.0);
-                                        ui.vertical(|ui| {
-                                            ui.add(Label::new(bold(&who.name).size(FONT_SIZE_BODY_SM).color(c(decorative(&who.id).1))).truncate().selectable(false));
-                                            let when = ui.add(Label::new(RichText::new(dated(*ts)).size(FONT_SIZE_BODY_XS).color(c(TEXT_SECONDARY))).truncate().selectable(false).sense(Sense::click())).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Show in the room");
-                                            if when.hovered() { ui.painter().hline(when.rect.x_range(), when.rect.bottom() - 1.0, Stroke::new(1.0, c(TEXT_SECONDARY))); }
-                                            if when.clicked() { self.goto = Some(Goto { id: id.clone(), pages: 0, settle: 3 }); }
+                            let (view, was): (f32, f32) = (
+                                ui.available_height(),
+                                ui.ctx().data(|d| d.get_temp(key)).unwrap_or(0.0),
+                            );
+                            let h = egui::ScrollArea::vertical()
+                                .id_salt("files")
+                                .auto_shrink(false)
+                                .stick_to_bottom(true)
+                                .show(ui, |ui| {
+                                    ui.add_space((view - was).max(0.0));
+                                    let top = ui.cursor().top();
+                                    for (m, who, ts, id) in &files {
+                                        // Who sent it (to their profile) and when (to it in the room); then the image or video as its
+                                        // thumbnail, anything else as its card; then its caption, name and size.
+                                        if let Some(u) = &who.avatar
+                                            && !self.images.contains_key(u.as_str())
+                                        {
+                                            self.send(Cmd::Avatar(u.clone()));
+                                        }
+                                        ui.horizontal(|ui| {
+                                            self.member_avatar(ui, who, 32.0);
+                                            ui.vertical(|ui| {
+                                                ui.add(
+                                                    Label::new(
+                                                        bold(&who.name)
+                                                            .size(FONT_SIZE_BODY_SM)
+                                                            .color(c(decorative(&who.id).1)),
+                                                    )
+                                                    .truncate()
+                                                    .selectable(false),
+                                                );
+                                                let when = ui
+                                                    .add(
+                                                        Label::new(
+                                                            RichText::new(dated(*ts))
+                                                                .size(FONT_SIZE_BODY_XS)
+                                                                .color(c(TEXT_SECONDARY)),
+                                                        )
+                                                        .truncate()
+                                                        .selectable(false)
+                                                        .sense(Sense::click()),
+                                                    )
+                                                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                                    .on_hover_text("Show in the room");
+                                                if when.hovered() {
+                                                    ui.painter().hline(
+                                                        when.rect.x_range(),
+                                                        when.rect.bottom() - 1.0,
+                                                        Stroke::new(1.0, c(TEXT_SECONDARY)),
+                                                    );
+                                                }
+                                                if when.clicked() {
+                                                    self.goto = Some(Goto {
+                                                        id: id.clone(),
+                                                        pages: 0,
+                                                        settle: 3,
+                                                    });
+                                                }
+                                            });
                                         });
-                                    });
-                                    ui.add_space(SPACE_1X);
-                                    if m.file { self.file_card(ui, m); } else { self.media(ui, m); }
-                                    if let Some(cap) = &m.caption { ui.add(Label::new(plain_job(cap, FONT_SIZE_BODY_SM, ui.visuals().text_color())).wrap()); }
-                                    let size = if m.size > 0 { format!(" ({})", crate::media::human_size(m.size)) } else { String::new() };
-                                    ui.add(Label::new(plain_job(&format!("{}{size}", m.name), FONT_SIZE_BODY_SM, ui.visuals().text_color())).truncate());
-                                    ui.add_space(SPACE_4X);
-                                }
-                                ui.cursor().top() - top
-                            }).inner;
-                            if (h - was).abs() > 0.5 { ui.ctx().data_mut(|d| d.insert_temp(key, h)); ui.ctx().request_discard("files height"); }
+                                        ui.add_space(SPACE_1X);
+                                        if m.file {
+                                            self.file_card(ui, m);
+                                        } else {
+                                            self.media(ui, m);
+                                        }
+                                        if let Some(cap) = &m.caption {
+                                            ui.add(
+                                                Label::new(plain_job(
+                                                    cap,
+                                                    FONT_SIZE_BODY_SM,
+                                                    ui.visuals().text_color(),
+                                                ))
+                                                .wrap(),
+                                            );
+                                        }
+                                        let size = if m.size > 0 {
+                                            format!(" ({})", crate::media::human_size(m.size))
+                                        } else {
+                                            String::new()
+                                        };
+                                        ui.add(
+                                            Label::new(plain_job(
+                                                &format!("{}{size}", m.name),
+                                                FONT_SIZE_BODY_SM,
+                                                ui.visuals().text_color(),
+                                            ))
+                                            .truncate(),
+                                        );
+                                        ui.add_space(SPACE_4X);
+                                    }
+                                    ui.cursor().top() - top
+                                })
+                                .inner;
+                            if (h - was).abs() > 0.5 {
+                                ui.ctx().data_mut(|d| d.insert_temp(key, h));
+                                ui.ctx().request_discard("files height");
+                            }
                         }
                     }
                 }
                 Panel::Members => {
                     Self::header(ui, |ui| {
                         self.back_button(ui);
-                        ui.label(bold(format!("Members ({})", self.members.len() - self.invited.len())));
+                        ui.label(bold(format!(
+                            "Members ({})",
+                            self.members.len() - self.invited.len()
+                        )));
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if self.icon_button(ui, "close").clicked() { self.panel = Panel::None; }
+                            if self.icon_button(ui, "close").clicked() {
+                                self.panel = Panel::None;
+                            }
                         });
                     });
                     let room = self.selected.clone();
                     ui.add_space(SPACE_2X);
                     // The filter, with inviting people to its right.
-                    ui.horizontal(|ui| ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if self.icon_button(ui, "user-add").on_hover_text("Invite people").clicked() && let Some(room) = self.selected.clone() { self.show_dialog(Dialog::Invite(room, Picker::default())); }
-                        ui.add(TextEdit::singleline(&mut self.member_filter).margin(FIELD).hint_text("Filter members").desired_width(ui.available_width()));
-                    }));
+                    ui.horizontal(|ui| {
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if self
+                                .icon_button(ui, "user-add")
+                                .on_hover_text("Invite people")
+                                .clicked()
+                                && let Some(room) = self.selected.clone()
+                            {
+                                self.show_dialog(Dialog::Invite(room, Picker::default()));
+                            }
+                            ui.add(
+                                TextEdit::singleline(&mut self.member_filter)
+                                    .margin(FIELD)
+                                    .hint_text("Filter members")
+                                    .desired_width(ui.available_width()),
+                            );
+                        })
+                    });
                     ui.add_space(SPACE_1X);
                     // ponytail: linear scan of ids + names per frame; index it if 7k members ever show up slow.
                     let q = self.member_filter.to_lowercase();
-                    let mut shown: Vec<usize> = (0..self.members.len()).filter(|&i| q.is_empty() || { let m = &self.members[i]; m.name.to_lowercase().contains(&q) || m.id.to_lowercase().contains(&q) }).collect();
+                    let mut shown: Vec<usize> = (0..self.members.len())
+                        .filter(|&i| {
+                            q.is_empty() || {
+                                let m = &self.members[i];
+                                m.name.to_lowercase().contains(&q)
+                                    || m.id.to_lowercase().contains(&q)
+                            }
+                        })
+                        .collect();
                     // Those who have joined, then (under a heading of their own) those invited; in each the most powerful first, then by name (the list itself stays in id order, which the sort keeps for ties).
                     // ponytail: sorted every frame, by the localpart until a row's profile is read (so a row can move once); cache the order if big rooms drag.
-                    shown.sort_by_cached_key(|&i| { let m = &self.members[i]; (self.invited.contains(&m.id), std::cmp::Reverse(self.powers.0.get(&m.id).copied().unwrap_or(self.powers.1)), m.name.to_lowercase()) });
+                    shown.sort_by_cached_key(|&i| {
+                        let m = &self.members[i];
+                        (
+                            self.invited.contains(&m.id),
+                            std::cmp::Reverse(
+                                self.powers.0.get(&m.id).copied().unwrap_or(self.powers.1),
+                            ),
+                            m.name.to_lowercase(),
+                        )
+                    });
                     // Virtual list: only the visible rows are laid out; they resolve their profile as they appear.
                     // Names more than one member goes by: those rows say which (their id) as well.
                     let mut seen: HashMap<&str, u32> = HashMap::new();
-                    for m in &self.members { *seen.entry(m.name.as_str()).or_default() += 1; }
-                    let shared: HashSet<String> = seen.into_iter().filter(|(_, n)| *n > 1).map(|(k, _)| k.to_owned()).collect();
+                    for m in &self.members {
+                        *seen.entry(m.name.as_str()).or_default() += 1;
+                    }
+                    let shared: HashSet<String> = seen
+                        .into_iter()
+                        .filter(|(_, n)| *n > 1)
+                        .map(|(k, _)| k.to_owned())
+                        .collect();
                     // (The heading is a row of the list, None, ahead of the first of them.)
-                    let pending = shown.iter().filter(|&&i| self.invited.contains(&self.members[i].id)).count();
+                    let pending = shown
+                        .iter()
+                        .filter(|&&i| self.invited.contains(&self.members[i].id))
+                        .count();
                     let mut shown: Vec<Option<usize>> = shown.into_iter().map(Some).collect();
-                    if pending > 0 { shown.insert(shown.len() - pending, None); }
-                    egui::ScrollArea::vertical().auto_shrink(false).show_rows(ui, MEMBER_ROW, shown.len(), |ui, range| {
-                        for idx in range {
-                            let Some(i) = shown[idx] else {
-                                ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), MEMBER_ROW), Layout::left_to_right(Align::Max), |ui| ui.label(bold(format!("Invited ({pending})"))));
-                                continue;
-                            };
-                            let m = self.members[i].clone();
-                            if let Some(u) = &m.avatar && !self.images.contains_key(u.as_str()) { self.send(Cmd::Avatar(u.clone())); }
-                            if !m.resolved && let (Some(room), Ok(uid)) = (&room, <&UserId>::try_from(m.id.as_str())) {
-                                self.send(Cmd::Profile(room.clone(), uid.to_owned()));
+                    if pending > 0 {
+                        shown.insert(shown.len() - pending, None);
+                    }
+                    egui::ScrollArea::vertical().auto_shrink(false).show_rows(
+                        ui,
+                        MEMBER_ROW,
+                        shown.len(),
+                        |ui, range| {
+                            for idx in range {
+                                let Some(i) = shown[idx] else {
+                                    ui.allocate_ui_with_layout(
+                                        Vec2::new(ui.available_width(), MEMBER_ROW),
+                                        Layout::left_to_right(Align::Max),
+                                        |ui| ui.label(bold(format!("Invited ({pending})"))),
+                                    );
+                                    continue;
+                                };
+                                let m = self.members[i].clone();
+                                if let Some(u) = &m.avatar
+                                    && !self.images.contains_key(u.as_str())
+                                {
+                                    self.send(Cmd::Avatar(u.clone()));
+                                }
+                                if !m.resolved
+                                    && let (Some(room), Ok(uid)) =
+                                        (&room, <&UserId>::try_from(m.id.as_str()))
+                                {
+                                    self.send(Cmd::Profile(room.clone(), uid.to_owned()));
+                                }
+                                // The whole row opens the member's info.
+                                let row = ui
+                                    .horizontal(|ui| {
+                                        ui.set_height(MEMBER_ROW);
+                                        ui.set_width(ui.available_width());
+                                        let avatar = self.member_avatar(ui, &m, 32.0);
+                                        self.trust_mark(
+                                            ui,
+                                            &m.id,
+                                            avatar.right_bottom() - Vec2::splat(SPACE_1X),
+                                            14.0,
+                                        );
+                                        // Under the name: their role when they have power here, and their id when the name alone does not say who.
+                                        let role = match self
+                                            .powers
+                                            .0
+                                            .get(&m.id)
+                                            .copied()
+                                            .unwrap_or(self.powers.1)
+                                        {
+                                            0 => None,
+                                            i64::MAX | 150 => Some("Owner".to_owned()),
+                                            100 => Some("Admin".to_owned()),
+                                            50 => Some("Mod".to_owned()),
+                                            n => Some(format!("PL {n}")),
+                                        };
+                                        let under = role
+                                            .into_iter()
+                                            .chain(shared.contains(&m.name).then(|| m.id.clone()))
+                                            .collect::<Vec<_>>()
+                                            .join(" · ");
+                                        let name = Label::new(
+                                            RichText::new(&m.name).size(FONT_SIZE_BODY_SM),
+                                        )
+                                        .truncate()
+                                        .selectable(false);
+                                        // (A name alone goes straight in the row, which centres it against the avatar.)
+                                        if under.is_empty() {
+                                            ui.add(name);
+                                        } else {
+                                            ui.vertical(|ui| {
+                                                ui.add(name);
+                                                ui.add(
+                                                    Label::new(
+                                                        RichText::new(under)
+                                                            .size(FONT_SIZE_BODY_XS)
+                                                            .color(c(TEXT_SECONDARY)),
+                                                    )
+                                                    .truncate()
+                                                    .selectable(false),
+                                                );
+                                            });
+                                        }
+                                    })
+                                    .response
+                                    .interact(Sense::click())
+                                    .on_hover_cursor(egui::CursorIcon::PointingHand);
+                                if row.clicked() {
+                                    self.panel = Panel::Member(m.clone());
+                                }
                             }
-                            // The whole row opens the member's info.
-                            let row = ui.horizontal(|ui| {
-                                ui.set_height(MEMBER_ROW);
-                                ui.set_width(ui.available_width());
-                                let avatar = self.member_avatar(ui, &m, 32.0);
-                                self.trust_mark(ui, &m.id, avatar.right_bottom() - Vec2::splat(SPACE_1X), 14.0);
-                                // Under the name: their role when they have power here, and their id when the name alone does not say who.
-                                let role = match self.powers.0.get(&m.id).copied().unwrap_or(self.powers.1) { 0 => None, i64::MAX | 150 => Some("Owner".to_owned()), 100 => Some("Admin".to_owned()), 50 => Some("Mod".to_owned()), n => Some(format!("PL {n}")) };
-                                let under = role.into_iter().chain(shared.contains(&m.name).then(|| m.id.clone())).collect::<Vec<_>>().join(" · ");
-                                let name = Label::new(RichText::new(&m.name).size(FONT_SIZE_BODY_SM)).truncate().selectable(false);
-                                // (A name alone goes straight in the row, which centres it against the avatar.)
-                                if under.is_empty() { ui.add(name); } else { ui.vertical(|ui| {
-                                    ui.add(name);
-                                    ui.add(Label::new(RichText::new(under).size(FONT_SIZE_BODY_XS).color(c(TEXT_SECONDARY))).truncate().selectable(false));
-                                }); }
-                            }).response.interact(Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
-                            if row.clicked() { self.panel = Panel::Member(m.clone()); }
-                        }
-                    });
+                        },
+                    );
                 }
             }
-        }).response.rect.width();
-        self.layout.right = Some(right);
+        });
+        self.layout.right = Some(shown.response.rect.width());
+    }
+
+    /// A member's panel under its header: who they are, their level here, their standing with us (and
+    /// their devices'), and what can be done about them.
+    fn member_body(
+        &mut self,
+        ui: &mut egui::Ui,
+        m: &Member,
+        room: Option<OwnedRoomId>,
+        user: Option<OwnedUserId>,
+        power: Option<Power>,
+    ) {
+        ui.add_space(SPACE_6X);
+        // The avatar fills the panel (less three grid units a side), up to 256 px.
+        let size = (ui.available_width() - SPACE_12X).clamp(64.0, 256.0);
+        if self
+            .big_avatar(ui, m.avatar.as_ref(), &m.id, &m.name, size)
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .clicked()
+            && let Some(u) = &m.avatar
+        {
+            self.open_lightbox(u.as_str(), MediaSource::Plain(u.clone()), (0, 0));
+        }
+        ui.add_space(SPACE_2X);
+        ui.label(bold(&m.name).size(FONT_SIZE_BODY_LG));
+        ui.label(
+            RichText::new(&m.id)
+                .size(FONT_SIZE_BODY_SM)
+                .color(c(TEXT_SECONDARY)),
+        );
+        let (Some(room), Some(user)) = (room, user) else {
+            return;
+        };
+        if let Some(p) = &power {
+            ui.add_space(SPACE_2X);
+            if p.promote {
+                // Levels above our own cannot be given.
+                egui::ComboBox::from_id_salt("power")
+                    .selected_text(role(p.level))
+                    .show_ui(ui, |ui| {
+                        for l in [150, 100, 50, 0] {
+                            if ui
+                                .add_enabled(
+                                    l <= p.mine,
+                                    egui::Button::selectable(l == p.level, role(l)),
+                                )
+                                .clicked()
+                                && l != p.level
+                            {
+                                self.dialog_err = None;
+                                if let Some(x) = &mut self.power {
+                                    x.level = l;
+                                } // shown at once
+                                self.send(Cmd::Rooms(RoomCmd::Level(
+                                    room.clone(),
+                                    user.clone(),
+                                    l,
+                                )));
+                            }
+                        }
+                        if ui
+                            .selectable_label(self.custom_level.is_some(), "Custom…")
+                            .clicked()
+                        {
+                            self.custom_level = Some(if p.level == i64::MAX { 0 } else { p.level });
+                        }
+                    });
+                if let Some(mut l) = self.custom_level {
+                    ui.allocate_ui_with_layout(
+                        Vec2::new(140.0, SPACE_6X),
+                        Layout::left_to_right(Align::Center),
+                        |ui| {
+                            ui.add(egui::DragValue::new(&mut l).range(-1000..=p.mine.min(1000)));
+                            self.custom_level = Some(l);
+                            if ui.button("Set level").clicked() {
+                                self.dialog_err = None;
+                                if let Some(x) = &mut self.power {
+                                    x.level = l;
+                                }
+                                self.send(Cmd::Rooms(RoomCmd::Level(
+                                    room.clone(),
+                                    user.clone(),
+                                    l,
+                                )));
+                            }
+                        },
+                    );
+                }
+            } else {
+                ui.label(RichText::new(role(p.level)).color(c(TEXT_SECONDARY)));
+            }
+        }
+        // Their standing with us: verified or not, and the devices they have not verified themselves.
+        if let Some(t) = self.trust_of(&m.id) {
+            // (`fold`: a chevron after it, down while what it heads is showing; a click turns it.)
+            let mut line = |m: &mut Maser,
+                            ui: &mut egui::Ui,
+                            icon: &'static str,
+                            colour: Tok,
+                            text: String,
+                            fold: Option<bool>| {
+                let galley = ui.painter().layout_no_wrap(
+                    text,
+                    FontId::proportional(FONT_SIZE_BODY_SM),
+                    c(colour),
+                );
+                let (rect, resp) = ui.allocate_exact_size(
+                    Vec2::new(
+                        20.0 + galley.size().x + if fold.is_some() { 18.0 } else { 0.0 },
+                        20.0,
+                    ),
+                    if fold.is_some() {
+                        Sense::click()
+                    } else {
+                        Sense::hover()
+                    },
+                );
+                let tex = m.icon(ui.ctx(), icon);
+                egui::Image::from_texture((tex, Vec2::splat(SPACE_12X)))
+                    .tint(c(colour))
+                    .paint_at(
+                        ui,
+                        Rect::from_min_size(
+                            rect.min + Vec2::new(0.0, SPACE_0_5X),
+                            Vec2::splat(SPACE_4X),
+                        ),
+                    );
+                if let Some(open) = fold {
+                    let chevron = m.icon(
+                        ui.ctx(),
+                        if open {
+                            "chevron-down"
+                        } else {
+                            "chevron-right"
+                        },
+                    );
+                    egui::Image::from_texture((chevron, Vec2::splat(SPACE_12X)))
+                        .tint(c(TEXT_SECONDARY))
+                        .paint_at(
+                            ui,
+                            Rect::from_min_size(
+                                pos2(rect.right() - SPACE_4X, rect.top() + SPACE_0_5X),
+                                Vec2::splat(SPACE_4X),
+                            ),
+                        );
+                }
+                ui.painter().galley(
+                    pos2(
+                        rect.left() + SPACE_5X,
+                        rect.center().y - galley.size().y / 2.0,
+                    ),
+                    galley,
+                    Color32::PLACEHOLDER,
+                );
+                resp.on_hover_cursor(if fold.is_some() {
+                    egui::CursorIcon::PointingHand
+                } else {
+                    egui::CursorIcon::Default
+                })
+                .clicked()
+            };
+            if t.verified {
+                ui.add_space(SPACE_2X);
+                line(self, ui, "verified", ACCENT, "Verified".into(), None);
+            }
+            // The devices: lines that start together, the block of them centred (as wide as its widest line).
+            let groups = [
+                (&t.unverified, "error", CRITICAL, "unverified"),
+                (&t.signed, "verified", ACCENT, "verified"),
+            ]
+            .map(|(devices, icon, colour, kind)| {
+                let names: Vec<String> = devices
+                    .iter()
+                    .map(|(id, name)| {
+                        if name.is_empty() {
+                            id.clone()
+                        } else {
+                            format!("{name} ({id})")
+                        }
+                    })
+                    .collect();
+                (
+                    format!(
+                        "{} {kind} device{}",
+                        names.len(),
+                        if names.len() == 1 { "" } else { "s" }
+                    ),
+                    names,
+                    icon,
+                    colour,
+                )
+            });
+            // The verified ones (there can be many, and nothing to do about them) stay folded away until asked for.
+            let key = egui::Id::unique(("verified devices", &m.id));
+            let open = ui.data(|d| d.get_temp(key)).unwrap_or(false);
+            let shown = |icon: &str| icon != "verified" || open;
+            let width = groups
+                .iter()
+                .filter(|g| !g.1.is_empty())
+                .flat_map(|g| {
+                    g.1.iter()
+                        .filter(|_| shown(g.2))
+                        .map(|n| (n, 12.0, 0.0))
+                        .chain([(&g.0, 13.0, if g.2 == "verified" { 38.0 } else { 20.0 })])
+                })
+                .map(|(text, size, pad)| {
+                    pad + ui
+                        .painter()
+                        .layout_no_wrap(
+                            text.clone(),
+                            FontId::proportional(size),
+                            Color32::PLACEHOLDER,
+                        )
+                        .size()
+                        .x
+                })
+                .fold(0.0, f32::max)
+                .min(ui.available_width());
+            if width > 0.0 {
+                ui.add_space(SPACE_3X);
+                ui.allocate_ui_with_layout(
+                    Vec2::new(width, 0.0),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
+                        for (head, names, icon, colour) in groups {
+                            if names.is_empty() {
+                                continue;
+                            }
+                            if line(
+                                self,
+                                ui,
+                                icon,
+                                colour,
+                                head,
+                                (icon == "verified").then_some(open),
+                            ) {
+                                ui.data_mut(|d| d.insert_temp(key, !open));
+                            }
+                            if !shown(icon) {
+                                continue;
+                            }
+                            for n in names {
+                                ui.add(
+                                    Label::new(
+                                        RichText::new(n)
+                                            .size(FONT_SIZE_BODY_SM)
+                                            .color(c(TEXT_SECONDARY)),
+                                    )
+                                    .wrap(),
+                                );
+                            }
+                        }
+                    },
+                );
+            }
+        }
+        ui.add_space(SPACE_3X);
+        if self.acting.as_ref() != Some(&user)
+            && ui
+                .button("Message")
+                .on_hover_text("Open a chat with them")
+                .clicked()
+        {
+            self.dialog_err = None;
+            self.send(Cmd::Rooms(RoomCmd::StartDm(vec![user.clone()])));
+        }
+        if let Some(p) = &power {
+            let danger = |t: &str| RichText::new(t).color(c(CRITICAL));
+            if p.kick && ui.button(danger("Remove from room")).clicked() {
+                self.moderate = Some((false, user.clone(), String::new()));
+            }
+            if p.ban && ui.button(danger("Ban from room")).clicked() {
+                self.moderate = Some((true, user.clone(), String::new()));
+            }
+        }
+        if self.dialog.is_none()
+            && let Some(e) = &self.dialog_err
+        {
+            ui.add_space(SPACE_1X);
+            ui.label(RichText::new(e).color(c(CRITICAL)));
+        }
     }
 
     // the room header and timeline never get narrower than this
