@@ -197,17 +197,17 @@ impl Maser {
                 stamp(ui, row, indent, row.center().y, ts, last);
                 (row, clicked)
             };
-            // More than three in a row are one line ("show all" opens them out, "collapse" on the first puts them
+            // More than three in a row are one line ("(show all)" opens them out, "(collapse)" on the first puts them
             // back): where the last line was drawn, and the run whose link was clicked.
             let flush = |ui: &mut egui::Ui, run: &mut Vec<(String, u64, bool, String)>, open: &HashSet<String>| {
                 let (many, opened) = (run.len() > 3, run.iter().any(|r| open.contains(&r.3)));
                 let (mut row, mut toggled) = (None, false);
                 if many && !opened {
-                    let (r, hit) = system(ui, &format!("{}, and {} more changes", run[0].0, run.len() - 1), run[0].1, run[run.len() - 1].2, "show all");
+                    let (r, hit) = system(ui, &format!("{}, and {} more changes", run[0].0, run.len() - 1), run[0].1, run[run.len() - 1].2, "(show all)");
                     (row, toggled) = (Some(r), hit);
                 } else {
                     for (n, (t, ts, last, _)) in run.iter().enumerate() {
-                        let (r, hit) = system(ui, t, *ts, *last, if many && n == 0 { "collapse" } else { "" });
+                        let (r, hit) = system(ui, t, *ts, *last, if many && n == 0 { "(collapse)" } else { "" });
                         (row, toggled) = (Some(r), toggled || hit);
                     }
                 }
