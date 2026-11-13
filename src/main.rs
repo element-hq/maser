@@ -650,6 +650,8 @@ enum Cmd {
     Open(OwnedRoomId),
     /// The wrapped command is about the open thread's timeline, not the room's.
     InThread(Box<Cmd>),
+    /// Send the open timelines' items again (something they are drawn from has come).
+    Repush,
     /// Follow a thread of the room (its root event), or none any more.
     OpenThread(OwnedRoomId, Option<String>),
     /// List the room's threads.

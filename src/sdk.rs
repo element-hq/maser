@@ -1,6 +1,11 @@
 //! The SDK side's state: client, sync, the open room's timeline and its snapshot for the view.
 
 use super::*;
+/// Redactions seen arrive, by the event each removes: who sent it, and the reason it gave.
+/// ponytail: grows by one small entry per redaction seen in a run; cap it if that ever matters.
+static REDACTIONS: std::sync::Mutex<std::collections::BTreeMap<String, (String, Option<String>)>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
+
 pub(crate) use matrix_sdk_ui::timeline::thread_list_service::{
     ThreadListPaginationState, ThreadListService,
 };
@@ -355,6 +360,36 @@ impl Sdk {
                             }
                         }
                     });
+                }
+            },
+        );
+        // A message is removed: who by and why are kept for its "Message removed" line (the
+        // timeline's own item of a message removed while we watch has lost them).
+        let ui2 = ui.clone();
+        client.add_event_handler(
+            move |_: matrix_sdk::ruma::events::room::redaction::SyncRoomRedactionEvent,
+                  raw: matrix_sdk::event_handler::RawEvent,
+                  room: Room| {
+                let ui = ui2.clone();
+                async move {
+                    let Ok(ev) = serde_json::from_str::<serde_json::Value>(raw.get()) else {
+                        return;
+                    };
+                    let text = |v: Option<&serde_json::Value>| v?.as_str().map(str::to_owned);
+                    let content = ev.get("content");
+                    // (Where the event says what it removes depends on the room's version.)
+                    let target = text(ev.get("redacts"))
+                        .or_else(|| text(content.and_then(|c| c.get("redacts"))));
+                    if let (Some(target), Some(by)) = (target, text(ev.get("sender"))) {
+                        let reason = text(content.and_then(|c| c.get("reason")));
+                        REDACTIONS.lock().unwrap().insert(target, (by, reason));
+                        let id = room.room_id().to_owned();
+                        ui.send(move |m| {
+                            if m.selected.as_ref() == Some(&id) {
+                                m.send(Cmd::Repush);
+                            }
+                        });
+                    }
                 }
             },
         );
@@ -1183,9 +1218,15 @@ impl Sdk {
                                     j.get_field::<serde_json::Value>("unsigned").ok().flatten()
                                 })
                                 .and_then(|u| u.get("redacted_because").cloned());
-                            let by = because.as_ref().and_then(|b| {
-                                b.get("sender")?.as_str()?.parse::<OwnedUserId>().ok()
+                            // (Removed while we watched: as its redaction said when it came.)
+                            let seen = e.event_id().and_then(|id| {
+                                REDACTIONS.lock().unwrap().get(id.as_str()).cloned()
                             });
+                            let by = because
+                                .as_ref()
+                                .and_then(|b| b.get("sender")?.as_str().map(str::to_owned))
+                                .or_else(|| seen.as_ref().map(|s| s.0.clone()))
+                                .and_then(|u| u.parse::<OwnedUserId>().ok());
                             // ponytail: someone else's removal names them by username; resolve
                             // their display name if moderators' read badly.
                             let by = by.map(|u| {
@@ -1200,6 +1241,7 @@ impl Sdk {
                                 .and_then(|b| {
                                     b.get("content")?.get("reason")?.as_str().map(str::to_owned)
                                 })
+                                .or_else(|| seen.and_then(|s| s.1))
                                 .filter(|r| !r.trim().is_empty());
                             let body = format!(
                                 "Message removed{}{}",
