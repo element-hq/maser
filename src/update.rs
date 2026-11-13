@@ -1,6 +1,7 @@
-//! Self-update (the macOS bundle): poll the releases repo's manifest, offer what is newer (with a link
-//! to its notes, which like the build are in the private repository), and on yes have the browser fetch the build (a release asset of the private repository:
-//! the user's GitHub session is what may read it), check its signature and swap it for the bundle we run from.
+//! Self-update (the macOS bundle): poll the releases repo's manifest, offer what is newer (with a
+//! link to its notes, which like the build are in the private repository), and on yes have the
+//! browser fetch the build (a release asset of the private repository: the user's GitHub session is
+//! what may read it), check its signature and swap it for the bundle we run from.
 
 use super::*;
 
@@ -9,9 +10,11 @@ pub(crate) const VERSION: &str = match option_env!("MASER_VERSION") {
     Some(v) => v,
     None => env!("CARGO_PKG_VERSION"),
 };
-/// The public repo the manifest is published to (.github/workflows/release.yml); the builds themselves stay private.
+/// The public repo the manifest is published to (.github/workflows/release.yml); the builds
+/// themselves stay private.
 const MANIFEST: &str = "https://raw.githubusercontent.com/ara4n/maser-releases/main/latest.json";
-/// The ed25519 key releases are signed with (its private half is the release workflow's UPDATE_KEY secret).
+/// The ed25519 key releases are signed with (its private half is the release workflow's UPDATE_KEY
+/// secret).
 const KEY: &str = "7c5392e61a875f436d8e2e54280731a1ec0599063bc9b0b0575c8bb45d1eff83";
 const POLL: Duration = Duration::from_secs(300);
 /// Cancel, while the browser's download is awaited.
@@ -24,7 +27,8 @@ pub(crate) struct Update {
     /// The zipped bundle (for a browser signed in to GitHub), and its ed25519 signature (hex).
     url: String,
     sig: String,
-    /// The release on GitHub, with what changed: there for those who may see the (private) repository.
+    /// The release on GitHub, with what changed: there for those who may see the (private)
+    /// repository.
     pub(crate) notes_url: String,
     /// None: offered. Some(Ok): what is being done. Some(Err): how it failed.
     #[serde(skip)]
@@ -113,7 +117,8 @@ pub(crate) fn watch(ui: UiSender) {
     });
 }
 
-/// Have the browser fetch the release, check it is ours and newer, put it where the bundle is, and start it once we have gone.
+/// Have the browser fetch the release, check it is ours and newer, put it where the bundle is, and
+/// start it once we have gone.
 pub(crate) async fn apply(u: Update, ui: UiSender) -> Result<(), String> {
     use ed25519_dalek::{Signature, VerifyingKey};
     let unhex = |s: &str| {
@@ -222,7 +227,8 @@ pub(crate) async fn apply(u: Update, ui: UiSender) -> Result<(), String> {
         std::fs::remove_dir_all(&old),
         std::fs::remove_file(&file),
     );
-    // The new one starts when this one has gone (they share the stores), with this one's environment.
+    // The new one starts when this one has gone (they share the stores), with this one's
+    // environment.
     let wait = format!(
         "while kill -0 {} 2>/dev/null; do sleep 0.2; done; exec \"$0\"",
         std::process::id()

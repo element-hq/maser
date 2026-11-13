@@ -2,8 +2,9 @@
 
 use super::*;
 
-/// Animated images: each one's frames (a texture and when it ends, in seconds from the start; none: not animated,
-/// or not here yet), those to ask the SDK for, and whether they play without being pointed at (the setting).
+/// Animated images: each one's frames (a texture and when it ends, in seconds from the start; none:
+/// not animated, or not here yet), those to ask the SDK for, and whether they play without being
+/// pointed at (the setting).
 #[derive(Default)]
 struct Anims {
     known: HashMap<String, Vec<(egui::TextureHandle, f64)>>,
@@ -25,8 +26,9 @@ pub(crate) fn anim_set(key: String, frames: Vec<(egui::TextureHandle, f64)>) {
     });
 }
 
-/// The frame to show now of the animated image `key`, while it plays: pointed at (in `rect`), or always (the
-/// setting, or `play`). One not here yet is asked for, once (from `source`, to fit `max` pixels a side).
+/// The frame to show now of the animated image `key`, while it plays: pointed at (in `rect`), or
+/// always (the setting, or `play`). One not here yet is asked for, once (from `source`, to fit
+/// `max` pixels a side).
 pub(crate) fn anim_frame(
     ui: &egui::Ui,
     key: &str,
@@ -121,7 +123,8 @@ pub(crate) fn progress(ui: &egui::Ui, rect: Rect, radius: f32, frac: f32) {
         .rect_filled(rect, (radius - 1.0).max(0.0), c(ACCENT));
 }
 
-/// Image info plus a JPEG thumbnail and blurhash for an outgoing image; None if it isn't a decodable image.
+/// Image info plus a JPEG thumbnail and blurhash for an outgoing image; None if it isn't a
+/// decodable image.
 pub(crate) fn thumbnail(
     path: &std::path::Path,
 ) -> Option<(
@@ -178,7 +181,8 @@ pub(crate) fn video_thumbnail(
         .join("maser")
         .join(format!("poster-{}", std::process::id()));
     std::fs::create_dir_all(&dir).ok()?;
-    // Videos only, and not for ever: Quick Look can hang on other files (it did on a .zip, and the preview waits on this).
+    // Videos only, and not for ever: Quick Look can hang on other files (it did on a .zip, and the
+    // preview waits on this).
     if mime_guess2::from_path(path).first()?.type_() != mime::VIDEO {
         return None;
     }
@@ -274,9 +278,11 @@ pub(crate) fn save_pasted(img: &egui::ColorImage) -> Option<std::path::PathBuf> 
 }
 
 impl Maser {
-    /// Preview a file before sending: decodes images for the thumbnail (synchronously; local files).
+    /// Preview a file before sending: decodes images for the thumbnail (synchronously; local
+    /// files).
     pub(crate) fn upload(&mut self, _id: OwnedRoomId, path: std::path::PathBuf) {
-        // ponytail: decodes (or, for a video, asks Quick Look for a frame) on the UI thread; move to a task if big files stall a frame.
+        // ponytail: decodes (or, for a video, asks Quick Look for a frame) on the UI thread; move
+        // to a task if big files stall a frame.
         let preview = load_image(&path)
             .or_else(|| image::load_from_memory(&video_thumbnail(&path)?.1.data).ok());
         if let Some(img) = preview {
@@ -338,7 +344,8 @@ impl Maser {
                     .hint_text(format!("Caption for {name}…"))
                     .desired_width(f32::INFINITY),
             );
-            // The caption has the keyboard from the start (whatever had it before), and Enter in it sends.
+            // The caption has the keyboard from the start (whatever had it before), and Enter in it
+            // sends.
             let fresh = egui::Id::unique("upload focused");
             if !ui
                 .ctx()
@@ -353,7 +360,8 @@ impl Maser {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 send |= ui.add(action("Send", Act::Primary)).clicked();
                 cancel |= ui.add(action("Cancel", Act::Secondary)).clicked();
-                // With a thread open: which of the two it goes to (where it was picked from or dropped).
+                // With a thread open: which of the two it goes to (where it was picked from or
+                // dropped).
                 if self.thread.is_some() {
                     ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                         ui.label(
@@ -461,8 +469,9 @@ impl Maser {
     /// Returns where it was drawn.
     pub(crate) fn media(&mut self, ui: &mut egui::Ui, m: &Media) -> Rect {
         // An image's pixels are the screen's (a retina screenshot is not drawn twice its size).
-        // ponytail: nothing in the event says what scale an image was made at, so a small 1x image is small on a
-        // retina screen; GIFs and video (never screenshots) keep a point per pixel.
+        // ponytail: nothing in the event says what scale an image was made at, so a small 1x image
+        // is small on a retina screen; GIFs and video (never screenshots) keep a point per
+        // pixel.
         let k = if m.video || m.mime == "image/gif" {
             1.0
         } else {
@@ -547,7 +556,8 @@ impl Maser {
             self.video_view(ui, rect, &resp);
             return rect;
         }
-        // (Its play button shows while pointed at; the real controls need the video, which is not fetched for a hover.)
+        // (Its play button shows while pointed at; the real controls need the video, which is not
+        // fetched for a hover.)
         if m.video && ui.rect_contains_pointer(rect) {
             let play = self.icon(ui.ctx(), "play");
             ui.painter()
@@ -702,7 +712,8 @@ impl Maser {
         }
     }
 
-    /// Full-window viewer: the original if loaded, else the thumbnail plus a spinner. Esc or a click beside it closes.
+    /// Full-window viewer: the original if loaded, else the thumbnail plus a spinner. Esc or a
+    /// click beside it closes.
     pub(crate) fn lightbox(&mut self, ctx: &egui::Context) {
         // Picker: follow the device fix until the user drags the map (then it is detached).
         if let Some(Lightbox::Pick(lat, lon)) = &mut self.lightbox
@@ -722,8 +733,9 @@ impl Maser {
         let (full, tex, loc) = match &lb {
             Lightbox::Image(key, w, h) => {
                 let full = self.tex(ctx, &format!("f:{key}"));
-                // Until the original is here, the thumbnail at the original's size (as fetched: 4096 at most),
-                // so nothing changes size when it arrives. (A size the event does not give: the thumbnail's own.)
+                // Until the original is here, the thumbnail at the original's size (as fetched:
+                // 4096 at most), so nothing changes size when it arrives. (A size
+                // the event does not give: the thumbnail's own.)
                 let size = (*w > 0 && *h > 0)
                     .then(|| Vec2::new(*w as f32, *h as f32))
                     .map(|s| s * (4096.0 / s.x).min(4096.0 / s.y).min(1.0));
@@ -778,8 +790,9 @@ impl Maser {
                         .min(inner.height() / size.y)
                         // never beyond natural size (one image pixel per point, as browsers do)
                         .min(1.0);
-                    // Zoom (times the fitted size) and pan, per image: a click on it zooms in to its pixels (twice, for a
-                    // small one) and back, the wheel or a pinch zooms about the pointer, a drag pans.
+                    // Zoom (times the fitted size) and pan, per image: a click on it zooms in to
+                    // its pixels (twice, for a small one) and back, the wheel
+                    // or a pinch zooms about the pointer, a drag pans.
                     let id = egui::Id::unique("lightbox zoom");
                     let key = if let Lightbox::Image(key, ..) = &lb {
                         key.clone()
@@ -829,7 +842,8 @@ impl Maser {
                         });
                     }
                     let r = egui::Rect::from_center_size(inner.center() + off, size * s * z);
-                    // (An animated one plays here whatever the setting. ponytail: from the timeline's frames, 800 pixels a side at most.)
+                    // (An animated one plays here whatever the setting. ponytail: from the
+                    // timeline's frames, 800 pixels a side at most.)
                     let t = if let Lightbox::Image(key, ..) = &lb {
                         anim_frame(ui, key, None, 800, r, true).unwrap_or(t)
                     } else {
@@ -895,7 +909,8 @@ impl Maser {
                         egui::Spinner::new(),
                     );
                 }
-                // Close, in the corner (a map takes every click on it, so clicking away is not enough).
+                // Close, in the corner (a map takes every click on it, so clicking away is not
+                // enough).
                 let close = ui
                     .scope_builder(
                         egui::UiBuilder::new().max_rect(Rect::from_min_size(
@@ -937,7 +952,8 @@ impl Maser {
         resp
     }
 
-    /// A profile-sized avatar: the original once it is here (asked for once), the thumbnail until then.
+    /// A profile-sized avatar: the original once it is here (asked for once), the thumbnail until
+    /// then.
     pub(crate) fn big_avatar(
         &mut self,
         ui: &mut egui::Ui,

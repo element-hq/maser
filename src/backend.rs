@@ -269,7 +269,8 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                 (None, None) => std::future::pending().await,
             }
         };
-        // (What woke the loop is only named inside the macro, and acted on outside it, where rustfmt reaches.)
+        // (What woke the loop is only named inside the macro, and acted on outside it, where
+        // rustfmt reaches.)
         enum Wake<I, D> {
             Image(I),
             Diffs(bool, D),
@@ -334,7 +335,8 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                                 .join(" ")
                         );
                     }
-                    // (Read receipts are the view's to ask for, Cmd::Seen: only it knows the user is there.)
+                    // (Read receipts are the view's to ask for, Cmd::Seen: only it knows the user
+                    // is there.)
                     if threaded {
                         // Its row in the room list has changed: list the room's threads again.
                         if let Some((room, _)) = &s.thread_of {
@@ -356,8 +358,9 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                 }
                 match cmd {
                     Cmd::InThread(_) => {}
-                    // The user is here and has the newest message in front of them: a receipt on it, as the
-                    // account talking in the room (no-op when unchanged; in a thread, a receipt on the thread).
+                    // The user is here and has the newest message in front of them: a receipt on
+                    // it, as the account talking in the room (no-op when
+                    // unchanged; in a thread, a receipt on the thread).
                     Cmd::Seen(id) => {
                         if let Some(s) = accounts.get_mut(cur)
                             && let Some(tl) = s.timeline(&id).await
@@ -365,7 +368,8 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                             tokio::spawn(async move {
                                 use ruma::api::client::receipt::create_receipt::v3::ReceiptType;
                                 let _ = tl.mark_as_read(ReceiptType::Read).await;
-                                // The read marker too: it is where the "new since you were here" line goes next time.
+                                // The read marker too: it is where the "new since you were here"
+                                // line goes next time.
                                 if !threaded {
                                     let _ = tl.mark_as_read(ReceiptType::FullyRead).await;
                                 }
@@ -446,8 +450,9 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                         add(r, &dir, &mut accounts, &ui).await;
                     }
                     Cmd::Probe { hs } => {
-                        // A throwaway in-memory client: just the auth metadata discovery. (Off this loop:
-                        // a server that hangs must not hold up the login, or its Cancel, behind it.)
+                        // A throwaway in-memory client: just the auth metadata discovery. (Off this
+                        // loop: a server that hangs must not hold up the
+                        // login, or its Cancel, behind it.)
                         let ui = ui.clone();
                         tokio::spawn(async move {
                             let oidc = match Client::builder()
@@ -503,8 +508,10 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                                             r.encryption_state()
                                         );
                                     }
-                                    // The cached state only refetches while Unknown, so a room another client just
-                                    // encrypted can still read NotEncrypted: ask the server for the state event.
+                                    // The cached state only refetches while Unknown, so a room
+                                    // another client just
+                                    // encrypted can still read NotEncrypted: ask the server for the
+                                    // state event.
                                     cached || {
                                         use ruma::{
                                             api::client::state::get_state_event_for_key,
@@ -533,8 +540,10 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                             } else {
                                 let sfu = std::env::var("MASER_SFU").unwrap_or(sfu);
                                 let ui2 = ui.clone();
-                                // Starting a call tells the room (a DM rings); joining one that is going on is quiet.
-                                // (The call library sends nothing either way once someone else is in.)
+                                // Starting a call tells the room (a DM rings); joining one that is
+                                // going on is quiet.
+                                // (The call library sends nothing either way once someone else is
+                                // in.)
                                 use matrix_rtc_call::{CallKind, GroupNotify, RingConfig};
                                 let room = s.client.get_room(&id);
                                 let start =
@@ -569,7 +578,8 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                                         rtc::Up::Devices(mics, cams) => {
                                             ui2.send(move |m| m.call_devices = (mics, cams))
                                         }
-                                        // (Hung up, the strip is gone: the call's last words do not bring it back.)
+                                        // (Hung up, the strip is gone: the call's last words do not
+                                        // bring it back.)
                                         rtc::Up::State(state) => {
                                             let id = id.clone();
                                             ui2.send(move |m| {
@@ -676,9 +686,11 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                         }
                         if let Some(s) = accounts.get_mut(cur) {
                             // The custom emoji this account can use here.
-                            // ponytail: read as the room opens; packs changed (or another account taken up) while it is open show on the next open.
+                            // ponytail: read as the room opens; packs changed (or another account
+                            // taken up) while it is open show on the next open.
                             let (packs, id2) = (emotes(&s.client, &id).await, id.clone());
-                            // (And the emoji it has used lately: read here too, so what Element used since shows.)
+                            // (And the emoji it has used lately: read here too, so what Element
+                            // used since shows.)
                             let recent = s
                                 .client
                                 .account()
@@ -698,8 +710,9 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                                     }
                                 }
                             });
-                            // Who is typing, by name, for as long as the room is open (listening before the
-                            // room is subscribed to, whose first response says who is typing now).
+                            // Who is typing, by name, for as long as the room is open (listening
+                            // before the room is subscribed to, whose
+                            // first response says who is typing now).
                             if let Some(room) = s.client.get_room(&id) {
                                 let (guard, mut typing) = room.subscribe_to_typing_notifications();
                                 let (ui2, id2, room2) = (ui.clone(), id.clone(), room.clone());
@@ -732,7 +745,8 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                                     }
                                 }));
                             }
-                            // Sliding sync sends one event per room until the room is subscribed to.
+                            // Sliding sync sends one event per room until the room is subscribed
+                            // to.
                             s.sync
                                 .room_list_service()
                                 .set_room_subscriptions(&[&id])
@@ -754,7 +768,8 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                                     }
                                 }
                                 s.live = Some((items, Box::pin(stream), tl.clone()));
-                                // Paginated events only get sender names/avatars once the member list is known.
+                                // Paginated events only get sender names/avatars once the member
+                                // list is known.
                                 let tl = tl.clone();
                                 tokio::spawn(async move { tl.fetch_members().await });
                             }
@@ -862,7 +877,8 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                         }
                     }
                     Cmd::Rooms(c) => {
-                        // A room's own account acts on it: the current one if it is in the room, else whichever is.
+                        // A room's own account acts on it: the current one if it is in the room,
+                        // else whichever is.
                         let room = c.room();
                         let has =
                             |s: &&Sdk| room.as_ref().is_none_or(|r| s.client.get_room(r).is_some());
@@ -907,9 +923,12 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                         if let Some(s) = accounts.get(cur) {
                             let (ui, client) = (ui.clone(), s.client.clone());
                             tokio::spawn(async move {
-                                // The index is fed as events arrive; what the open room's cache already held is fed
-                                // to it here (once is enough: it skips what it has).
-                                // ponytail: other rooms' history from before the index existed is found once they have been opened and searched; walk every room's cache at start if that is not enough.
+                                // The index is fed as events arrive; what the open room's cache
+                                // already held is fed to it here
+                                // (once is enough: it skips what it has).
+                                // ponytail: other rooms' history from before the index existed is
+                                // found once they have been opened and searched; walk every room's
+                                // cache at start if that is not enough.
                                 if let Some(r) = client.get_room(&open)
                                     && let Ok((cache, _drop)) = r.event_cache().await
                                     && let Ok(events) = cache.events().await
@@ -929,7 +948,8 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                                         .await;
                                 }
                                 let room = (!all).then_some(open);
-                                // The best page of results (the index pages on from there; one is plenty to choose from).
+                                // The best page of results (the index pages on from there; one is
+                                // plenty to choose from).
                                 let found: Vec<(OwnedRoomId, TimelineEvent)> =
                                     match room.as_ref().map(|r| client.get_room(r)) {
                                         Some(Some(r)) => Box::pin(r.search_messages_events(q))
@@ -947,8 +967,10 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                                             .and_then(|p| p.ok())
                                             .unwrap_or_default(),
                                     };
-                                // Each with the message before and the one after it, where the room's cache holds them.
-                                // ponytail: neighbours come from what is cached, so a hit deep in unloaded history shows alone; fetch /context if that matters.
+                                // Each with the message before and the one after it, where the
+                                // room's cache holds them.
+                                // ponytail: neighbours come from what is cached, so a hit deep in
+                                // unloaded history shows alone; fetch /context if that matters.
                                 let mut hits = vec![];
                                 let mut cached: HashMap<OwnedRoomId, Vec<TimelineEvent>> =
                                     HashMap::new();
@@ -1074,9 +1096,11 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                                         }
                                     });
                                 };
-                                // From the event cache (it is on screen, so it is there) before the server is asked.
+                                // From the event cache (it is on screen, so it is there) before the
+                                // server is asked.
                                 match r.load_or_fetch_event(&ev, None).await {
-                                    // An encrypted event: what we decrypted at once, then what the server holds (asked of it: the SDK keeps only the former).
+                                    // An encrypted event: what we decrypted at once, then what the
+                                    // server holds (asked of it: the SDK keeps only the former).
                                     Ok(e) if e.encryption_info().is_some() => {
                                         use ruma::api::client::room::get_room_event::v3::Request;
                                         let clear = format!(
@@ -1147,7 +1171,8 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                                     ),
                                 );
                             }
-                            // Images: a JPEG thumbnail (<= 800 px) and a blurhash of it, both from a blocking decode.
+                            // Images: a JPEG thumbnail (<= 800 px) and a blurhash of it, both from
+                            // a blocking decode.
                             if let Some((info, thumb)) = tokio::task::spawn_blocking({
                                 let path = path.clone();
                                 move || thumbnail(&path)
@@ -1181,7 +1206,8 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                                     matrix_sdk::attachment::BaseFileInfo { size },
                                 ));
                             }
-                            // Off the loop: reading and storing the file can take a while for a big photo.
+                            // Off the loop: reading and storing the file can take a while for a big
+                            // photo.
                             let tl = tl.clone();
                             tokio::spawn(async move {
                                 let _ = tl.send_attachment(path, mime, cfg).use_send_queue().await;
@@ -1210,10 +1236,12 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                         if let Some(s) = accounts.get_mut(cur)
                             && let Some(tl) = s.timeline(&id).await
                         {
-                            // Off the loop: a slow page must not hold up diffs and sends (no local echoes).
+                            // Off the loop: a slow page must not hold up diffs and sends (no local
+                            // echoes).
                             let ui = ui.clone();
                             tokio::spawn(async move {
-                                // An error is not "reached the start": leave at_start false so a scroll retries.
+                                // An error is not "reached the start": leave at_start false so a
+                                // scroll retries.
                                 let res = tl.paginate_backwards(40).await;
                                 if let Err(e) = &res {
                                     eprintln!("maser: paginate: {e}");
@@ -1223,8 +1251,10 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                                         if m.selected.as_ref() == Some(&id) {
                                             m.paginating = false;
                                             m.at_start = res.as_ref().is_ok_and(|&s| s);
-                                            // A page of hidden events changes nothing on screen; let the scroll trigger
-                                            // ask again. Not after an error, or a dead session would loop on the server.
+                                            // A page of hidden events changes nothing on screen;
+                                            // let the scroll trigger
+                                            // ask again. Not after an error, or a dead session
+                                            // would loop on the server.
                                             if res.is_ok() {
                                                 m.anchor = None;
                                             }
@@ -1233,7 +1263,8 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                                 });
                             });
                         } else {
-                            // No such timeline (not this account's room): nothing is coming, so stop the spinner.
+                            // No such timeline (not this account's room): nothing is coming, so
+                            // stop the spinner.
                             ui.send(move |m| {
                                 m.within(threaded, |m| {
                                     if m.selected.as_ref() == Some(&id) {
@@ -1258,9 +1289,11 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                             s.profiled.clear();
                             // asked again as rows show: verification moves on
                             ui.send(|m| m.trust.clear());
-                            // Those the store knows of now (with lazy loading: whoever has spoken lately), the
-                            // first screenful with their profiles so the list shows whole; then everyone, once
-                            // the server has said (on a task of its own: a server that is down holds nothing up).
+                            // Those the store knows of now (with lazy loading: whoever has spoken
+                            // lately), the first screenful with their
+                            // profiles so the list shows whole; then everyone, once
+                            // the server has said (on a task of its own: a server that is down
+                            // holds nothing up).
                             let room = s.client.get_room(&id);
                             if let Some(r) = &room
                                 && let Ok(p) = r.power_levels().await
@@ -1273,7 +1306,8 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                                     i64::from(p.users_default),
                                     id.clone(),
                                 );
-                                // (A v12 room's creators are above every level, and not in the list of them.)
+                                // (A v12 room's creators are above every level, and not in the list
+                                // of them.)
                                 users.extend(
                                     p.rules
                                         .privileged_creators
@@ -1351,7 +1385,8 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                                                     x.avatar.as_ref().map(|u| u.to_string()),
                                                 )
                                             }));
-                                            // Profiles resolved meanwhile stay (they are not asked for twice).
+                                            // Profiles resolved meanwhile stay (they are not asked
+                                            // for twice).
                                             for x in &mut list {
                                                 if !x.resolved
                                                     && let Ok(i) = m
@@ -1444,7 +1479,8 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                             });
                         }
                     }
-                    // From the crypto store alone (no request): nothing is known of people we share no encrypted room with.
+                    // From the crypto store alone (no request): nothing is known of people we share
+                    // no encrypted room with.
                     Cmd::Trust(user) => {
                         if let Some(s) = accounts.get(cur) {
                             let e = s.client.encryption();
@@ -1485,7 +1521,8 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                             });
                         }
                     }
-                    // ponytail: asked once per room (and again when the member list reloads), not live as people and devices come and go.
+                    // ponytail: asked once per room (and again when the member list reloads), not
+                    // live as people and devices come and go.
                     Cmd::RoomTrust(room) => {
                         if let Some(s) = accounts.get(cur)
                             && let Some(r) = s.client.get_room(&room)
@@ -1605,7 +1642,8 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                             s.fetch_avatar(Some(&uri));
                         }
                     }
-                    // ponytail: 4096 cap keeps textures under GPU limits; tile if anyone posts a 10k panorama.
+                    // ponytail: 4096 cap keeps textures under GPU limits; tile if anyone posts a
+                    // 10k panorama.
                     Cmd::Fetch(key, source) => {
                         if let Some(s) = accounts.get_mut(cur) {
                             s.fetch_media(
@@ -1620,7 +1658,8 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                         if let Some(s) = accounts.get(cur) {
                             let (media, ui) = (s.client.media(), ui.clone());
                             tokio::spawn(async move {
-                                // One file per video (keyed, so same-named ones do not collide), kept for replays.
+                                // One file per video (keyed, so same-named ones do not collide),
+                                // kept for replays.
                                 let name: String = format!(
                                     "{:x}-{name}",
                                     key.bytes().fold(0u64, |h, b| h
@@ -1818,7 +1857,8 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
             }
             Wake::Tick => {
                 if !accounts.is_empty() {
-                    // One list from every account that is on; a room several of them are in appears once.
+                    // One list from every account that is on; a room several of them are in appears
+                    // once.
                     let mut rooms: Vec<RoomSummary> = vec![];
                     let mut at: HashMap<OwnedRoomId, usize> = HashMap::new();
                     for (n, s) in accounts
@@ -1834,12 +1874,14 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                                 Some(&i) => {
                                     let o = &mut rooms[i];
                                     o.who.extend(r.who);
-                                    // Unread as the account talking has it (each reads for itself); else as the first in the room does.
+                                    // Unread as the account talking has it (each reads for itself);
+                                    // else as the first in the room does.
                                     if n == cur {
                                         (o.unread, o.notifs, o.mentions, o.marked) =
                                             (r.unread, r.notifs, r.mentions, r.marked);
                                     }
-                                    // Previewed as the account that has seen the most has it (another may lag, or lack the keys).
+                                    // Previewed as the account that has seen the most has it
+                                    // (another may lag, or lack the keys).
                                     if r.at > o.at {
                                         (o.preview, o.rich, o.at, o.ts) =
                                             (r.preview, r.rich, r.at, o.ts.max(r.ts));
@@ -1852,7 +1894,8 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                             }
                         }
                     }
-                    // Rooms with mentions first (within each section), then other missed notifications, then the latest activity
+                    // Rooms with mentions first (within each section), then other missed
+                    // notifications, then the latest activity
                     // (`Maser::order_rooms` sorts again, holding the open room where it was).
                     rooms.sort_by(|a, b| {
                         (b.mentions > 0)
@@ -1867,7 +1910,8 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                             m.set_rooms(rooms);
                         });
                     }
-                    // ponytail: spaces re-read from the store every 5 s; follow their state events if that lags or costs.
+                    // ponytail: spaces re-read from the store every 5 s; follow their state events
+                    // if that lags or costs.
                     ticks += 1;
                     if ticks % 5 == 1 {
                         let mut spaces: Vec<Space> = vec![];

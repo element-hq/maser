@@ -21,7 +21,8 @@ impl Maser {
     }
 
     pub(crate) fn login(&mut self, ui: &mut egui::Ui) {
-        // A 320 px column centred in the panel (vertical_centered alone centres each widget, not the block).
+        // A 320 px column centred in the panel (vertical_centered alone centres each widget, not
+        // the block).
         let w = NARROW.min(ui.available_width());
         let rect = Rect::from_min_max(
             pos2(ui.max_rect().center().x - w / 2.0, ui.max_rect().top()),
@@ -121,7 +122,8 @@ impl Maser {
                     .hint_text("Homeserver (matrix.org)")
                     .desired_width(f32::INFINITY),
             );
-            // Ask the server about OIDC once the homeserver has been typed (or at first paint for the default).
+            // Ask the server about OIDC once the homeserver has been typed (or at first paint for
+            // the default).
             if !hs.has_focus() && self.probed.as_ref().is_none_or(|(h, _)| *h != self.hs()) {
                 self.probed = Some((self.hs(), false));
                 self.send(Cmd::Probe { hs: self.hs() });

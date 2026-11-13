@@ -98,7 +98,8 @@ impl Maser {
     /// under it. Both the room header and the members header use it, so the lines coincide.
     pub(crate) fn header(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) -> f32 {
         let top = ui.clip_rect().top();
-        // As much room under the content as the panel's margin leaves over it: it sits at the middle of HEADER.
+        // As much room under the content as the panel's margin leaves over it: it sits at the
+        // middle of HEADER.
         let pad = ui.cursor().top() - top;
         let h = HEADER - 2.0 * pad;
         let inner = ui
@@ -343,16 +344,18 @@ impl Maser {
                         }
                     });
                 });
-                // The panel is as tall as its content, so claim the height it was given (its default,
-                // or where the handle was dragged to) whether or not tiles fill it yet.
+                // The panel is as tall as its content, so claim the height it was given (its
+                // default, or where the handle was dragged to) whether or not tiles
+                // fill it yet.
                 let fill = |ui: &mut egui::Ui| {
                     ui.allocate_space(ui.available_size());
                 };
                 if call.ended || self.call_frames.is_empty() {
                     return fill(ui);
                 }
-                // Tiles: our preview first, then peers, in the grid whose tiles come out widest for the
-                // space (every column count tried, aspect kept); textures re-upload when a frame landed.
+                // Tiles: our preview first, then peers, in the grid whose tiles come out widest for
+                // the space (every column count tried, aspect kept); textures
+                // re-upload when a frame landed.
                 let mut ids: Vec<String> = self.call_frames.keys().cloned().collect();
                 ids.sort_by_key(|id| (id != "you", id.clone()));
                 let (n, gap, label_h) = (ids.len(), 8.0, 16.0);
@@ -450,7 +453,8 @@ impl Maser {
             } else if !self.panel_back && !matches!(was, Panel::None | Panel::Thread) {
                 self.panel_stack.push(was);
             }
-            // However the member list was reached (Back, in a room whose members were never asked for), it is loaded.
+            // However the member list was reached (Back, in a room whose members were never asked
+            // for), it is loaded.
             if self.panel == Panel::Members
                 && self.members.is_empty()
                 && let Some(room) = self.selected.clone()
@@ -509,8 +513,9 @@ impl Maser {
                                 .color(c(TEXT_SECONDARY)),
                             );
                         }
-                        // As a timeline: oldest at the top, newest at the bottom (where it opens), and
-                        // a short list sits at the bottom (padded by its height as last measured).
+                        // As a timeline: oldest at the top, newest at the bottom (where it opens),
+                        // and a short list sits at the bottom (padded by
+                        // its height as last measured).
                         Some(rows) => {
                             let key = egui::Id::unique("threads height");
                             let (view, was): (f32, f32) = (
@@ -525,7 +530,8 @@ impl Maser {
                                     ui.add_space((view - was).max(0.0));
                                     let top = ui.cursor().top();
                                     for (n, t) in rows.iter().rev().enumerate() {
-                                        // A hairline between one thread and the next, across the whole panel (through its 8 px margins).
+                                        // A hairline between one thread and the next, across the
+                                        // whole panel (through its 8 px margins).
                                         if n > 0 {
                                             let (line, _) = ui.allocate_exact_size(
                                                 Vec2::new(ui.available_width(), 1.0),
@@ -543,7 +549,8 @@ impl Maser {
                                                 );
                                             ui.add_space(SPACE_2X);
                                         }
-                                        // The root as the timeline has it, then (past an ellipsis for what is between) the newest reply.
+                                        // The root as the timeline has it, then (past an ellipsis
+                                        // for what is between) the newest reply.
                                         let row = ui
                                             .scope_builder(
                                                 egui::UiBuilder::new().sense(Sense::click()),
@@ -618,7 +625,8 @@ impl Maser {
                     });
                 }
                 Panel::Member(m) => {
-                    // A profile the member list resolved (before or since this was opened) is this one's too.
+                    // A profile the member list resolved (before or since this was opened) is this
+                    // one's too.
                     let m = match self.members.binary_search_by(|x| x.id.cmp(&m.id)) {
                         Ok(i) if !m.resolved && self.members[i].resolved => {
                             let found = self.members[i].clone();
@@ -639,7 +647,8 @@ impl Maser {
                     if self.power_asked != m.id
                         && let (Some(room), Some(user)) = (room.clone(), user.clone())
                     {
-                        // (What is shown stays until the answer, if it is theirs: a level just set is not blanked while it is read back.)
+                        // (What is shown stays until the answer, if it is theirs: a level just set
+                        // is not blanked while it is read back.)
                         (self.custom_level, self.power_asked) = (None, m.id.clone());
                         self.send(Cmd::Power(room, user));
                         self.trust.remove(&m.id); // asked afresh
@@ -772,7 +781,8 @@ impl Maser {
                         });
                     });
                     ui.add_space(SPACE_2X);
-                    // Asked for when the panel opens on a room (and again for each room it is open on).
+                    // Asked for when the panel opens on a room (and again for each room it is open
+                    // on).
                     if self.files.is_none()
                         && let Some(room) = self.selected.clone()
                         && self.files_asked.as_ref() != Some(&room)
@@ -797,7 +807,8 @@ impl Maser {
                                     .color(c(TEXT_SECONDARY)),
                             );
                         }
-                        // As a timeline: oldest at the top, newest at the bottom (where it opens), a short list at the bottom.
+                        // As a timeline: oldest at the top, newest at the bottom (where it opens),
+                        // a short list at the bottom.
                         Some(files) => {
                             let key = egui::Id::unique("files height");
                             let (view, was): (f32, f32) = (
@@ -812,8 +823,10 @@ impl Maser {
                                     ui.add_space((view - was).max(0.0));
                                     let top = ui.cursor().top();
                                     for (m, who, ts, id) in &files {
-                                        // Who sent it (to their profile) and when (to it in the room); then the image or video as its
-                                        // thumbnail, anything else as its card; then its caption, name and size.
+                                        // Who sent it (to their profile) and when (to it in the
+                                        // room); then the image or video as its
+                                        // thumbnail, anything else as its card; then its caption,
+                                        // name and size.
                                         if let Some(u) = &who.avatar
                                             && !self.images.contains_key(u.as_str())
                                         {
@@ -936,7 +949,8 @@ impl Maser {
                         })
                     });
                     ui.add_space(SPACE_1X);
-                    // ponytail: linear scan of ids + names per frame; index it if 7k members ever show up slow.
+                    // ponytail: linear scan of ids + names per frame; index it if 7k members ever
+                    // show up slow.
                     let q = self.member_filter.to_lowercase();
                     let mut shown: Vec<usize> = (0..self.members.len())
                         .filter(|&i| {
@@ -947,8 +961,11 @@ impl Maser {
                             }
                         })
                         .collect();
-                    // Those who have joined, then (under a heading of their own) those invited; in each the most powerful first, then by name (the list itself stays in id order, which the sort keeps for ties).
-                    // ponytail: sorted every frame, by the localpart until a row's profile is read (so a row can move once); cache the order if big rooms drag.
+                    // Those who have joined, then (under a heading of their own) those invited; in
+                    // each the most powerful first, then by name (the list itself stays in id
+                    // order, which the sort keeps for ties). ponytail: sorted
+                    // every frame, by the localpart until a row's profile is read (so a row can
+                    // move once); cache the order if big rooms drag.
                     shown.sort_by_cached_key(|&i| {
                         let m = &self.members[i];
                         (
@@ -959,8 +976,9 @@ impl Maser {
                             m.name.to_lowercase(),
                         )
                     });
-                    // Virtual list: only the visible rows are laid out; they resolve their profile as they appear.
-                    // Names more than one member goes by: those rows say which (their id) as well.
+                    // Virtual list: only the visible rows are laid out; they resolve their profile
+                    // as they appear. Names more than one member goes by: those
+                    // rows say which (their id) as well.
                     let mut seen: HashMap<&str, u32> = HashMap::new();
                     for m in &self.members {
                         *seen.entry(m.name.as_str()).or_default() += 1;
@@ -1017,7 +1035,8 @@ impl Maser {
                                             avatar.right_bottom() - Vec2::splat(SPACE_1X),
                                             14.0,
                                         );
-                                        // Under the name: their role when they have power here, and their id when the name alone does not say who.
+                                        // Under the name: their role when they have power here, and
+                                        // their id when the name alone does not say who.
                                         let role = match self
                                             .powers
                                             .0
@@ -1041,7 +1060,8 @@ impl Maser {
                                         )
                                         .truncate()
                                         .selectable(false);
-                                        // (A name alone goes straight in the row, which centres it against the avatar.)
+                                        // (A name alone goes straight in the row, which centres it
+                                        // against the avatar.)
                                         if under.is_empty() {
                                             ui.add(name);
                                         } else {
@@ -1074,8 +1094,8 @@ impl Maser {
         self.layout.right = Some(shown.response.rect.width());
     }
 
-    /// A member's panel under its header: who they are, their level here, their standing with us (and
-    /// their devices'), and what can be done about them.
+    /// A member's panel under its header: who they are, their level here, their standing with us
+    /// (and their devices'), and what can be done about them.
     fn member_body(
         &mut self,
         ui: &mut egui::Ui,
@@ -1164,7 +1184,8 @@ impl Maser {
                 ui.label(RichText::new(role(p.level)).color(c(TEXT_SECONDARY)));
             }
         }
-        // Their standing with us: verified or not, and the devices they have not verified themselves.
+        // Their standing with us: verified or not, and the devices they have not verified
+        // themselves.
         if let Some(t) = self.trust_of(&m.id) {
             // (`fold`: a chevron after it, down while what it heads is showing; a click turns it.)
             let mut line = |m: &mut Maser,
@@ -1237,7 +1258,8 @@ impl Maser {
                 ui.add_space(SPACE_2X);
                 line(self, ui, "verified", ACCENT, "Verified".into(), None);
             }
-            // The devices: lines that start together, the block of them centred (as wide as its widest line).
+            // The devices: lines that start together, the block of them centred (as wide as its
+            // widest line).
             let groups = [
                 (&t.unverified, "error", CRITICAL, "unverified"),
                 (&t.signed, "verified", ACCENT, "verified"),
@@ -1264,7 +1286,8 @@ impl Maser {
                     colour,
                 )
             });
-            // The verified ones (there can be many, and nothing to do about them) stay folded away until asked for.
+            // The verified ones (there can be many, and nothing to do about them) stay folded away
+            // until asked for.
             let key = egui::Id::unique(("verified devices", &m.id));
             let open = ui.data(|d| d.get_temp(key)).unwrap_or(false);
             let shown = |icon: &str| icon != "verified" || open;
@@ -1390,16 +1413,19 @@ impl Maser {
                 self.hairline = Self::header(ui, |ui| {
                     match &room {
                         Some(r) => {
-                            // In the timeline's columns: the avatar over its avatars, name and topic over its message bodies.
+                            // In the timeline's columns: the avatar over its avatars, name and
+                            // topic over its message bodies.
                             let (indent, gap) = columns(false);
                             ui.add_space(indent);
                             self.avatar(ui, r.avatar.as_ref(), r.id.as_str(), &r.name, AVATAR);
                             ui.add_space(gap - ui.spacing().item_spacing.x);
                             let topic = self.topic.clone().filter(|(t, _)| !t.trim().is_empty());
                             ui.vertical(|ui| {
-                                // room for the five buttons and a gap before them, so the topic truncates (or wraps) short of them
+                                // room for the five buttons and a gap before them, so the topic
+                                // truncates (or wraps) short of them
                                 ui.set_max_width(ui.available_width() - (5.0 * 40.0 + SPACE_4X));
-                                // The column fills the row's height, so without a topic centre the name by hand.
+                                // The column fills the row's height, so without a topic centre the
+                                // name by hand.
                                 if topic.is_none() {
                                     ui.add_space(
                                         (ui.available_height()
@@ -1426,7 +1452,8 @@ impl Maser {
                                             c(TEXT_SECONDARY),
                                         ),
                                     };
-                                    // ponytail: collapsed = one truncated line; click (not on a link) toggles the full topic
+                                    // ponytail: collapsed = one truncated line; click (not on a
+                                    // link) toggles the full topic
                                     let (resp, opened) =
                                         text.show(ui, !self.topic_open, Sense::click());
                                     if resp.clicked() && !opened {
@@ -1454,7 +1481,8 @@ impl Maser {
                         }
                         if let Some(r) = &room {
                             let b = self.icon_button(ui, "threads").on_hover_text("Threads");
-                            // What is unread in its threads, on the button: notifications missed (green), else how many threads have something new (grey).
+                            // What is unread in its threads, on the button: notifications missed
+                            // (green), else how many threads have something new (grey).
                             let (notifs, unread) = (
                                 r.threads.iter().map(|t| t.notifs).sum::<u64>(),
                                 r.threads.iter().filter(|t| t.unread > 0).count() as u64,
@@ -1536,7 +1564,8 @@ impl Maser {
         self.said_with(ui, s, badge, "", 2)
     }
 
-    /// As `said`, with the words of `marked` highlighted where the message has them, in `rows` lines at most.
+    /// As `said`, with the words of `marked` highlighted where the message has them, in `rows`
+    /// lines at most.
     pub(crate) fn said_with(
         &mut self,
         ui: &mut egui::Ui,

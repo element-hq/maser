@@ -1,5 +1,5 @@
-//! The room list (one scroll): the space switcher in its header, sections that collapse and resize, room
-//! rows and their right-click menu.
+//! The room list (one scroll): the space switcher in its header, sections that collapse and resize,
+//! room rows and their right-click menu.
 
 use super::*;
 
@@ -33,8 +33,9 @@ impl Maser {
                     Some(_) => r.mentions > 0,
                     None => true,
                 };
-                // Sections with nothing in them are left out (bar Rooms, so the list is never bare).
-                // Rows are (which room, how tall): with thousands of rooms only those in view are laid out.
+                // Sections with nothing in them are left out (bar Rooms, so the list is never
+                // bare). Rows are (which room, how tall): with thousands of rooms
+                // only those in view are laid out.
                 let row = |r: &RoomSummary| {
                     ROW + if r.threads.is_empty() {
                         0.0
@@ -91,9 +92,11 @@ impl Maser {
                             ) {
                                 continue;
                             }
-                            // A section shows its first ten rooms or so: as much of it as its height, which the strip
-                            // under it drags (remembered), up to all of it. The list as a whole scrolls.
-                            // (Less the space under its last row: the strip and the next section's title are space enough.)
+                            // A section shows its first ten rooms or so: as much of it as its
+                            // height, which the strip under it drags
+                            // (remembered), up to all of it. The list as a whole scrolls.
+                            // (Less the space under its last row: the strip and the next section's
+                            // title are space enough.)
                             let tall = |rows: usize| {
                                 (4.0 + list.iter().take(rows).map(|(_, h)| h).sum::<f32>()
                                     - (ROW - SPACE_10X))
@@ -118,7 +121,8 @@ impl Maser {
                                 Sense::hover(),
                             );
                             let mut sec = ui.new_child(egui::UiBuilder::new().max_rect(rect));
-                            // (Clipped a little under itself: a row's highlight reaches 4 px past it.)
+                            // (Clipped a little under itself: a row's highlight reaches 4 px past
+                            // it.)
                             sec.set_clip_rect(
                                 Rect::from_min_max(
                                     rect.min - Vec2::new(SPACE_2X, 0.0),
@@ -158,8 +162,10 @@ impl Maser {
                             }
                             let drag = drag.on_hover_cursor(egui::CursorIcon::ResizeVertical);
                             if drag.dragged() {
-                                // Dragged past the bottom (or top) of the list, it keeps going for as long as it is held
-                                // there, faster the further past, the list scrolling to keep the strip where it is.
+                                // Dragged past the bottom (or top) of the list, it keeps going for
+                                // as long as it is held
+                                // there, faster the further past, the list scrolling to keep the
+                                // strip where it is.
                                 let (view, at) = (
                                     ui.clip_rect(),
                                     ui.ctx()
@@ -231,8 +237,8 @@ impl Maser {
         ui.add_space(SPACE_0_5X);
     }
 
-    /// A section's title: its chevron and name (a click folds it), with `hairline` a line along its top,
-    /// and while folded the count of what waits in it. Returns whether it is open.
+    /// A section's title: its chevron and name (a click folds it), with `hairline` a line along its
+    /// top, and while folded the count of what waits in it. Returns whether it is open.
     fn section_head(
         &mut self,
         ui: &mut egui::Ui,
@@ -322,8 +328,9 @@ impl Maser {
         open
     }
 
-    /// `ListStyle::Scrolling`: each section scrolls on its own, a hairline along its top. All but the last
-    /// open one have a height (dragged, remembered, never more than their content); the last takes what is left.
+    /// `ListStyle::Scrolling`: each section scrolls on its own, a hairline along its top. All but
+    /// the last open one have a height (dragged, remembered, never more than their content);
+    /// the last takes what is left.
     fn sections_scrolling(
         &mut self,
         ui: &mut egui::Ui,
@@ -412,8 +419,9 @@ impl Maser {
     /// we are in and those with notifications missed in their rooms (the count is their badge),
     /// in tree order; click to switch to one. The rest are in the switcher.
     pub(crate) fn space_panel(&mut self, ui: &mut egui::Ui) {
-        // Element Web's collapsed space panel (_SpacePanel.pcss): 68 px wide, its 32 px buttons 16 px apart (ours after
-        // the layout's own spacing), the user's avatar at the top a little larger.
+        // Element Web's collapsed space panel (_SpacePanel.pcss): 68 px wide, its 32 px buttons 16
+        // px apart (ours after the layout's own spacing), the user's avatar at the top a
+        // little larger.
         const RAIL: f32 = 68.0;
         let gap = 16.0 - ui.spacing().item_spacing.y;
         let missed = |m: &Maser, within: Option<&HashSet<OwnedRoomId>>| {
@@ -491,7 +499,8 @@ impl Maser {
                                     }
                                     None => resp,
                                 };
-                                // Its name at once (not after the usual pause): the rail is all initials and avatars.
+                                // Its name at once (not after the usual pause): the rail is all
+                                // initials and avatars.
                                 if resp.hovered() && !resp.dragged() {
                                     egui::Tooltip::always_open(
                                         ui.ctx().clone(),
@@ -533,7 +542,8 @@ impl Maser {
                                 }
                                 ui.add_space(gap);
                             }
-                            // One being dragged: a line where it would go, among its kind, and on release it goes there.
+                            // One being dragged: a line where it would go, among its kind, and on
+                            // release it goes there.
                             if let Some((key, kind, _, _, dropped)) =
                                 rail.iter().find(|r| r.3 || r.4).cloned()
                                 && let Some(p) = ui.input(|i| i.pointer.interact_pos())
@@ -578,7 +588,8 @@ impl Maser {
     }
 
     /// Our accounts, at the top of the rail: a click of either button opens that account's menu.
-    /// One that is off is greyed out; while several are on, each has its colour as a line to its left.
+    /// One that is off is greyed out; while several are on, each has its colour as a line to its
+    /// left.
     fn account_rail(
         &mut self,
         ui: &mut egui::Ui,
@@ -817,7 +828,8 @@ impl Maser {
         );
         edit.request_focus(); // the only thing to type into while the switcher is open
         let q = self.space_filter.trim().to_lowercase();
-        // With several accounts on, each one's spaces under its name (one that several are in, under each).
+        // With several accounts on, each one's spaces under its name (one that several are in,
+        // under each).
         let on: Vec<Account> = self
             .accounts
             .iter()
@@ -850,7 +862,8 @@ impl Maser {
             .filter(|(_, rows)| !rows.is_empty())
             .collect();
         let mut pick = None;
-        // Up and Down move through the rows (from the first, again whenever the filter changes) and Enter takes the one they are on.
+        // Up and Down move through the rows (from the first, again whenever the filter changes) and
+        // Enter takes the one they are on.
         let rows = groups.iter().map(|g| g.1.len()).sum::<usize>() + q.is_empty() as usize;
         let at_id = egui::Id::unique("space cursor");
         let (was, mut at) = ui
@@ -1110,12 +1123,14 @@ impl Maser {
         // Background goes in a placeholder shape and is sized from the row's final rect:
         // `max_rect` inside a scroll area is everything below, not the row.
         let bg = ui.painter().add(egui::Shape::Noop);
-        // The preview takes the clicks on it when it has a link: those not on the link are the row's all the same.
+        // The preview takes the clicks on it when it has a link: those not on the link are the
+        // row's all the same.
         let mut preview: Option<(egui::Response, bool)> = None;
         let resp = ui
             .scope_builder(egui::UiBuilder::new().sense(Sense::click()), |ui| {
                 // Fixed-height row (a nested layout would otherwise take the whole scroll area);
-                // the right column first (right to left) so the text column truncates to what is left.
+                // the right column first (right to left) so the text column truncates to what is
+                // left.
                 ui.allocate_ui_with_layout(
                     Vec2::new(ui.available_width() - SPACE_2X, 40.0),
                     Layout::right_to_left(Align::Center),
@@ -1186,8 +1201,11 @@ impl Maser {
                                 ui.vertical(|ui| {
                                     ui.set_max_width(ui.available_width());
                                     ui.add(Label::new(bold(&r.name)).truncate().selectable(false));
-                                    // Formatted as the timeline has it (its first line's worth), links and all.
-                                    // ponytail: parsed afresh each frame for each row on screen; cache per room if a long list of formatted previews shows in a profile.
+                                    // Formatted as the timeline has it (its first line's worth),
+                                    // links and all.
+                                    // ponytail: parsed afresh each frame for each row on screen;
+                                    // cache per room if a long list of formatted previews shows in
+                                    // a profile.
                                     match &r.rich {
                                         Some((lead, html)) => {
                                             preview = Some(
@@ -1240,7 +1258,8 @@ impl Maser {
                 ),
             );
         }
-        // With several accounts on, whose room this is: their colours in a dog-ear at the row's top, against the list's left edge.
+        // With several accounts on, whose room this is: their colours in a dog-ear at the row's
+        // top, against the list's left edge.
         self.account_ear(
             ui,
             resp.rect.left_top() - Vec2::new(SPACE_2X, SPACE_1X),
@@ -1256,7 +1275,8 @@ impl Maser {
             self.open(r.id.clone());
         }
         ui.add_space(SPACE_2X);
-        // Its threads, as a one-deep tree hanging off the avatar: a name and a line of preview each.
+        // Its threads, as a one-deep tree hanging off the avatar: a name and a line of preview
+        // each.
         let gap = std::mem::replace(&mut ui.spacing_mut().item_spacing.y, 0.0);
         let line = Stroke::new(1.0, c(BORDER));
         for (k, t) in r.threads.iter().enumerate() {
@@ -1275,7 +1295,8 @@ impl Maser {
                     if open { c(SELECTED) } else { veil(8) },
                 );
             }
-            // The trunk comes down from the avatar (through the gap under the room, for the first) and stops at the last branch.
+            // The trunk comes down from the avatar (through the gap under the room, for the first)
+            // and stops at the last branch.
             let (x, y) = (rect.left() + SPACE_5X, rect.center().y);
             ui.painter().vline(
                 x,
@@ -1292,7 +1313,8 @@ impl Maser {
                     .max_rect(text)
                     .layout(Layout::right_to_left(Align::Center)),
             );
-            // Right column, as a room's: when it was last replied to, over what we have missed in it.
+            // Right column, as a room's: when it was last replied to, over what we have missed in
+            // it.
             let when = inner.painter().layout_no_wrap(
                 brief(t.ts),
                 FontId::proportional(FONT_SIZE_BODY_XS),
@@ -1430,7 +1452,8 @@ impl Maser {
             {
                 ask(self, RoomCmd::Direct(id.clone(), !dm));
             }
-            // By what the row claims: its dot or count (messages not read, or the flag) means it can be marked read.
+            // By what the row claims: its dot or count (messages not read, or the flag) means it
+            // can be marked read.
             let unread = r.marked || r.unread > 0 || r.notifs > 0;
             if ui
                 .button(if unread {

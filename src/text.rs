@@ -9,15 +9,17 @@ pub(crate) struct Text {
     pub(crate) links: Vec<(std::ops::Range<usize>, String)>,
     /// Byte ranges drawn as pills (Matrix links to rooms, users and messages).
     pills: Vec<(std::ops::Range<usize>, Pill)>,
-    /// Custom emoji (MSC2545 inline images): the mark each is painted ahead of, its mxc URI, its size and what it is called.
+    /// Custom emoji (MSC2545 inline images): the mark each is painted ahead of, its mxc URI, its
+    /// size and what it is called.
     imgs: Vec<(std::ops::Range<usize>, String, f32, String)>,
-    /// As a block of formatted text: space above, the indent of its text, the x (and an id) of each
-    /// quote bar it sits in, and a list marker hung left of its first line.
+    /// As a block of formatted text: space above, the indent of its text, the x (and an id) of
+    /// each quote bar it sits in, and a list marker hung left of its first line.
     gap: f32,
     indent: f32,
     bars: Vec<(f32, u32)>,
     marker: Option<(String, TextFormat)>,
-    /// The blocks that follow this one (formatted messages are several: paragraphs, quotes, list items).
+    /// The blocks that follow this one (formatted messages are several: paragraphs, quotes, list
+    /// items).
     then: Vec<Text>,
 }
 
@@ -172,7 +174,8 @@ fn pill(text: &str, url: &str) -> Option<Pill> {
 /// Brackets a pill's label in the composer's text (invisible): the draft holds the label,
 /// `Maser::draft_pills` the link it stands for.
 pub(crate) const PILL_MARK: char = '\u{2060}';
-/// A custom emoji in the composer: its image's side, and the size its shortcode is laid out at under it.
+/// A custom emoji in the composer: its image's side, and the size its shortcode is laid out at
+/// under it.
 pub(crate) const EMOTE: f32 = SPACE_5X;
 pub(crate) const HIDDEN: f32 = 1.0;
 
@@ -218,7 +221,8 @@ pub(crate) fn mention_at(draft: &str, cursor: usize) -> Option<(usize, char, &st
     .then_some((start, sigil, q))
 }
 
-/// The bare word typed up to the cursor, for Tab to complete as someone's name: where it starts and the word.
+/// The bare word typed up to the cursor, for Tab to complete as someone's name: where it starts and
+/// the word.
 pub(crate) fn word_at(draft: &str, cursor: usize) -> Option<(usize, &str)> {
     let before = draft.get(..cursor)?;
     let start = before
@@ -430,7 +434,8 @@ pub(crate) fn plain_job(text: &str, size: f32, colour: Color32) -> LayoutJob {
 }
 
 /// `plain_job` with each of `marked`'s words highlighted wherever the text has it.
-/// ponytail: ASCII case folding, whole query words; a hit the index found by stemming ("run" for "running") is not lit.
+/// ponytail: ASCII case folding, whole query words; a hit the index found by stemming ("run" for
+/// "running") is not lit.
 pub(crate) fn marked_job(text: &str, marked: &str, size: f32, colour: Color32) -> LayoutJob {
     let plain = TextFormat {
         font_id: FontId::proportional(size),
@@ -516,7 +521,8 @@ impl Text {
             .collect()
     }
 
-    /// Fixed line height (CSS `line-height`), so rows keep their pitch whatever font a glyph falls back to.
+    /// Fixed line height (CSS `line-height`), so rows keep their pitch whatever font a glyph falls
+    /// back to.
     pub(crate) fn leading(mut self, h: f32) -> Text {
         for s in &mut self.job.sections {
             s.format.line_height = Some(h);
@@ -575,7 +581,8 @@ impl Text {
                     .map(|(r, u)| (r.start + off..r.end + off, u)),
             );
         }
-        // Whitespace runs (a code block's lines and indents) are one space: `to[i]` is where byte i went.
+        // Whitespace runs (a code block's lines and indents) are one space: `to[i]` is where byte i
+        // went.
         let (mut text, mut to) = (String::new(), Vec::with_capacity(self.job.text.len() + 1));
         for ch in self.job.text.chars() {
             to.extend(std::iter::repeat_n(text.len(), ch.len_utf8()));
@@ -680,7 +687,8 @@ impl Text {
             self.then.push(last.note(text, url));
             return self;
         }
-        // A size below the text it trails (on a system line, itself small, the smallest), so it reads as a marker.
+        // A size below the text it trails (on a system line, itself small, the smallest), so it
+        // reads as a marker.
         let size = if self
             .job
             .sections
@@ -706,7 +714,8 @@ impl Text {
     }
 
     /// Show as a label; clicks on a link open it (returns true), hovering shows a hand.
-    /// Blocks stack, each at its indent, with quote bars down their left (truncated: the first only).
+    /// Blocks stack, each at its indent, with quote bars down their left (truncated: the first
+    /// only).
     pub(crate) fn show(
         mut self,
         ui: &mut egui::Ui,
@@ -776,7 +785,8 @@ impl Text {
         }
         let galley = ui.fonts_mut(|f| f.layout_job(self.job));
         let pill_bg = ui.painter().add(egui::Shape::Noop);
-        // (Clicks are taken only where there is a link to click: text without one leaves them to what is under it.)
+        // (Clicks are taken only where there is a link to click: text without one leaves them to
+        // what is under it.)
         let mut resp = ui.add(
             Label::new(galley.clone())
                 .selectable(!truncate || !self.links.is_empty())
@@ -791,7 +801,8 @@ impl Text {
                 galley.text()[..byte].chars().count(),
             ))
         };
-        // Cut short, the row ends in an ellipsis: a pill wholly past it is not drawn (it would land on the ellipsis).
+        // Cut short, the row ends in an ellipsis: a pill wholly past it is not drawn (it would land
+        // on the ellipsis).
         let shown = if galley.elided {
             galley
                 .rows
@@ -928,7 +939,8 @@ impl Text {
                 resp = resp.on_hover_text_at_pointer(&url);
             }
             if resp.clicked() {
-                // Ours and Matrix permalinks go to `Maser::follow` (next frame); the rest to the browser.
+                // Ours and Matrix permalinks go to `Maser::follow` (next frame); the rest to the
+                // browser.
                 if is_internal_link(&url) {
                     ui.ctx()
                         .data_mut(|d| d.insert_temp(egui::Id::unique("follow"), url));
@@ -1091,7 +1103,8 @@ pub(crate) fn append(job: &mut LayoutJob, text: &str, f: &TextFormat) {
     const ZWJ: char = '\u{200D}';
     const VS16: char = '\u{FE0F}';
     const KEYCAP: char = '\u{20E3}';
-    // A char that belongs with the one before it: a joiner, the selector, a skin tone, the keycap around a digit (9️⃣).
+    // A char that belongs with the one before it: a joiner, the selector, a skin tone, the keycap
+    // around a digit (9️⃣).
     let trails =
         |c: char| c == ZWJ || c == VS16 || c == KEYCAP || ('\u{1F3FB}'..='\u{1F3FF}').contains(&c);
     let emoji = TextFormat {
@@ -1204,7 +1217,8 @@ pub(crate) fn rich(html: &str, lead: &str, size: f32, colour: Color32) -> Text {
                         .find(|a| &*a.name.local == k)
                         .map(|a| a.value.to_string())
                 };
-                // A mention or other Matrix link: a pill, named by the link's text until we know better.
+                // A mention or other Matrix link: a pill, named by the link's text until we know
+                // better.
                 if &*el.name.local == "a"
                     && let Some(href) = attr("href")
                         .filter(|h| h.starts_with("matrix:") || h.starts_with("https://matrix.to/"))
@@ -1248,8 +1262,9 @@ pub(crate) fn rich(html: &str, lead: &str, size: f32, colour: Color32) -> Text {
                     }
                     "blockquote" => f.color = c(TEXT_SECONDARY),
                     "br" => return append(&mut w.cur.job, "\n", &f),
-                    // An image in the line is a custom emoji (MSC2545; the sanitiser drops the attribute that says so), at the text's size.
-                    // ponytail: so is any other inline image; give those their own size if anyone sends them.
+                    // An image in the line is a custom emoji (MSC2545; the sanitiser drops the
+                    // attribute that says so), at the text's size. ponytail: so
+                    // is any other inline image; give those their own size if anyone sends them.
                     "img" => {
                         return match attr("src").filter(|s| s.starts_with("mxc://")) {
                             Some(src) => w.cur.image(
@@ -1315,7 +1330,8 @@ pub(crate) fn rich(html: &str, lead: &str, size: f32, colour: Color32) -> Text {
                 for ch in n.children() {
                     walk(w, ch, &f, size);
                 }
-                // (A link around blocks only covers its last one's text: links are inline in practice.)
+                // (A link around blocks only covers its last one's text: links are inline in
+                // practice.)
                 if tag == "a"
                     && let Some(href) = attr("href")
                 {
@@ -1431,9 +1447,10 @@ pub(crate) fn bold(text: impl Into<String>) -> RichText {
     RichText::new(text).family(bold_family())
 }
 
-/// Inter, bundled (Regular as the proportional family, SemiBold (the weight Compound sets titles and buttons in) as "bold"; ~690 KB of binary), and Hack
-/// (Regular, ~310 KB) as the monospace one, in place of egui's own fonts: the `default_fonts`
-/// feature is off, and other scripts and emoji come from the system font provider.
+/// Inter, bundled (Regular as the proportional family, SemiBold (the weight Compound sets titles
+/// and buttons in) as "bold"; ~690 KB of binary), and Hack (Regular, ~310 KB) as the monospace one,
+/// in place of egui's own fonts: the `default_fonts` feature is off, and other scripts and emoji
+/// come from the system font provider.
 pub(crate) fn install_fonts(ctx: &egui::Context) {
     use egui::{FontData, FontFamily};
     let mut defs = egui::FontDefinitions::empty();

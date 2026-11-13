@@ -115,7 +115,8 @@ impl Maser {
             );
             for (key, by, mine) in &i.reactions {
                 let count = by.len();
-                // A custom emoji (its key is the image's URI) is painted in the room left for it ahead of the count.
+                // A custom emoji (its key is the image's URI) is painted in the room left for it
+                // ahead of the count.
                 let custom = key.starts_with("mxc://");
                 let mut label = Text::plain(
                     &if custom {
@@ -314,11 +315,13 @@ impl Maser {
             }
             return;
         }
-        // A freshly opened room paints at the top until scroll_to_cursor lands next frame: hide it until then.
+        // A freshly opened room paints at the top until scroll_to_cursor lands next frame: hide it
+        // until then.
         if self.rescroll > 0 {
             ui.set_invisible();
             // And those passes are not shown at all (once there is something to scroll to): the
-            // frame is run again until the scroll has landed, so nothing blinks on a send or a room opening.
+            // frame is run again until the scroll has landed, so nothing blinks on a send or a room
+            // opening.
             if !self.items.is_empty() {
                 ui.ctx().request_discard("timeline rescroll");
             }
@@ -369,14 +372,16 @@ impl Maser {
             // Read receipts on the state changes of a run: shown at the end of its last line.
             let mut run_read: Vec<(String, u64)> = Vec::new();
             let last_id = items.last().map(|i| i.id.clone());
-            // A line of what happened, and after it a link (if any): where it was drawn, and whether the link was clicked.
+            // A line of what happened, and after it a link (if any): where it was drawn, and
+            // whether the link was clicked.
             let system = |ui: &mut egui::Ui, t: &str, ts: u64, last: bool, link: &str| {
                 ui.add_space(LINE_PAD.0);
                 let mut clicked = false;
                 let row = ui
                     .horizontal(|ui| {
                         ui.add_space(indent + AVATAR + gap);
-                        // (As message text is, so it wraps and the link is in reach however long the line.)
+                        // (As message text is, so it wraps and the link is in reach however long
+                        // the line.)
                         let text =
                             Text::plain(t, FONT_SIZE_BODY_SM, c(TEXT_SECONDARY)).leading(LINE);
                         clicked = if link.is_empty() {
@@ -393,8 +398,9 @@ impl Maser {
                 stamp(ui, row, indent, row.center().y, ts, last);
                 (row, clicked)
             };
-            // More than three in a row are one line ("(show all)" opens them out, "(collapse)" on the first puts them
-            // back): where the last line was drawn, and the run whose link was clicked.
+            // More than three in a row are one line ("(show all)" opens them out, "(collapse)" on
+            // the first puts them back): where the last line was drawn, and the run
+            // whose link was clicked.
             let flush = |ui: &mut egui::Ui,
                          run: &mut Vec<(String, u64, bool, String)>,
                          open: &HashSet<String>| {
@@ -507,10 +513,11 @@ impl Maser {
                 } else {
                     text
                 };
-                // Element Web's group layout, measured off it: a new sender's avatar 16 px under the
-                // last line before it (3 of them that line's own), the name 4 px lower than the
-                // avatar's top, and 5 px between the name and the body (so the time, beside the
-                // body's first line, clears the avatar above it).
+                // Element Web's group layout, measured off it: a new sender's avatar 16 px under
+                // the last line before it (3 of them that line's own), the name 4
+                // px lower than the avatar's top, and 5 px between the name and the
+                // body (so the time, beside the body's first line, clears the
+                // avatar above it).
                 if !grouped {
                     ui.add_space(SPACE_3X);
                 }
@@ -570,8 +577,9 @@ impl Maser {
                                 }
                             }
                             ui.add_space(LINE_PAD.0);
-                            // What it replies to: who said it, over up to three lines of it (formatted as it
-                            // was), behind a bar. A click anywhere on it goes to that message.
+                            // What it replies to: who said it, over up to three lines of it
+                            // (formatted as it was), behind a bar. A
+                            // click anywhere on it goes to that message.
                             if let Some((to, who, what, to_html, to_media)) = &i.reply {
                                 use egui::scroll_area::{ScrollBarVisibility, ScrollSource};
                                 let quote = ui
@@ -589,7 +597,8 @@ impl Maser {
                                                     .selectable(false),
                                                 );
                                             }
-                                            // (An image or video: its thumbnail in small, not its caption or name.)
+                                            // (An image or video: its thumbnail in small, not its
+                                            // caption or name.)
                                             if let Some(m) = to_media {
                                                 self.thumb(ui, m, 48.0);
                                                 return;
@@ -645,7 +654,8 @@ impl Maser {
                             }
                             match (media, loc) {
                                 (Some(m), _) => {
-                                    // One of ours still uploading: narrower by the room its cancel button takes beside it.
+                                    // One of ours still uploading: narrower by the room its cancel
+                                    // button takes beside it.
                                     let at = ui
                                         .scope(|ui| {
                                             if i.upload.is_some() {
@@ -660,7 +670,8 @@ impl Maser {
                                         .inner;
                                     if let Some(p) = i.upload {
                                         progress(ui, at, if m.file { 8.0 } else { 0.0 }, p);
-                                        // Cancelling drops the local echo, and with it the upload (or what is left to send).
+                                        // Cancelling drops the local echo, and with it the upload
+                                        // (or what is left to send).
                                         let mut side =
                                             ui.new_child(egui::UiBuilder::new().max_rect(
                                                 Rect::from_center_size(
@@ -729,12 +740,14 @@ impl Maser {
                 // The whole row: where a permalink lands (lit up for a moment), and what hovering
                 // and right-clicking a message mean.
                 let full = Rect::from_x_y_ranges(ui.max_rect().x_range(), row.y_range());
-                // (Lit as Element Web lights it: rounded, from a grid unit left of the avatar column.)
+                // (Lit as Element Web lights it: rounded, from a grid unit left of the avatar
+                // column.)
                 let lit = full.with_min_x(full.left() + (indent - SPACE_2X).max(0.0));
                 if let Some(g) = &mut self.goto
                     && g.id == i.id
                 {
-                    // Several frames, like the jump to the bottom: the layout above is still settling.
+                    // Several frames, like the jump to the bottom: the layout above is still
+                    // settling.
                     ui.scroll_to_rect(full, Some(Align::Center));
                     g.settle -= 1;
                     if g.settle == 0 {
@@ -749,7 +762,8 @@ impl Maser {
                     .filter(|(id, _)| *id == i.id)
                     .map(|(_, until)| ((until - t()) as f32).clamp(0.0, 1.0))
                     .filter(|a| *a > 0.0);
-                // (The pointer on the actions is on the message they are for, though they reach over the one above.)
+                // (The pointer on the actions is on the message they are for, though they reach
+                // over the one above.)
                 let frame = ui.ctx().cumulative_frame_nr();
                 let on_bar = self
                     .bar
@@ -775,7 +789,8 @@ impl Maser {
                     self.menu = Some((i.id.clone(), pos));
                     ui.ctx().request_discard("menu");
                 }
-                // Its actions, floating at its top right (as Element's): react, reply, thread, edit, and the rest in the menu.
+                // Its actions, floating at its top right (as Element's): react, reply, thread,
+                // edit, and the rest in the menu.
                 if hovered
                     && matches!(i.kind, Kind::Msg { removed: false, .. })
                     && self.edit.as_ref().is_none_or(|e| e.0 != i.id)
@@ -861,8 +876,9 @@ impl Maser {
                         }
                     }
                 }
-                // Beside the first line of the body: under the name (4 + 20 + 5) and so the avatar, when
-                // the row has them (an emote has no name line: its body is beside the avatar, so no time).
+                // Beside the first line of the body: under the name (4 + 20 + 5) and so the avatar,
+                // when the row has them (an emote has no name line: its body is
+                // beside the avatar, so no time).
                 let at = row.top() + LINE_PAD.0 + LINE / 2.0 + if grouped { 0.0 } else { 29.0 };
                 if grouped || !*emote {
                     stamp(ui, row, indent, at, i.ts, last);
@@ -963,7 +979,8 @@ impl Maser {
             if a > 0.0 {
                 let band =
                     Rect::from_min_size(pos2(view.left(), hold), Vec2::new(view.width(), DAY_PILL));
-                // `Painter::with_clip_rect` intersects with the panel's clip; the layer painter doesn't.
+                // `Painter::with_clip_rect` intersects with the panel's clip; the layer painter
+                // doesn't.
                 paint_day_pill(
                     &ui.ctx()
                         .layer_painter(ui.layer_id())
@@ -974,10 +991,11 @@ impl Maser {
                 );
             }
         }
-        // Just above the oldest message: at the top, or (a short timeline sits at the bottom) over it.
-        // Overlay, not a layout item: in the content it would change the height and the first-item
-        // key every time pagination starts or stops, each needing another pass to re-anchor.
-        // Scrolled up: a button at the bottom right goes back to the newest message.
+        // Just above the oldest message: at the top, or (a short timeline sits at the bottom) over
+        // it. Overlay, not a layout item: in the content it would change the height and the
+        // first-item key every time pagination starts or stops, each needing another pass
+        // to re-anchor. Scrolled up: a button at the bottom right goes back to the newest
+        // message.
         if out.content_size.y - out.inner_rect.height() - out.state.offset().y > 200.0
             && self.rescroll == 0
         {
@@ -1022,7 +1040,8 @@ impl Maser {
         // clamps afterwards, so a frame whose content or viewport height changed (resize, rewrap)
         // paints with a stale offset. Re-run it with the final one.
         let painted = out.inner_rect.min.y - out.inner;
-        // Short timelines sit at the bottom: pad the top by the shortfall (re-run the frame when it changes).
+        // Short timelines sit at the bottom: pad the top by the shortfall (re-run the frame when it
+        // changes).
         let pad = (out.inner_rect.height() - (h - self.pad)).max(0.0);
         let pad_delta = pad - self.pad;
         if pad_delta.abs() > 0.5 {
@@ -1073,7 +1092,8 @@ impl Maser {
             self.anchor = None;
         }
         // Infinite scroll: near the top (or the content doesn't fill the view), widen the rendered
-        // window, then back-paginate. `anchor` holds it until the content grows or a page completes.
+        // window, then back-paginate. `anchor` holds it until the content grows or a page
+        // completes.
         if off < 400.0 && self.rescroll == 0 && self.anchor.is_none() {
             if self.shown < self.items.len() {
                 self.shown += WINDOW;
@@ -1117,7 +1137,8 @@ fn typing_texts() {
     assert_eq!(typing_text(&n(5)), "Alice, Bob and 3 others are typing");
 }
 
-/// Names as a phrase: "Ann", "Ann and Bob", "Ann, Bob and Cy", and past six "Ann, Bob, Cy, Di, Ed, Flo and 3 others".
+/// Names as a phrase: "Ann", "Ann and Bob", "Ann, Bob and Cy", and past six "Ann, Bob, Cy, Di, Ed,
+/// Flo and 3 others".
 fn listed(names: &[String]) -> String {
     let (shown, more) = if names.len() > 7 {
         (&names[..6], names.len() - 6)

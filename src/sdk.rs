@@ -30,7 +30,8 @@ pub(crate) async fn build_client(hs: &str, dir: &std::path::Path) -> anyhow_lite
         )
         // OAuth (MAS) access tokens are short-lived: refresh them, and persist the new ones.
         .handle_refresh_tokens()
-        // Message search: an index of each room's events as the event cache receives them, kept beside the stores (as they are, unencrypted).
+        // Message search: an index of each room's events as the event cache receives them, kept
+        // beside the stores (as they are, unencrypted).
         .search_index_store(
             matrix_sdk::search_index::SearchIndexStoreKind::UnencryptedDirectory(
                 dir.join("search"),
@@ -40,10 +41,12 @@ pub(crate) async fn build_client(hs: &str, dir: &std::path::Path) -> anyhow_lite
         .with_threading_support(matrix_sdk::ThreadingSupport::Enabled {
             with_subscriptions: false,
         })
-        // Unread counts are counted from our read receipt's event: a room that synced with a gap (only its latest
-        // event) is paged back to it in the background, or its badge would count only what the sync happened to carry.
+        // Unread counts are counted from our read receipt's event: a room that synced with a gap
+        // (only its latest event) is paged back to it in the background, or its badge would
+        // count only what the sync happened to carry.
         .with_enable_automatic_back_pagination(true)
-        // Default is Manual: UTDs would never ask the key backup. Fetch a key per failed decryption.
+        // Default is Manual: UTDs would never ask the key backup. Fetch a key per failed
+        // decryption.
         .with_encryption_settings(matrix_sdk::encryption::EncryptionSettings {
             backup_download_strategy:
                 matrix_sdk::encryption::BackupDownloadStrategy::AfterDecryptionFailure,
@@ -120,11 +123,13 @@ pub(crate) struct Sdk {
     pub(crate) listed: HashMap<OwnedRoomId, (u64, u64)>,
     /// What reactions previewed in the room list were to: the target event's first line.
     pub(crate) reacted: Arc<std::sync::Mutex<HashMap<matrix_sdk::ruma::OwnedEventId, String>>>,
-    /// The display names of those the room list's previews are by, per room (None: they have none); `name_senders` fills it.
+    /// The display names of those the room list's previews are by, per room (None: they have
+    /// none); `name_senders` fills it.
     senders: HashMap<(OwnedRoomId, OwnedUserId), Option<String>>,
 }
 
-/// A change of room state in words, with what it was changed to (`name`: a user id as people call them).
+/// A change of room state in words, with what it was changed to (`name`: a user id as people call
+/// them).
 fn state_text(
     sender: &str,
     o: &matrix_sdk_ui::timeline::AnyOtherStateEventContentChange,
@@ -265,7 +270,8 @@ impl Sdk {
                 if std::env::var_os("MASER_TRACE").is_some() {
                     eprintln!("verified: t {:.3} {v:?}", t());
                 }
-                // One modal for every account: it stays with an unverified one until that is dealt with.
+                // One modal for every account: it stays with an unverified one until that is dealt
+                // with.
                 let me = me.clone();
                 ui2.send(move |m| {
                     // Each account's own state: the modal moves on to the next one left unverified.
@@ -323,7 +329,8 @@ impl Sdk {
                             ev.content.from_device
                         );
                     }
-                    // Off the handler: looking the request up takes the crypto lock the sync loop holds while dispatching.
+                    // Off the handler: looking the request up takes the crypto lock the sync loop
+                    // holds while dispatching.
                     tokio::spawn(async move {
                         if let Some(req) = client
                             .encryption()
@@ -345,8 +352,9 @@ impl Sdk {
                 }
             },
         );
-        // Someone joined, left or was invited: the open room's member list (if it is loaded) is read again.
-        // ponytail: a reload per member event; coalesce if a room with mass joins makes it churn.
+        // Someone joined, left or was invited: the open room's member list (if it is loaded) is
+        // read again. ponytail: a reload per member event; coalesce if a room with mass
+        // joins makes it churn.
         let ui2 = ui.clone();
         client.add_event_handler(
             move |_: matrix_sdk::ruma::events::room::member::SyncRoomMemberEvent, room: Room| {
@@ -363,8 +371,8 @@ impl Sdk {
         );
         // Someone starts a call (MSC4075): offered as a toast while the notification lasts.
         let ui2 = ui.clone();
-        // (Every message-like event is looked at, and read raw: the event travels under its unstable
-        // name, which the typed enum here does not decode.)
+        // (Every message-like event is looked at, and read raw: the event travels under its
+        // unstable name, which the typed enum here does not decode.)
         client.add_event_handler(
             move |ev: matrix_sdk::ruma::events::AnySyncMessageLikeEvent,
                   raw: matrix_sdk::event_handler::RawEvent,
@@ -383,7 +391,8 @@ impl Sdk {
                     let now = std::time::SystemTime::now()
                         .duration_since(std::time::UNIX_EPOCH)
                         .map_or(0, |d| d.as_millis() as u64);
-                    // (Two minutes is the longest a receiver honours; the server's stamp, should the sender's clock be off.)
+                    // (Two minutes is the longest a receiver honours; the server's stamp, should
+                    // the sender's clock be off.)
                     let server_ts = u64::from(ev.origin_server_ts().0);
                     let until = c["sender_ts"].as_u64().unwrap_or(server_ts).min(server_ts)
                         + c["lifetime"].as_u64().unwrap_or(30_000).min(120_000);
@@ -430,8 +439,8 @@ impl Sdk {
                 .map_err(|e| e.to_string())?,
         );
         sync.start().await;
-        // A sync that fails (the network gone, the laptop asleep) stops for good unless started again: so it is,
-        // every few seconds until it runs. Each change of state is logged.
+        // A sync that fails (the network gone, the laptop asleep) stops for good unless started
+        // again: so it is, every few seconds until it runs. Each change of state is logged.
         tokio::spawn({
             let (sync, who) = (
                 sync.clone(),
@@ -443,7 +452,8 @@ impl Sdk {
                 let mut state = states.get();
                 loop {
                     crate::note(&format!("sync {who}: {state:?}"));
-                    // (Stopped by us, on logging out or switching the account off: Idle or Terminated, left alone.)
+                    // (Stopped by us, on logging out or switching the account off: Idle or
+                    // Terminated, left alone.)
                     while matches!(state, State::Error(_)) {
                         tokio::time::sleep(Duration::from_secs(5)).await;
                         sync.start().await;
@@ -485,7 +495,8 @@ impl Sdk {
     }
 
     /// Fetch + decode an avatar thumbnail once; the UI gets it through `avatar_tx`.
-    /// Fetch + decode media once, downscaled to fit `max` (0 = as is); the UI gets it through `avatar_tx`.
+    /// Fetch + decode media once, downscaled to fit `max` (0 = as is); the UI gets it through
+    /// `avatar_tx`.
     pub(crate) fn fetch_media(
         &mut self,
         key: String,
@@ -619,7 +630,8 @@ pub(crate) fn fetch_avatar(
     }
 }
 
-/// The MSC2545 image packs usable as emoji in `room`: the user's own, the room's, and those of the rooms they have enabled everywhere.
+/// The MSC2545 image packs usable as emoji in `room`: the user's own, the room's, and those of the
+/// rooms they have enabled everywhere.
 pub(crate) async fn emotes(client: &Client, room: &matrix_sdk::ruma::RoomId) -> Packs {
     let json = |raw: &str| serde_json::from_str::<serde_json::Value>(raw).ok();
     let account = async |ty: &str| {
@@ -714,13 +726,14 @@ impl Sdk {
                 .await
                 .ok()?,
         );
-        // What is already held (at least the event the room list previews) shows at once; the view asks for history.
+        // What is already held (at least the event the room list previews) shows at once; the view
+        // asks for history.
         self.timelines.insert(id.clone(), t.clone());
         Some(t)
     }
 
-    /// Look up (in the store) the display names of those the room list's previews are by, for `rooms` to use:
-    /// each once, as a preview by them first shows.
+    /// Look up (in the store) the display names of those the room list's previews are by, for
+    /// `rooms` to use: each once, as a preview by them first shows.
     // ponytail: kept for the session; a name changed since shows after a restart.
     pub(crate) async fn name_senders(&mut self) {
         for r in self.client.joined_rooms() {
@@ -762,7 +775,8 @@ impl Sdk {
             .map(|(r, invite)| {
                 // the sync one, not Room::latest_event().await
                 let latest = matrix_sdk::BaseRoom::latest_event(&r);
-                // What it says now: an edit's content is its replacement (the outer body is a "* " fallback).
+                // What it says now: an edit's content is its replacement (the outer body is a "* "
+                // fallback).
                 let content = |ev: &matrix_sdk::deserialized_responses::TimelineEvent| {
                     ev.raw()
                         .get_field::<serde_json::Value>("content")
@@ -772,7 +786,8 @@ impl Sdk {
                 };
                 let preview = match &latest {
                     LatestEventValue::Remote(ev) => content(ev)
-                        // A reaction is "who reacted with what" (`threads` adds what to); anything else "who: its body".
+                        // A reaction is "who reacted with what" (`threads` adds what to); anything
+                        // else "who: its body".
                         .and_then(|c| {
                             match c.get("m.relates_to").and_then(|r| r.get("key")?.as_str()) {
                                 Some(key) => Some((
@@ -789,7 +804,8 @@ impl Sdk {
                                     .map(|s| (": ", clip(s, 80).to_owned())),
                             }
                         })
-                        // The author by display name (`name_senders` has looked it up), else by username.
+                        // The author by display name (`name_senders` has looked it up), else by
+                        // username.
                         .map(|(sep, body)| {
                             match ev.raw().get_field::<OwnedUserId>("sender").ok().flatten() {
                                 Some(u) => format!(
@@ -966,7 +982,8 @@ impl Sdk {
                             .ok()
                     })
             {
-                // ponytail: looked up off to the side (never holding up the room list), so it shows from the list's next update.
+                // ponytail: looked up off to the side (never holding up the room list), so it shows
+                // from the list's next update.
                 let known = self.reacted.lock().unwrap().get(&to).cloned();
                 if known.is_none() {
                     self.reacted
@@ -1044,7 +1061,8 @@ impl Sdk {
         // Set by the read marker, for the item after it.
         let mut fresh = false;
         // Those a power level change names, by the names their own events here go under.
-        // ponytail: someone with nothing in the loaded timeline is their username; ask the store if that grates.
+        // ponytail: someone with nothing in the loaded timeline is their username; ask the store if
+        // that grates.
         let names: HashMap<String, String> = items
             .iter()
             .filter_map(|i| {
@@ -1125,7 +1143,8 @@ impl Sdk {
                                 }),
                                 _ => None,
                             };
-                            // A location's body is the geo URI or a description; show only the latter.
+                            // A location's body is the geo URI or a description; show only the
+                            // latter.
                             let body = match m.msgtype() {
                                 MessageType::Location(l) => l
                                     .location
@@ -1160,7 +1179,8 @@ impl Sdk {
                             let by = because.as_ref().and_then(|b| {
                                 b.get("sender")?.as_str()?.parse::<OwnedUserId>().ok()
                             });
-                            // ponytail: someone else's removal names them by username; resolve their display name if moderators' read badly.
+                            // ponytail: someone else's removal names them by username; resolve
+                            // their display name if moderators' read badly.
                             let by = by.map(|u| {
                                 if u == e.sender() {
                                     sender.clone()
@@ -1296,7 +1316,8 @@ impl Sdk {
                                 })
                                 .filter(|f| f.format == MessageFormat::Html)
                                 .map(|f| f.body.clone());
-                            // An image or video is quoted as its thumbnail, where it has one (queued here as the timeline's are).
+                            // An image or video is quoted as its thumbnail, where it has one
+                            // (queued here as the timeline's are).
                             let had = thumbs.len();
                             let media = ev
                                 .content
@@ -1351,7 +1372,8 @@ impl Sdk {
                     edited: e.content().as_message().is_some_and(|m| m.is_edited()),
                     fresh: std::mem::take(&mut fresh),
                     thread: e.content().thread_summary().map(|s| s.num_replies),
-                    // ponytail: receipts on events we do not show (unknown kinds) are not shown either.
+                    // ponytail: receipts on events we do not show (unknown kinds) are not shown
+                    // either.
                     receipts: {
                         let mut r: Vec<(u64, String)> = e
                             .read_receipts()
@@ -1391,8 +1413,9 @@ impl Sdk {
         out
     }
 
-    /// The open room's timeline, to the view: only while that room is still the one it shows (another
-    /// may have been opened since, whose own items are yet to come: the old room's must not fill it).
+    /// The open room's timeline, to the view: only while that room is still the one it shows
+    /// (another may have been opened since, whose own items are yet to come: the old room's
+    /// must not fill it).
     pub(crate) fn push_items(&mut self, ui: &UiSender) {
         let Some(room) = self.live.as_ref().map(|l| l.2.room().room_id().to_owned()) else {
             return;
@@ -1419,8 +1442,9 @@ impl Sdk {
 }
 
 /// A room's threads, the most recently active first, named by their first message and who sent it.
-/// The first `n` characters, and on to the end of the word they stop in: a preview's link is whole or absent.
-/// ponytail: a word is however long it is; cap it if a megabyte of base64 turns up in a room list.
+/// The first `n` characters, and on to the end of the word they stop in: a preview's link is whole
+/// or absent. ponytail: a word is however long it is; cap it if a megabyte of base64 turns up in a
+/// room list.
 fn clip(s: &str, n: usize) -> &str {
     let cut = s.char_indices().nth(n).map_or(s.len(), |(i, _)| i);
     &s[..cut + s[cut..].find(char::is_whitespace).unwrap_or(s.len() - cut)]
@@ -1440,11 +1464,13 @@ pub(crate) async fn list_threads(room: &Room) -> Vec<ThreadRow> {
     use matrix_sdk::ruma::events::room::message::{MessageFormat, MessageType};
     let service =
         matrix_sdk_ui::timeline::thread_list_service::ThreadListService::new(room.clone());
-    // ponytail: the first page only; page on (and keep the service, which follows new replies) for rooms with more.
+    // ponytail: the first page only; page on (and keep the service, which follows new replies) for
+    // rooms with more.
     if let Err(e) = service.paginate().await {
         eprintln!("maser: threads: {e:?}");
     }
-    // "Who: what they said" (its first line), as a room's preview; and, where it is formatted, ("who: ", its HTML).
+    // "Who: what they said" (its first line), as a room's preview; and, where it is formatted,
+    // ("who: ", its HTML).
     let said = |e: &matrix_sdk_ui::timeline::thread_list_service::ThreadListItemEvent| {
         let m = e.content.as_ref()?.as_message()?;
         let body = clip(m.body().lines().next().unwrap_or(""), 80);
@@ -1716,7 +1742,8 @@ pub(crate) async fn verify_flow(req: VerificationRequest, ui: UiSender, slot: Fl
                         );
                     }
                     match st {
-                        // The other side started SAS (`we_started` on a SAS is about the request, not this).
+                        // The other side started SAS (`we_started` on a SAS is about the request,
+                        // not this).
                         SasState::Started { .. } => {
                             if let Err(e) = sas.accept().await {
                                 set(Verify::Failed(e.to_string()));
@@ -1775,7 +1802,8 @@ pub(crate) async fn verify_flow(req: VerificationRequest, ui: UiSender, slot: Fl
     }
 }
 
-/// Fetch + decode an image off to the side, downscaled to fit `max` (0 = as is); the UI gets it through `tx`.
+/// Fetch + decode an image off to the side, downscaled to fit `max` (0 = as is); the UI gets it
+/// through `tx`.
 pub(crate) fn fetch_image(
     media: matrix_sdk::Media,
     ui: UiSender,
@@ -1807,9 +1835,10 @@ pub(crate) fn fetch_image(
     });
 }
 
-/// An animated GIF's frames to the UI (`anim_set`) as textures fitted to `max` pixels a side, each with when it
-/// ends (seconds from the start); none if it is not one, or is a single frame.
-// ponytail: GIF only (no animated WebP or APNG); frames stay for the session and stop at ~64 MB of pixels an image.
+/// An animated GIF's frames to the UI (`anim_set`) as textures fitted to `max` pixels a side, each
+/// with when it ends (seconds from the start); none if it is not one, or is a single frame.
+// ponytail: GIF only (no animated WebP or APNG); frames stay for the session and stop at ~64 MB of
+// pixels an image.
 pub(crate) fn fetch_anim(
     media: matrix_sdk::Media,
     ui: UiSender,
@@ -1891,7 +1920,8 @@ pub(crate) async fn download(
 ) -> matrix_sdk::Result<Vec<u8>> {
     use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
     // The last percentage told (one message a percent, not a chunk); 0 until there is one to clear.
-    // ponytail: a response without a Content-Length (total 0) shows no bar; fall back to the event's size if servers omit it.
+    // ponytail: a response without a Content-Length (total 0) shows no bar; fall back to the
+    // event's size if servers omit it.
     let told = Arc::new(AtomicU64::new(0));
     let report: Arc<dyn Fn(u64, u64) + Send + Sync> = Arc::new({
         let (ui, key, told) = (ui.clone(), key.to_owned(), told.clone());
@@ -1927,7 +1957,8 @@ pub(crate) fn attachment(
     thumbs: &mut Vec<(String, MediaSource, MediaFormat)>,
 ) -> Option<Media> {
     use matrix_sdk::ruma::{UInt, events::room::message::MessageType};
-    // Thumbnail: the sender's one for encrypted media (servers can't make one), else a server scale.
+    // Thumbnail: the sender's one for encrypted media (servers can't make one), else a server
+    // scale.
     let mut media = |source: &MediaSource,
                      tsrc: Option<&MediaSource>,
                      blurhash: Option<&String>,
@@ -2048,7 +2079,8 @@ pub(crate) fn attachment(
 
 /// A room's attachments, oldest first: (the attachment, who sent it, when, its event).
 // ponytail: the newest 1000 events at most (decrypted here; a server's URL filter cannot see into
-// encrypted rooms), stopping at 60 files; page further back on demand if rooms need their whole history.
+// encrypted rooms), stopping at 60 files; page further back on demand if rooms need their whole
+// history.
 pub(crate) async fn list_files(
     room: Room,
     ui: UiSender,

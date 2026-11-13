@@ -55,7 +55,8 @@ for name in semantic:
     if not name.startswith("color-"): continue
     dark, light = (rgba(resolve(t[name], t)) for t in themes)
     if dark is None or light is None: continue
-    out.append(f"pub(crate) const {const(name[6:])}: Tok = Tok(0x{dark:08x}, 0x{light:08x}); // --cpd-{name}")
+    out.append(f"// --cpd-{name}")  # (above it: beside it, the line is past rustfmt's 100 columns)
+    out.append(f"pub(crate) const {const(name[6:])}: Tok = Tok(0x{dark:08x}, 0x{light:08x});")
 out.append("")
 for name, value in common.items():
     if not name.startswith(("space-", "border-width-", "font-size-", "font-line-height-")): continue
@@ -63,4 +64,4 @@ for name, value in common.items():
     out.append(f"pub(crate) const {const(name)}: f32 = {v!r}; // --cpd-{name}")
 
 pathlib.Path(__file__).with_name("src").joinpath("cpd.rs").write_text("\n".join(out) + "\n")
-print(f"src/cpd.rs: {len(out) - 8} tokens")
+print(f"src/cpd.rs: {sum(l.startswith('pub(crate) const') for l in out)} tokens")
