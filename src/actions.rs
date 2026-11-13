@@ -209,6 +209,35 @@ impl Maser {
                 ui.radio_value(&mut self.layout.list, style, label);
             }
             ui.add_space(SPACE_1X);
+            // (Not AndyB's, which is an order of its own.)
+            ui.add_enabled_ui(self.layout.list != ListStyle::AndyB, |ui| {
+                let was = (
+                    self.layout.mentions_among,
+                    self.layout.notifs_among,
+                    self.layout.by_name,
+                );
+                let (mut mentions, mut notifs) = (!was.0, !was.1);
+                ui.checkbox(&mut mentions, "Rooms with mentions first in each section");
+                ui.checkbox(
+                    &mut notifs,
+                    "Rooms with notifications first in each section",
+                );
+                (self.layout.mentions_among, self.layout.notifs_among) = (!mentions, !notifs);
+                ui.horizontal(|ui| {
+                    ui.label("Then");
+                    ui.radio_value(&mut self.layout.by_name, false, "the most recent first");
+                    ui.radio_value(&mut self.layout.by_name, true, "by name");
+                });
+                let now = (
+                    self.layout.mentions_among,
+                    self.layout.notifs_among,
+                    self.layout.by_name,
+                );
+                if now != was {
+                    self.order_rooms();
+                }
+            });
+            ui.add_space(SPACE_1X);
             ui.checkbox(
                 &mut self.layout.pills,
                 "Filter pills (Unread, People, Rooms, Mentions)",

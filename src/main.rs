@@ -353,6 +353,15 @@ struct Persisted {
     /// How the room list is laid out.
     #[serde(default)]
     list: ListStyle,
+    /// How a section's rooms are ordered (not AndyB's, which has its own): rooms with mentions
+    /// not put first, nor those with other missed notifications; and by name, not by the latest
+    /// activity. (Named for what is off, so that a layout saved before them reads as it was.)
+    #[serde(default)]
+    mentions_among: bool,
+    #[serde(default)]
+    notifs_among: bool,
+    #[serde(default)]
+    by_name: bool,
     /// Filter pills (Unread, People, Rooms, Mentions) along its top.
     #[serde(default)]
     pills: bool,
