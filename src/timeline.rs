@@ -714,21 +714,11 @@ impl Maser {
                             ui.add_space(LINE_PAD.1);
                             self.reactions(ui, i);
                             // A thread hangs off it: into the thread panel.
-                            if let Some(n) = i.thread
+                            if let Some((n, latest)) = &i.thread
                                 && !self.in_thread
                             {
-                                let label = RichText::new(match n {
-                                    0 => "Thread".to_owned(),
-                                    1 => "1 reply in thread".to_owned(),
-                                    n => format!("{n} replies in thread"),
-                                })
-                                .size(FONT_SIZE_BODY_SM)
-                                .color(c(ACCENT));
-                                if ui
-                                    .add(Label::new(label).selectable(false).sense(Sense::click()))
-                                    .on_hover_cursor(egui::CursorIcon::PointingHand)
-                                    .clicked()
-                                {
+                                ui.add_space(SPACE_1X);
+                                if self.thread_chip(ui, *n, latest.as_ref()) {
                                     self.open_thread(i.id.clone());
                                 }
                                 ui.add_space(SPACE_1X);
@@ -1135,6 +1125,45 @@ fn typing_texts() {
     assert_eq!(typing_text(&n(2)), "Alice and Bob are typing");
     assert_eq!(typing_text(&n(3)), "Alice, Bob and 1 other are typing");
     assert_eq!(typing_text(&n(5)), "Alice, Bob and 3 others are typing");
+}
+
+impl Maser {
+    /// Under a thread's root in the room: how many replies it has and the newest of them (who, and
+    /// the start of what they said), as one chip that opens the thread. True when clicked.
+    fn thread_chip(&mut self, ui: &mut egui::Ui, replies: u32, latest: Option<&Said>) -> bool {
+        let quiet = |t: RichText| t.size(FONT_SIZE_BODY_SM).color(c(TEXT_SECONDARY));
+        egui::Frame::NONE
+            .fill(c(BG_SUBTLE_SECONDARY))
+            .corner_radius(SPACE_2X)
+            .inner_margin(egui::Margin::symmetric(SPACE_3X as i8, SPACE_1_5X as i8))
+            .show(ui, |ui| {
+                ui.set_max_width(ui.available_width().min(600.0));
+                ui.horizontal(|ui| {
+                    let icon = self.icon(ui.ctx(), "threads");
+                    ui.add(
+                        egui::Image::from_texture((icon, Vec2::splat(SPACE_5X)))
+                            .tint(c(TEXT_SECONDARY)),
+                    );
+                    let count = match replies {
+                        0 => "Thread".to_owned(),
+                        1 => "1 reply".to_owned(),
+                        n => format!("{n} replies"),
+                    };
+                    ui.add(Label::new(quiet(bold(count))).selectable(false));
+                    if let Some(l) = latest {
+                        ui.add_space(SPACE_1X);
+                        self.avatar(ui, l.avatar.as_ref(), &l.id, &l.who, SPACE_5X);
+                        ui.add(Label::new(quiet(bold(&l.who))).selectable(false));
+                        let said = Label::new(quiet(RichText::new(&l.body)));
+                        ui.add(said.truncate().selectable(false));
+                    }
+                });
+            })
+            .response
+            .interact(Sense::click())
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .clicked()
+    }
 }
 
 /// Names as a phrase: "Ann", "Ann and Bob", "Ann, Bob and Cy", and past six "Ann, Bob, Cy, Di, Ed,
