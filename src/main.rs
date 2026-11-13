@@ -914,6 +914,14 @@ fn confirmed(r: egui::Response) -> bool {
     r.clicked() || enter
 }
 
+/// How artwork and pictures are sampled: with mipmaps, since they are stored at twice the size
+/// they are drawn at or more (for 2x screens), and on a 1x screen plain linear sampling skips
+/// pixels (jagged icons).
+const MIPPED: egui::TextureOptions = egui::TextureOptions {
+    mipmap_mode: Some(egui::TextureFilter::Linear),
+    ..egui::TextureOptions::LINEAR
+};
+
 /// The least time between two readings of the member list (each is a pass over the store, on the
 /// loop that everything else waits its turn on).
 const MEMBERS_EVERY: f64 = 3.0;
