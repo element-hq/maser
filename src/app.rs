@@ -1310,6 +1310,8 @@ impl eframe::App for Maser {
                             _ => ListStyle::Resizable,
                         }
                     }
+                    // ppp:<n> draws at n pixels a point (1: as a 1x screen would).
+                    Some(("ppp", n)) => ctx.set_pixels_per_point(n.parse().unwrap_or(1.0)),
                     Some(("pills", yn)) => self.layout.pills = yn == "yes",
                     Some(("pill", n)) => self.list_filter = n.parse().ok(),
                     Some(("combined", yn)) => self.layout.combined = yn == "yes",

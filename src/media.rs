@@ -423,7 +423,7 @@ impl Maser {
             return Some((t.id(), t.size_vec2()));
         }
         let img = self.images.get(key)?.clone();
-        let t = ctx.load_texture(key, (*img).clone(), egui::TextureOptions::LINEAR);
+        let t = ctx.load_texture(key, (*img).clone(), MIPPED);
         let out = (t.id(), t.size_vec2());
         self.textures.insert(key.to_owned(), t);
         Some(out)

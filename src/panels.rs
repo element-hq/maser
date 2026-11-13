@@ -66,7 +66,7 @@ impl Maser {
                     [img.width() as usize, img.height() as usize],
                     &img,
                 );
-                ctx.load_texture(name, img, egui::TextureOptions::LINEAR)
+                ctx.load_texture(name, img, MIPPED)
             })
             .id()
     }
