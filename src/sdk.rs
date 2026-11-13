@@ -7,25 +7,46 @@ pub(crate) async fn build_client(hs: &str, dir: &std::path::Path) -> anyhow_lite
     // Persist state, crypto, the event cache and media (avatars, thumbnails, originals).
     let dir = dir.to_owned();
     let _ = std::fs::create_dir_all(&dir);
-    let media = matrix_sdk_sqlite::SqliteMediaStore::open(&dir, None).await.map_err(|e| e.to_string())?;
-    let state = matrix_sdk_sqlite::SqliteStateStore::open(&dir, None).await.map_err(|e| e.to_string())?;
-    let crypto = matrix_sdk_sqlite::SqliteCryptoStore::open(&dir, None).await.map_err(|e| e.to_string())?;
-    let events = matrix_sdk_sqlite::SqliteEventCacheStore::open(&dir, None).await.map_err(|e| e.to_string())?;
+    let media = matrix_sdk_sqlite::SqliteMediaStore::open(&dir, None)
+        .await
+        .map_err(|e| e.to_string())?;
+    let state = matrix_sdk_sqlite::SqliteStateStore::open(&dir, None)
+        .await
+        .map_err(|e| e.to_string())?;
+    let crypto = matrix_sdk_sqlite::SqliteCryptoStore::open(&dir, None)
+        .await
+        .map_err(|e| e.to_string())?;
+    let events = matrix_sdk_sqlite::SqliteEventCacheStore::open(&dir, None)
+        .await
+        .map_err(|e| e.to_string())?;
     let client = Client::builder()
         .server_name_or_homeserver_url(hs)
-        .store_config(StoreConfig::new(CrossProcessLockConfig::SingleProcess).state_store(state).crypto_store(crypto).event_cache_store(events).media_store(media))
+        .store_config(
+            StoreConfig::new(CrossProcessLockConfig::SingleProcess)
+                .state_store(state)
+                .crypto_store(crypto)
+                .event_cache_store(events)
+                .media_store(media),
+        )
         // OAuth (MAS) access tokens are short-lived: refresh them, and persist the new ones.
         .handle_refresh_tokens()
         // Message search: an index of each room's events as the event cache receives them, kept beside the stores (as they are, unencrypted).
-        .search_index_store(matrix_sdk::search_index::SearchIndexStoreKind::UnencryptedDirectory(dir.join("search")))
+        .search_index_store(
+            matrix_sdk::search_index::SearchIndexStoreKind::UnencryptedDirectory(
+                dir.join("search"),
+            ),
+        )
         // Threads are timelines of their own: replies stay out of the room's, and are read apart.
-        .with_threading_support(matrix_sdk::ThreadingSupport::Enabled { with_subscriptions: false })
+        .with_threading_support(matrix_sdk::ThreadingSupport::Enabled {
+            with_subscriptions: false,
+        })
         // Unread counts are counted from our read receipt's event: a room that synced with a gap (only its latest
         // event) is paged back to it in the background, or its badge would count only what the sync happened to carry.
         .with_enable_automatic_back_pagination(true)
         // Default is Manual: UTDs would never ask the key backup. Fetch a key per failed decryption.
         .with_encryption_settings(matrix_sdk::encryption::EncryptionSettings {
-            backup_download_strategy: matrix_sdk::encryption::BackupDownloadStrategy::AfterDecryptionFailure,
+            backup_download_strategy:
+                matrix_sdk::encryption::BackupDownloadStrategy::AfterDecryptionFailure,
             ..Default::default()
         })
         .build()
@@ -35,10 +56,24 @@ pub(crate) async fn build_client(hs: &str, dir: &std::path::Path) -> anyhow_lite
     tokio::spawn(async move {
         while let Ok(change) = changes.recv().await {
             match (change, c.session()) {
-                (matrix_sdk::SessionChange::TokensRefreshed, Some(matrix_sdk::AuthSession::OAuth(s))) =>
-                    save_session(&dir.join("session.json"), &c, Saved::OAuth { client_id: s.client_id.to_string(), user: s.user }),
-                (matrix_sdk::SessionChange::TokensRefreshed, Some(matrix_sdk::AuthSession::Matrix(s))) => save_session(&dir.join("session.json"), &c, Saved::Matrix(s)),
-                (matrix_sdk::SessionChange::UnknownToken { .. }, _) => eprintln!("maser: session invalid; log out and in again"),
+                (
+                    matrix_sdk::SessionChange::TokensRefreshed,
+                    Some(matrix_sdk::AuthSession::OAuth(s)),
+                ) => save_session(
+                    &dir.join("session.json"),
+                    &c,
+                    Saved::OAuth {
+                        client_id: s.client_id.to_string(),
+                        user: s.user,
+                    },
+                ),
+                (
+                    matrix_sdk::SessionChange::TokensRefreshed,
+                    Some(matrix_sdk::AuthSession::Matrix(s)),
+                ) => save_session(&dir.join("session.json"), &c, Saved::Matrix(s)),
+                (matrix_sdk::SessionChange::UnknownToken { .. }, _) => {
+                    eprintln!("maser: session invalid; log out and in again")
+                }
                 _ => {}
             }
         }
@@ -51,7 +86,11 @@ pub(crate) struct Sdk {
     pub(crate) sync: Arc<SyncService>,
     pub(crate) timelines: HashMap<OwnedRoomId, Arc<Timeline>>,
     /// The open room's live timeline: current items + the diff stream feeding them.
-    pub(crate) live: Option<(Vector<Arc<TimelineItem>>, Pin<Box<dyn Stream<Item = Vec<VectorDiff<Arc<TimelineItem>>>> + Send>>, Arc<Timeline>)>,
+    pub(crate) live: Option<(
+        Vector<Arc<TimelineItem>>,
+        Pin<Box<dyn Stream<Item = Vec<VectorDiff<Arc<TimelineItem>>>> + Send>>,
+        Arc<Timeline>,
+    )>,
     /// Replied-to events we've asked the timeline to fetch details for.
     pub(crate) replies_fetched: HashSet<String>,
     /// Where this account's session and stores live.
@@ -69,7 +108,11 @@ pub(crate) struct Sdk {
     pub(crate) typing: Option<tokio::task::JoinHandle<()>>,
     /// The open thread's timeline (as `live`), whose it is (room, root event), and whether
     /// the command being handled is about it (`Cmd::InThread`).
-    pub(crate) thread: Option<(Vector<Arc<TimelineItem>>, Pin<Box<dyn Stream<Item = Vec<VectorDiff<Arc<TimelineItem>>>> + Send>>, Arc<Timeline>)>,
+    pub(crate) thread: Option<(
+        Vector<Arc<TimelineItem>>,
+        Pin<Box<dyn Stream<Item = Vec<VectorDiff<Arc<TimelineItem>>>> + Send>>,
+        Arc<Timeline>,
+    )>,
     pub(crate) thread_of: Option<(OwnedRoomId, String)>,
     pub(crate) in_thread: bool,
     /// Threads per room for the room list, and the (activity, unread count) each was listed at.
@@ -82,13 +125,36 @@ pub(crate) struct Sdk {
 }
 
 /// A change of room state in words, with what it was changed to (`name`: a user id as people call them).
-fn state_text(sender: &str, o: &matrix_sdk_ui::timeline::AnyOtherStateEventContentChange, name: &dyn Fn(&str) -> String) -> String {
+fn state_text(
+    sender: &str,
+    o: &matrix_sdk_ui::timeline::AnyOtherStateEventContentChange,
+    name: &dyn Fn(&str) -> String,
+) -> String {
     use matrix_sdk::ruma::events::StateEventContentChange as Ch;
     use matrix_sdk_ui::timeline::AnyOtherStateEventContentChange as S;
     use serde_json::{Value, to_value};
     // (As JSON: the new content, and the one before it.)
-    macro_rules! json { ($c:expr) => { match $c { Ch::Original { content, prev_content } => (to_value(content).unwrap_or_default(), prev_content.as_ref().and_then(|p| to_value(p).ok()).unwrap_or_default()), _ => (Value::Null, Value::Null) } } }
-    let set = |what: &str, to: Option<&str>| match to.filter(|t| !t.is_empty()) { Some(t) => format!("{sender} changed the {what} to {t}"), None => format!("{sender} removed the {what}") };
+    macro_rules! json {
+        ($c:expr) => {
+            match $c {
+                Ch::Original {
+                    content,
+                    prev_content,
+                } => (
+                    to_value(content).unwrap_or_default(),
+                    prev_content
+                        .as_ref()
+                        .and_then(|p| to_value(p).ok())
+                        .unwrap_or_default(),
+                ),
+                _ => (Value::Null, Value::Null),
+            }
+        };
+    }
+    let set = |what: &str, to: Option<&str>| match to.filter(|t| !t.is_empty()) {
+        Some(t) => format!("{sender} changed the {what} to {t}"),
+        None => format!("{sender} removed the {what}"),
+    };
     match o {
         S::RoomCreate(_) => format!("{sender} created the room"),
         S::RoomName(c) => set("room name", json!(c).0["name"].as_str()),
@@ -96,31 +162,55 @@ fn state_text(sender: &str, o: &matrix_sdk_ui::timeline::AnyOtherStateEventConte
         S::RoomCanonicalAlias(c) => set("room address", json!(c).0["alias"].as_str()),
         S::RoomAvatar(_) => format!("{sender} changed the room avatar"),
         S::RoomEncryption(_) => format!("{sender} enabled encryption"),
-        S::RoomJoinRules(c) => format!("{sender} {}", match json!(c).0["join_rule"].as_str() {
-            Some("public") => "made the room public",
-            Some("invite") => "made the room invite-only",
-            Some("knock" | "knock_restricted") => "made the room one to ask to join",
-            Some("restricted") => "let members of a space join the room",
-            _ => "changed who can join",
-        }),
-        S::RoomHistoryVisibility(c) => format!("{sender} {}", match json!(c).0["history_visibility"].as_str() {
-            Some("world_readable") => "made the history readable by anyone",
-            Some("shared") => "made the history visible to all members",
-            Some("invited") => "made the history visible to members from when they were invited",
-            Some("joined") => "made the history visible to members from when they joined",
-            _ => "changed history visibility",
-        }),
+        S::RoomJoinRules(c) => format!(
+            "{sender} {}",
+            match json!(c).0["join_rule"].as_str() {
+                Some("public") => "made the room public",
+                Some("invite") => "made the room invite-only",
+                Some("knock" | "knock_restricted") => "made the room one to ask to join",
+                Some("restricted") => "let members of a space join the room",
+                _ => "changed who can join",
+            }
+        ),
+        S::RoomHistoryVisibility(c) => format!(
+            "{sender} {}",
+            match json!(c).0["history_visibility"].as_str() {
+                Some("world_readable") => "made the history readable by anyone",
+                Some("shared") => "made the history visible to all members",
+                Some("invited") =>
+                    "made the history visible to members from when they were invited",
+                Some("joined") => "made the history visible to members from when they joined",
+                _ => "changed history visibility",
+            }
+        ),
         S::RoomPowerLevels(c) => {
             let (new, old) = json!(c);
-            let level = |v: &Value, u: &str| v["users"][u].as_i64().or(v["users_default"].as_i64()).unwrap_or(0);
-            let users: std::collections::BTreeSet<&String> = [&new, &old].into_iter().filter_map(|v| v["users"].as_object()).flat_map(|m| m.keys()).collect();
-            let made: Vec<String> = users.into_iter().filter(|u| level(&new, u) != level(&old, u)).map(|u| match level(&new, u) {
-                100 => format!("made {} an Admin", name(u)),
-                50 => format!("made {} a Moderator", name(u)),
-                0 => format!("made {} a regular user", name(u)),
-                n => format!("set {}'s power level to {n}", name(u)),
-            }).collect();
-            if made.is_empty() { format!("{sender} changed the room's permissions") } else { format!("{sender} {}", made.join(", ")) }
+            let level = |v: &Value, u: &str| {
+                v["users"][u]
+                    .as_i64()
+                    .or(v["users_default"].as_i64())
+                    .unwrap_or(0)
+            };
+            let users: std::collections::BTreeSet<&String> = [&new, &old]
+                .into_iter()
+                .filter_map(|v| v["users"].as_object())
+                .flat_map(|m| m.keys())
+                .collect();
+            let made: Vec<String> = users
+                .into_iter()
+                .filter(|u| level(&new, u) != level(&old, u))
+                .map(|u| match level(&new, u) {
+                    100 => format!("made {} an Admin", name(u)),
+                    50 => format!("made {} a Moderator", name(u)),
+                    0 => format!("made {} a regular user", name(u)),
+                    n => format!("set {}'s power level to {n}", name(u)),
+                })
+                .collect();
+            if made.is_empty() {
+                format!("{sender} changed the room's permissions")
+            } else {
+                format!("{sender} {}", made.join(", "))
+            }
         }
         S::RoomPinnedEvents(_) => format!("{sender} changed pinned messages"),
         S::RoomTombstone(_) => format!("{sender} upgraded the room"),
@@ -130,107 +220,290 @@ fn state_text(sender: &str, o: &matrix_sdk_ui::timeline::AnyOtherStateEventConte
 
 #[test]
 fn power_levels_in_words() {
-    use matrix_sdk::ruma::events::{StateEventContentChange as Ch, room::power_levels::RoomPowerLevelsEventContent as P};
+    use matrix_sdk::ruma::events::{
+        StateEventContentChange as Ch, room::power_levels::RoomPowerLevelsEventContent as P,
+    };
     let content = |j: serde_json::Value| serde_json::from_value::<P>(j).unwrap();
-    let c = Ch::Original { content: content(serde_json::json!({"users": {"@a:x": 100, "@b:x": 100, "@c:x": 7}})), prev_content: Some(serde_json::from_value(serde_json::json!({"users": {"@b:x": 100, "@d:x": 50}})).unwrap()) };
-    let said = state_text("M", &matrix_sdk_ui::timeline::AnyOtherStateEventContentChange::RoomPowerLevels(c), &|u| u[1..2].to_uppercase());
-    assert_eq!(said, "M made A an Admin, set C's power level to 7, made D a regular user");
+    let c = Ch::Original {
+        content: content(serde_json::json!({"users": {"@a:x": 100, "@b:x": 100, "@c:x": 7}})),
+        prev_content: Some(
+            serde_json::from_value(serde_json::json!({"users": {"@b:x": 100, "@d:x": 50}}))
+                .unwrap(),
+        ),
+    };
+    let said = state_text(
+        "M",
+        &matrix_sdk_ui::timeline::AnyOtherStateEventContentChange::RoomPowerLevels(c),
+        &|u| u[1..2].to_uppercase(),
+    );
+    assert_eq!(
+        said,
+        "M made A an Admin, set C's power level to 7, made D a regular user"
+    );
 }
 
 impl Sdk {
-    pub(crate) async fn start(client: Client, dir: std::path::PathBuf, avatar_tx: UnboundedSender<(String, Arc<Image>)>, ui: UiSender) -> anyhow_lite::Result<Sdk> {
+    pub(crate) async fn start(
+        client: Client,
+        dir: std::path::PathBuf,
+        avatar_tx: UnboundedSender<(String, Arc<Image>)>,
+        ui: UiSender,
+    ) -> anyhow_lite::Result<Sdk> {
         let sas: Flow = Default::default();
         // Attachments on their way up say how far they are (`Item::upload`).
         client.send_queue().enable_upload_progress(true);
         // Our own device's cross-signing state feeds the verify modal.
         let mut vs = client.encryption().verification_state();
         let (ui2, me) = (ui.clone(), client.user_id().map(|u| u.to_owned()));
-        tokio::spawn(async move { loop {
-            let v = match vs.get() { VerificationState::Unknown => None, VerificationState::Verified => Some(true), VerificationState::Unverified => Some(false) };
-            if std::env::var_os("MASER_TRACE").is_some() { eprintln!("verified: t {:.3} {v:?}", t()); }
-            // One modal for every account: it stays with an unverified one until that is dealt with.
-            let me = me.clone();
-            ui2.send(move |m| {
-                // Each account's own state: the modal moves on to the next one left unverified.
-                if let Some(u) = &me { if v == Some(false) { m.unverified.insert(u.clone()); } else { m.unverified.remove(u); } }
-                if v == Some(false) { m.verified = v; m.verify_as = me; } else if m.verify_as.is_none() || m.verify_as == me { m.verified = v; }
-            });
-            if vs.next().await.is_none() { break; }
-        } });
+        tokio::spawn(async move {
+            loop {
+                let v = match vs.get() {
+                    VerificationState::Unknown => None,
+                    VerificationState::Verified => Some(true),
+                    VerificationState::Unverified => Some(false),
+                };
+                if std::env::var_os("MASER_TRACE").is_some() {
+                    eprintln!("verified: t {:.3} {v:?}", t());
+                }
+                // One modal for every account: it stays with an unverified one until that is dealt with.
+                let me = me.clone();
+                ui2.send(move |m| {
+                    // Each account's own state: the modal moves on to the next one left unverified.
+                    if let Some(u) = &me {
+                        if v == Some(false) {
+                            m.unverified.insert(u.clone());
+                        } else {
+                            m.unverified.remove(u);
+                        }
+                    }
+                    if v == Some(false) {
+                        m.verified = v;
+                        m.verify_as = me;
+                    } else if m.verify_as.is_none() || m.verify_as == me {
+                        m.verified = v;
+                    }
+                });
+                if vs.next().await.is_none() {
+                    break;
+                }
+            }
+        });
         if std::env::var_os("MASER_TRACE").is_some() {
             let (c, mut bs) = (client.clone(), client.encryption().backups().state_stream());
             tokio::spawn(async move {
-                eprintln!("backup: t {:.3} {:?} recovery {:?}", t(), c.encryption().backups().state(), c.encryption().recovery().state());
-                while let Some(s) = bs.next().await { eprintln!("backup: t {:.3} {s:?}", t()); }
+                eprintln!(
+                    "backup: t {:.3} {:?} recovery {:?}",
+                    t(),
+                    c.encryption().backups().state(),
+                    c.encryption().recovery().state()
+                );
+                while let Some(s) = bs.next().await {
+                    eprintln!("backup: t {:.3} {s:?}", t());
+                }
             });
             let c = client.clone();
-            tokio::spawn(async move { let mut reports = c.event_cache().subscribe_to_decryption_reports(); while let Some(r) = reports.next().await { eprintln!("redecrypt: t {:.3} {r:?}", t()); } });
+            tokio::spawn(async move {
+                let mut reports = c.event_cache().subscribe_to_decryption_reports();
+                while let Some(r) = reports.next().await {
+                    eprintln!("redecrypt: t {:.3} {r:?}", t());
+                }
+            });
         }
         // Another of our devices asks to verify us: accept and run the flow in the modal.
         let (ui2, sas2) = (ui.clone(), sas.clone());
-        client.add_event_handler(move |ev: ToDeviceKeyVerificationRequestEvent, client: Client| { let (ui, sas) = (ui2.clone(), sas2.clone()); async move {
-            if std::env::var_os("MASER_TRACE").is_some() { eprintln!("verify: t {:.3} request from {} {}", t(), ev.sender, ev.content.from_device); }
-            // Off the handler: looking the request up takes the crypto lock the sync loop holds while dispatching.
-            tokio::spawn(async move {
-                if let Some(req) = client.encryption().get_verification_request(&ev.sender, &ev.content.transaction_id).await && req.is_self_verification() {
-                    ui.send(|m| m.verify = Verify::Busy("Verifying from your other device…".into()));
-                    match req.accept().await { Ok(()) => verify_flow(req, ui, sas).await, Err(e) => ui.send(move |m| m.verify = Verify::Failed(e.to_string())) }
+        client.add_event_handler(
+            move |ev: ToDeviceKeyVerificationRequestEvent, client: Client| {
+                let (ui, sas) = (ui2.clone(), sas2.clone());
+                async move {
+                    if std::env::var_os("MASER_TRACE").is_some() {
+                        eprintln!(
+                            "verify: t {:.3} request from {} {}",
+                            t(),
+                            ev.sender,
+                            ev.content.from_device
+                        );
+                    }
+                    // Off the handler: looking the request up takes the crypto lock the sync loop holds while dispatching.
+                    tokio::spawn(async move {
+                        if let Some(req) = client
+                            .encryption()
+                            .get_verification_request(&ev.sender, &ev.content.transaction_id)
+                            .await
+                            && req.is_self_verification()
+                        {
+                            ui.send(|m| {
+                                m.verify = Verify::Busy("Verifying from your other device…".into())
+                            });
+                            match req.accept().await {
+                                Ok(()) => verify_flow(req, ui, sas).await,
+                                Err(e) => {
+                                    ui.send(move |m| m.verify = Verify::Failed(e.to_string()))
+                                }
+                            }
+                        }
+                    });
                 }
-            });
-        } });
+            },
+        );
         // Someone joined, left or was invited: the open room's member list (if it is loaded) is read again.
         // ponytail: a reload per member event; coalesce if a room with mass joins makes it churn.
         let ui2 = ui.clone();
-        client.add_event_handler(move |_: matrix_sdk::ruma::events::room::member::SyncRoomMemberEvent, room: Room| { let ui = ui2.clone(); async move {
-            let id = room.room_id().to_owned();
-            ui.send(move |m| if m.selected.as_ref() == Some(&id) && !m.members.is_empty() { m.send(Cmd::Members(id)); });
-        }});
+        client.add_event_handler(
+            move |_: matrix_sdk::ruma::events::room::member::SyncRoomMemberEvent, room: Room| {
+                let ui = ui2.clone();
+                async move {
+                    let id = room.room_id().to_owned();
+                    ui.send(move |m| {
+                        if m.selected.as_ref() == Some(&id) && !m.members.is_empty() {
+                            m.send(Cmd::Members(id));
+                        }
+                    });
+                }
+            },
+        );
         // Someone starts a call (MSC4075): offered as a toast while the notification lasts.
         let ui2 = ui.clone();
         // (Every message-like event is looked at, and read raw: the event travels under its unstable
         // name, which the typed enum here does not decode.)
-        client.add_event_handler(move |ev: matrix_sdk::ruma::events::AnySyncMessageLikeEvent, raw: matrix_sdk::event_handler::RawEvent, room: Room| { let ui = ui2.clone(); async move {
-            if !ev.event_type().to_string().ends_with("rtc.notification") || ev.sender() == room.own_user_id() { return }
-            let Ok(c) = serde_json::from_str::<serde_json::Value>(raw.get()) else { return };
-            let c = &c["content"];
-            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
-            // (Two minutes is the longest a receiver honours; the server's stamp, should the sender's clock be off.)
-            let server_ts = u64::from(ev.origin_server_ts().0);
-            let until = c["sender_ts"].as_u64().unwrap_or(server_ts).min(server_ts) + c["lifetime"].as_u64().unwrap_or(30_000).min(120_000);
-            if std::env::var_os("MASER_TRACE").is_some() { eprintln!("ring: t {:.3} from {} for {} ms", t(), ev.sender(), until.saturating_sub(now)); }
-            if now >= until { return }
-            let who = room.get_member_no_sync(ev.sender()).await.ok().flatten().map_or_else(|| ev.sender().localpart().to_owned(), |m| m.name().to_owned());
-            let ring = Ring { room: room.room_id().to_owned(), event: ev.event_id().to_string(), who, ring: c["notification_type"] == "ring", until, seen: false };
-            ui.send(move |m| if !m.rings.iter().any(|r| r.event == ring.event) { m.rings.push(ring); });
-        } });
-        let sync = Arc::new(SyncService::builder(client.clone()).build().await.map_err(|e| e.to_string())?);
+        client.add_event_handler(
+            move |ev: matrix_sdk::ruma::events::AnySyncMessageLikeEvent,
+                  raw: matrix_sdk::event_handler::RawEvent,
+                  room: Room| {
+                let ui = ui2.clone();
+                async move {
+                    if !ev.event_type().to_string().ends_with("rtc.notification")
+                        || ev.sender() == room.own_user_id()
+                    {
+                        return;
+                    }
+                    let Ok(c) = serde_json::from_str::<serde_json::Value>(raw.get()) else {
+                        return;
+                    };
+                    let c = &c["content"];
+                    let now = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map_or(0, |d| d.as_millis() as u64);
+                    // (Two minutes is the longest a receiver honours; the server's stamp, should the sender's clock be off.)
+                    let server_ts = u64::from(ev.origin_server_ts().0);
+                    let until = c["sender_ts"].as_u64().unwrap_or(server_ts).min(server_ts)
+                        + c["lifetime"].as_u64().unwrap_or(30_000).min(120_000);
+                    if std::env::var_os("MASER_TRACE").is_some() {
+                        eprintln!(
+                            "ring: t {:.3} from {} for {} ms",
+                            t(),
+                            ev.sender(),
+                            until.saturating_sub(now)
+                        );
+                    }
+                    if now >= until {
+                        return;
+                    }
+                    let who = room
+                        .get_member_no_sync(ev.sender())
+                        .await
+                        .ok()
+                        .flatten()
+                        .map_or_else(
+                            || ev.sender().localpart().to_owned(),
+                            |m| m.name().to_owned(),
+                        );
+                    let ring = Ring {
+                        room: room.room_id().to_owned(),
+                        event: ev.event_id().to_string(),
+                        who,
+                        ring: c["notification_type"] == "ring",
+                        until,
+                        seen: false,
+                    };
+                    ui.send(move |m| {
+                        if !m.rings.iter().any(|r| r.event == ring.event) {
+                            m.rings.push(ring);
+                        }
+                    });
+                }
+            },
+        );
+        let sync = Arc::new(
+            SyncService::builder(client.clone())
+                .build()
+                .await
+                .map_err(|e| e.to_string())?,
+        );
         sync.start().await;
         // A sync that fails (the network gone, the laptop asleep) stops for good unless started again: so it is,
         // every few seconds until it runs. Each change of state is logged.
-        tokio::spawn({ let (sync, who) = (sync.clone(), client.user_id().map(|u| u.to_string()).unwrap_or_default()); async move {
-            use matrix_sdk_ui::sync_service::State;
-            let mut states = sync.state();
-            let mut state = states.get();
-            loop {
-                crate::note(&format!("sync {who}: {state:?}"));
-                // (Stopped by us, on logging out or switching the account off: Idle or Terminated, left alone.)
-                while matches!(state, State::Error(_)) {
-                    tokio::time::sleep(Duration::from_secs(5)).await;
-                    sync.start().await;
-                    state = states.get();
-                    if matches!(state, State::Error(_)) { let _ = states.next().await; state = states.get(); }
+        tokio::spawn({
+            let (sync, who) = (
+                sync.clone(),
+                client.user_id().map(|u| u.to_string()).unwrap_or_default(),
+            );
+            async move {
+                use matrix_sdk_ui::sync_service::State;
+                let mut states = sync.state();
+                let mut state = states.get();
+                loop {
+                    crate::note(&format!("sync {who}: {state:?}"));
+                    // (Stopped by us, on logging out or switching the account off: Idle or Terminated, left alone.)
+                    while matches!(state, State::Error(_)) {
+                        tokio::time::sleep(Duration::from_secs(5)).await;
+                        sync.start().await;
+                        state = states.get();
+                        if matches!(state, State::Error(_)) {
+                            let _ = states.next().await;
+                            state = states.get();
+                        }
+                    }
+                    let Some(next) = states.next().await else {
+                        return;
+                    };
+                    state = next;
                 }
-                let Some(next) = states.next().await else { return };
-                state = next;
             }
-        } });
-        Ok(Sdk { client, sync, timelines: HashMap::new(), live: None, dir, fetched: HashSet::new(), profiled: HashSet::new(), replies_fetched: HashSet::new(), avatar_tx, ui, sas, call: None, typing: None, thread: None, thread_of: None, in_thread: false, thread_rows: Default::default(), listed: HashMap::new(), reacted: Default::default(), senders: HashMap::new() })
+        });
+        Ok(Sdk {
+            client,
+            sync,
+            timelines: HashMap::new(),
+            live: None,
+            dir,
+            fetched: HashSet::new(),
+            profiled: HashSet::new(),
+            replies_fetched: HashSet::new(),
+            avatar_tx,
+            ui,
+            sas,
+            call: None,
+            typing: None,
+            thread: None,
+            thread_of: None,
+            in_thread: false,
+            thread_rows: Default::default(),
+            listed: HashMap::new(),
+            reacted: Default::default(),
+            senders: HashMap::new(),
+        })
     }
 
     /// Fetch + decode an avatar thumbnail once; the UI gets it through `avatar_tx`.
     /// Fetch + decode media once, downscaled to fit `max` (0 = as is); the UI gets it through `avatar_tx`.
-    pub(crate) fn fetch_media(&mut self, key: String, source: MediaSource, format: MediaFormat, max: (u32, u32)) {
-        if self.fetched.insert(key.clone()) { fetch_image(self.client.media(), self.ui.clone(), self.avatar_tx.clone(), key, source, format, max); }
+    pub(crate) fn fetch_media(
+        &mut self,
+        key: String,
+        source: MediaSource,
+        format: MediaFormat,
+        max: (u32, u32),
+    ) {
+        if self.fetched.insert(key.clone()) {
+            fetch_image(
+                self.client.media(),
+                self.ui.clone(),
+                self.avatar_tx.clone(),
+                key,
+                source,
+                format,
+                max,
+            );
+        }
     }
 
     pub(crate) fn fetch_avatar(&mut self, uri: Option<&OwnedMxcUri>) {
@@ -238,22 +511,49 @@ impl Sdk {
         if !self.fetched.insert(uri.to_string()) {
             return;
         }
-        fetch_avatar(self.client.media(), uri.clone(), self.avatar_tx.clone(), false);
+        fetch_avatar(
+            self.client.media(),
+            uri.clone(),
+            self.avatar_tx.clone(),
+            false,
+        );
     }
 
     /// A custom emoji's image, once (keyed `e:<uri>`): the server's thumbnail (which also turns
     /// formats we cannot decode into one we can), else the image itself.
     pub(crate) fn fetch_emote(&mut self, uri: OwnedMxcUri) {
         let key = format!("e:{uri}");
-        if !self.fetched.insert(key.clone()) { return; }
+        if !self.fetched.insert(key.clone()) {
+            return;
+        }
         let (media, tx) = (self.client.media(), self.avatar_tx.clone());
         tokio::spawn(async move {
-            for format in [MediaFormat::Thumbnail(MediaThumbnailSettings::with_method(Method::Scale, 96u32.into(), 96u32.into())), MediaFormat::File] {
-                let req = MediaRequestParameters { source: MediaSource::Plain(uri.clone()), format };
-                if let Ok(bytes) = media.get_media_content(&req, true).await && let Ok(mut img) = image::load_from_memory(&bytes) {
-                    if img.width() > 96 || img.height() > 96 { img = img.thumbnail(96, 96); }
+            for format in [
+                MediaFormat::Thumbnail(MediaThumbnailSettings::with_method(
+                    Method::Scale,
+                    96u32.into(),
+                    96u32.into(),
+                )),
+                MediaFormat::File,
+            ] {
+                let req = MediaRequestParameters {
+                    source: MediaSource::Plain(uri.clone()),
+                    format,
+                };
+                if let Ok(bytes) = media.get_media_content(&req, true).await
+                    && let Ok(mut img) = image::load_from_memory(&bytes)
+                {
+                    if img.width() > 96 || img.height() > 96 {
+                        img = img.thumbnail(96, 96);
+                    }
                     let rgba = img.to_rgba8();
-                    let _ = tx.send((key, Arc::new(Image::from_rgba_unmultiplied([rgba.width() as usize, rgba.height() as usize], &rgba))));
+                    let _ = tx.send((
+                        key,
+                        Arc::new(Image::from_rgba_unmultiplied(
+                            [rgba.width() as usize, rgba.height() as usize],
+                            &rgba,
+                        )),
+                    ));
                     return;
                 }
             }
@@ -263,29 +563,58 @@ impl Sdk {
 
 /// An avatar thumbnail to the UI through `tx`: cropped round or, for a space (`square`, keyed
 /// `sq:<uri>`), to a square with rounded corners.
-pub(crate) fn fetch_avatar(media: matrix_sdk::Media, uri: OwnedMxcUri, tx: UnboundedSender<(String, Arc<Image>)>, square: bool) {
+pub(crate) fn fetch_avatar(
+    media: matrix_sdk::Media,
+    uri: OwnedMxcUri,
+    tx: UnboundedSender<(String, Arc<Image>)>,
+    square: bool,
+) {
     {
         tokio::spawn(async move {
             let req = MediaRequestParameters {
                 source: MediaSource::Plain(uri.clone()),
-                format: MediaFormat::Thumbnail(MediaThumbnailSettings::with_method(Method::Crop, 80u32.into(), 80u32.into())),
+                format: MediaFormat::Thumbnail(MediaThumbnailSettings::with_method(
+                    Method::Crop,
+                    80u32.into(),
+                    80u32.into(),
+                )),
             };
-            let Ok(bytes) = media.get_media_content(&req, true).await else { return };
-            let Ok(decoded) = image::load_from_memory(&bytes) else { return };
+            let Ok(bytes) = media.get_media_content(&req, true).await else {
+                return;
+            };
+            let Ok(decoded) = image::load_from_memory(&bytes) else {
+                return;
+            };
             // Cover, don't squash: centre-crop to a square (servers don't always honour `crop`).
             let s = decoded.width().min(decoded.height());
-            let mut rgba = decoded.crop_imm((decoded.width() - s) / 2, (decoded.height() - s) / 2, s, s).to_rgba8();
+            let mut rgba = decoded
+                .crop_imm((decoded.width() - s) / 2, (decoded.height() - s) / 2, s, s)
+                .to_rgba8();
             // Round it here: the layout engine doesn't clip images to border-radius.
             let (w, h) = (rgba.width() as f32, rgba.height() as f32);
             // (A circle is the square whose corners are rounded all the way.)
             let (cx, cy) = (w / 2.0, h / 2.0);
             let q = w.min(h) / if square { 4.0 } else { 2.0 };
             for (x, y, p) in rgba.enumerate_pixels_mut() {
-                let (dx, dy) = (((x as f32 + 0.5 - cx).abs() - (cx - q)).max(0.0), ((y as f32 + 0.5 - cy).abs() - (cy - q)).max(0.0));
-                p.0[3] = (p.0[3] as f32 * (q - (dx * dx + dy * dy).sqrt() + 0.5).clamp(0.0, 1.0)) as u8;
+                let (dx, dy) = (
+                    ((x as f32 + 0.5 - cx).abs() - (cx - q)).max(0.0),
+                    ((y as f32 + 0.5 - cy).abs() - (cy - q)).max(0.0),
+                );
+                p.0[3] =
+                    (p.0[3] as f32 * (q - (dx * dx + dy * dy).sqrt() + 0.5).clamp(0.0, 1.0)) as u8;
             }
-            let img = Image::from_rgba_unmultiplied([rgba.width() as usize, rgba.height() as usize], &rgba);
-            let _ = tx.send((if square { format!("sq:{uri}") } else { uri.to_string() }, Arc::new(img)));
+            let img = Image::from_rgba_unmultiplied(
+                [rgba.width() as usize, rgba.height() as usize],
+                &rgba,
+            );
+            let _ = tx.send((
+                if square {
+                    format!("sq:{uri}")
+                } else {
+                    uri.to_string()
+                },
+                Arc::new(img),
+            ));
         });
     }
 }
@@ -293,36 +622,98 @@ pub(crate) fn fetch_avatar(media: matrix_sdk::Media, uri: OwnedMxcUri, tx: Unbou
 /// The MSC2545 image packs usable as emoji in `room`: the user's own, the room's, and those of the rooms they have enabled everywhere.
 pub(crate) async fn emotes(client: &Client, room: &matrix_sdk::ruma::RoomId) -> Packs {
     let json = |raw: &str| serde_json::from_str::<serde_json::Value>(raw).ok();
-    let account = async |ty: &str| client.account().account_data_raw(ty.into()).await.ok().flatten().and_then(|r| json(r.json().get()));
+    let account = async |ty: &str| {
+        client
+            .account()
+            .account_data_raw(ty.into())
+            .await
+            .ok()
+            .flatten()
+            .and_then(|r| json(r.json().get()))
+    };
     // A room's packs (one per state key), or the one named.
     let of = async |id: &matrix_sdk::ruma::RoomId, key: Option<&str>| -> Packs {
-        let Some(r) = client.get_room(id) else { return vec![] };
+        let Some(r) = client.get_room(id) else {
+            return vec![];
+        };
         let ty = matrix_sdk::ruma::events::StateEventType::from("im.ponies.room_emotes");
-        let events = match key { Some(k) => r.get_state_event(ty, k).await.ok().flatten().into_iter().collect(), None => r.get_state_events(ty).await.unwrap_or_default() };
-        events.iter().filter_map(|e| json(match e { matrix_sdk::deserialized_responses::RawAnySyncOrStrippedState::Sync(e) => e.json().get(), matrix_sdk::deserialized_responses::RawAnySyncOrStrippedState::Stripped(e) => e.json().get() }))
-            .filter_map(|e| emote_pack(e["state_key"].as_str().filter(|k| !k.is_empty()).unwrap_or(r.name().as_deref().unwrap_or("Room emoji")), &e["content"])).collect()
+        let events = match key {
+            Some(k) => r
+                .get_state_event(ty, k)
+                .await
+                .ok()
+                .flatten()
+                .into_iter()
+                .collect(),
+            None => r.get_state_events(ty).await.unwrap_or_default(),
+        };
+        events
+            .iter()
+            .filter_map(|e| {
+                json(match e {
+                    matrix_sdk::deserialized_responses::RawAnySyncOrStrippedState::Sync(e) => {
+                        e.json().get()
+                    }
+                    matrix_sdk::deserialized_responses::RawAnySyncOrStrippedState::Stripped(e) => {
+                        e.json().get()
+                    }
+                })
+            })
+            .filter_map(|e| {
+                emote_pack(
+                    e["state_key"]
+                        .as_str()
+                        .filter(|k| !k.is_empty())
+                        .unwrap_or(r.name().as_deref().unwrap_or("Room emoji")),
+                    &e["content"],
+                )
+            })
+            .collect()
     };
-    let mut packs: Packs = account("im.ponies.user_emotes").await.and_then(|c| emote_pack("My emoji", &c)).into_iter().collect();
+    let mut packs: Packs = account("im.ponies.user_emotes")
+        .await
+        .and_then(|c| emote_pack("My emoji", &c))
+        .into_iter()
+        .collect();
     packs.extend(of(room, None).await);
-    if let Some(rooms) = account("im.ponies.emote_rooms").await && let Some(rooms) = rooms["rooms"].as_object() {
+    if let Some(rooms) = account("im.ponies.emote_rooms").await
+        && let Some(rooms) = rooms["rooms"].as_object()
+    {
         for (id, keys) in rooms {
-            let Ok(id) = <&matrix_sdk::ruma::RoomId>::try_from(id.as_str()) else { continue };
-            if id == room { continue; }
-            for key in keys.as_object().into_iter().flat_map(|k| k.keys()) { packs.extend(of(id, Some(key)).await); }
+            let Ok(id) = <&matrix_sdk::ruma::RoomId>::try_from(id.as_str()) else {
+                continue;
+            };
+            if id == room {
+                continue;
+            }
+            for key in keys.as_object().into_iter().flat_map(|k| k.keys()) {
+                packs.extend(of(id, Some(key)).await);
+            }
         }
     }
     packs
 }
 
 impl Sdk {
-
     pub(crate) async fn timeline(&mut self, id: &OwnedRoomId) -> Option<Arc<Timeline>> {
-        if self.in_thread && let Some((_, _, t)) = &self.thread { return Some(t.clone()); }
+        if self.in_thread
+            && let Some((_, _, t)) = &self.thread
+        {
+            return Some(t.clone());
+        }
         if let Some(t) = self.timelines.get(id) {
             return Some(t.clone());
         }
         let room: Room = self.client.get_room(id)?;
-        let t = Arc::new(room.timeline_builder().with_focus(TimelineFocus::Live { hide_threaded_events: true }).build().await.ok()?);
+        let t = Arc::new(
+            room.timeline_builder()
+                .with_focus(TimelineFocus::Live {
+                    hide_threaded_events: true,
+                })
+                .build()
+                .await
+                .ok()?,
+        );
         // What is already held (at least the event the room list previews) shows at once; the view asks for history.
         self.timelines.insert(id.clone(), t.clone());
         Some(t)
@@ -337,64 +728,134 @@ impl Sdk {
                 && Some(&*u) != self.client.user_id() && !self.senders.contains_key(&(r.room_id().to_owned(), u.clone()))
                 // (Someone the store does not have yet is asked after again.)
                 && let Ok(Some(m)) = r.get_member_no_sync(&u).await
-            { self.senders.insert((r.room_id().to_owned(), u), m.display_name().map(str::to_owned)); }
+            {
+                self.senders.insert(
+                    (r.room_id().to_owned(), u),
+                    m.display_name().map(str::to_owned),
+                );
+            }
         }
     }
 
     pub(crate) fn rooms(&mut self) -> Vec<RoomSummary> {
         let me = self.client.user_id().map(|u| u.to_owned());
-        let all = self.client.joined_rooms().into_iter().map(|r| (r, false)).chain(self.client.invited_rooms().into_iter().map(|r| (r, true)));
+        let all = self
+            .client
+            .joined_rooms()
+            .into_iter()
+            .map(|r| (r, false))
+            .chain(self.client.invited_rooms().into_iter().map(|r| (r, true)));
         // A room upgraded to one we are in is history: its successor is the room.
-        let replaced = |r: &Room| r.successor_room().is_some_and(|s| self.client.get_room(&s.room_id).is_some_and(|n| n.state() == matrix_sdk::RoomState::Joined));
-        let rooms: Vec<RoomSummary> = all.filter(|(r, _)| !r.is_space() && !replaced(r)).map(|(r, invite)| {
-            let latest = matrix_sdk::BaseRoom::latest_event(&r); // the sync one, not Room::latest_event().await
-            // What it says now: an edit's content is its replacement (the outer body is a "* " fallback).
-            let content = |ev: &matrix_sdk::deserialized_responses::TimelineEvent| ev.raw().get_field::<serde_json::Value>("content").ok().flatten().map(|c| c.get("m.new_content").cloned().unwrap_or(c));
-            let preview = match &latest {
-                LatestEventValue::Remote(ev) => content(ev)
-                    // A reaction is "who reacted with what" (`threads` adds what to); anything else "who: its body".
-                    .and_then(|c| match c.get("m.relates_to").and_then(|r| r.get("key")?.as_str()) {
-                        Some(key) => Some((" reacted ", if key.starts_with("mxc://") { "with a custom emoji".to_owned() } else { key.to_owned() })),
-                        None => c.get("body")?.as_str().map(|s| (": ", clip(s, 80).to_owned())),
-                    })
-                    // The author by display name (`name_senders` has looked it up), else by username.
-                    .map(|(sep, body)| match ev.raw().get_field::<OwnedUserId>("sender").ok().flatten() {
-                        Some(u) => format!("{}{sep}{body}", if Some(&*u) == me.as_deref() { "You" } else { self.senders.get(&(r.room_id().to_owned(), u.clone())).and_then(|n| n.as_deref()).unwrap_or(u.localpart()) }),
-                        None => body,
-                    }),
-                _ => None,
-            };
-            let rich = match &latest {
-                LatestEventValue::Remote(ev) => content(ev)
-                    .filter(|c| c.get("format").and_then(|f| f.as_str()) == Some("org.matrix.custom.html"))
-                    .and_then(|c| Some(c.get("formatted_body")?.as_str()?.to_owned()))
-                    .zip(preview.as_ref().and_then(|p| p.split_once(": ")).map(|(who, _)| format!("{who}: ")))
-                    .map(|(html, lead)| (lead, html)),
-                _ => None,
-            };
-            let ts: u64 = latest.timestamp().map(|t| t.0.into()).unwrap_or(0);
-            RoomSummary {
-                id: r.room_id().to_owned(),
-                name: r.cached_display_name().map(|n| n.to_string()).unwrap_or_else(|| r.room_id().to_string()),
-                avatar: r.avatar_url(),
-                alias: r.canonical_alias().map(|a| a.to_string()),
-                dm: r.direct_targets().iter().next().map(|u| u.to_string()),
-                unread: r.num_unread_messages(),
-                preview,
-                rich,
-                at: ts,
-                encrypted: r.encryption_state().is_encrypted(),
-                section: if invite { Section::Invite } else if r.is_favourite() { Section::Fav } else if r.is_low_priority() { Section::Low } else if r.direct_targets_length() > 0 { Section::Dm } else { Section::Room },
-                notifs: r.num_unread_notifications(),
-                mentions: r.num_unread_mentions(),
-                marked: r.is_marked_unread(),
-                who: me.clone().into_iter().collect(),
-                threads: vec![],
-                call: r.has_active_room_call(),
-                members: r.joined_members_count(),
-                ts: ts.max(r.recency_stamp().map(u64::from).unwrap_or(0)),
-            }
-        }).collect();
+        let replaced = |r: &Room| {
+            r.successor_room().is_some_and(|s| {
+                self.client
+                    .get_room(&s.room_id)
+                    .is_some_and(|n| n.state() == matrix_sdk::RoomState::Joined)
+            })
+        };
+        let rooms: Vec<RoomSummary> = all
+            .filter(|(r, _)| !r.is_space() && !replaced(r))
+            .map(|(r, invite)| {
+                let latest = matrix_sdk::BaseRoom::latest_event(&r); // the sync one, not Room::latest_event().await
+                // What it says now: an edit's content is its replacement (the outer body is a "* " fallback).
+                let content = |ev: &matrix_sdk::deserialized_responses::TimelineEvent| {
+                    ev.raw()
+                        .get_field::<serde_json::Value>("content")
+                        .ok()
+                        .flatten()
+                        .map(|c| c.get("m.new_content").cloned().unwrap_or(c))
+                };
+                let preview = match &latest {
+                    LatestEventValue::Remote(ev) => content(ev)
+                        // A reaction is "who reacted with what" (`threads` adds what to); anything else "who: its body".
+                        .and_then(|c| {
+                            match c.get("m.relates_to").and_then(|r| r.get("key")?.as_str()) {
+                                Some(key) => Some((
+                                    " reacted ",
+                                    if key.starts_with("mxc://") {
+                                        "with a custom emoji".to_owned()
+                                    } else {
+                                        key.to_owned()
+                                    },
+                                )),
+                                None => c
+                                    .get("body")?
+                                    .as_str()
+                                    .map(|s| (": ", clip(s, 80).to_owned())),
+                            }
+                        })
+                        // The author by display name (`name_senders` has looked it up), else by username.
+                        .map(|(sep, body)| {
+                            match ev.raw().get_field::<OwnedUserId>("sender").ok().flatten() {
+                                Some(u) => format!(
+                                    "{}{sep}{body}",
+                                    if Some(&*u) == me.as_deref() {
+                                        "You"
+                                    } else {
+                                        self.senders
+                                            .get(&(r.room_id().to_owned(), u.clone()))
+                                            .and_then(|n| n.as_deref())
+                                            .unwrap_or(u.localpart())
+                                    }
+                                ),
+                                None => body,
+                            }
+                        }),
+                    _ => None,
+                };
+                let rich = match &latest {
+                    LatestEventValue::Remote(ev) => content(ev)
+                        .filter(|c| {
+                            c.get("format").and_then(|f| f.as_str())
+                                == Some("org.matrix.custom.html")
+                        })
+                        .and_then(|c| Some(c.get("formatted_body")?.as_str()?.to_owned()))
+                        .zip(
+                            preview
+                                .as_ref()
+                                .and_then(|p| p.split_once(": "))
+                                .map(|(who, _)| format!("{who}: ")),
+                        )
+                        .map(|(html, lead)| (lead, html)),
+                    _ => None,
+                };
+                let ts: u64 = latest.timestamp().map(|t| t.0.into()).unwrap_or(0);
+                RoomSummary {
+                    id: r.room_id().to_owned(),
+                    name: r
+                        .cached_display_name()
+                        .map(|n| n.to_string())
+                        .unwrap_or_else(|| r.room_id().to_string()),
+                    avatar: r.avatar_url(),
+                    alias: r.canonical_alias().map(|a| a.to_string()),
+                    dm: r.direct_targets().iter().next().map(|u| u.to_string()),
+                    unread: r.num_unread_messages(),
+                    preview,
+                    rich,
+                    at: ts,
+                    encrypted: r.encryption_state().is_encrypted(),
+                    section: if invite {
+                        Section::Invite
+                    } else if r.is_favourite() {
+                        Section::Fav
+                    } else if r.is_low_priority() {
+                        Section::Low
+                    } else if r.direct_targets_length() > 0 {
+                        Section::Dm
+                    } else {
+                        Section::Room
+                    },
+                    notifs: r.num_unread_notifications(),
+                    mentions: r.num_unread_mentions(),
+                    marked: r.is_marked_unread(),
+                    who: me.clone().into_iter().collect(),
+                    threads: vec![],
+                    call: r.has_active_room_call(),
+                    members: r.joined_members_count(),
+                    ts: ts.max(r.recency_stamp().map(u64::from).unwrap_or(0)),
+                }
+            })
+            .collect();
         for r in &rooms {
             self.fetch_avatar(r.avatar.as_ref());
         }
@@ -403,21 +864,63 @@ impl Sdk {
 
     /// Joined spaces with their children, from each one's `m.space.child` state.
     pub(crate) async fn spaces(&mut self) -> Vec<Space> {
-        use matrix_sdk::{deserialized_responses::RawAnySyncOrStrippedState as State, ruma::events::StateEventType};
+        use matrix_sdk::{
+            deserialized_responses::RawAnySyncOrStrippedState as State,
+            ruma::events::StateEventType,
+        };
         let mut out = vec![];
-        for r in self.client.joined_rooms().into_iter().filter(|r| r.is_space()) {
-            let children = r.get_state_events(StateEventType::SpaceChild).await.unwrap_or_default().into_iter().filter_map(|e| {
-                let (key, content) = match &e {
-                    State::Sync(e) => (e.get_field::<String>("state_key"), e.get_field::<serde_json::Value>("content")),
-                    State::Stripped(e) => (e.get_field::<String>("state_key"), e.get_field::<serde_json::Value>("content")),
-                };
-                // A child with no `via` has been removed.
-                content.ok().flatten().filter(|c| c.get("via").and_then(|v| v.as_array()).is_some_and(|v| !v.is_empty()))?;
-                OwnedRoomId::try_from(key.ok().flatten()?).ok()
-            }).collect();
+        for r in self
+            .client
+            .joined_rooms()
+            .into_iter()
+            .filter(|r| r.is_space())
+        {
+            let children = r
+                .get_state_events(StateEventType::SpaceChild)
+                .await
+                .unwrap_or_default()
+                .into_iter()
+                .filter_map(|e| {
+                    let (key, content) = match &e {
+                        State::Sync(e) => (
+                            e.get_field::<String>("state_key"),
+                            e.get_field::<serde_json::Value>("content"),
+                        ),
+                        State::Stripped(e) => (
+                            e.get_field::<String>("state_key"),
+                            e.get_field::<serde_json::Value>("content"),
+                        ),
+                    };
+                    // A child with no `via` has been removed.
+                    content.ok().flatten().filter(|c| {
+                        c.get("via")
+                            .and_then(|v| v.as_array())
+                            .is_some_and(|v| !v.is_empty())
+                    })?;
+                    OwnedRoomId::try_from(key.ok().flatten()?).ok()
+                })
+                .collect();
             self.fetch_avatar(r.avatar_url().as_ref());
-            if let Some(u) = r.avatar_url() && self.fetched.insert(format!("sq:{u}")) { fetch_avatar(self.client.media(), u, self.avatar_tx.clone(), true); }
-            out.push(Space { id: r.room_id().to_owned(), name: r.cached_display_name().map(|n| n.to_string()).unwrap_or_else(|| r.room_id().to_string()), avatar: r.avatar_url(), children, who: self.client.user_id().map(|u| u.to_owned()).into_iter().collect() });
+            if let Some(u) = r.avatar_url()
+                && self.fetched.insert(format!("sq:{u}"))
+            {
+                fetch_avatar(self.client.media(), u, self.avatar_tx.clone(), true);
+            }
+            out.push(Space {
+                id: r.room_id().to_owned(),
+                name: r
+                    .cached_display_name()
+                    .map(|n| n.to_string())
+                    .unwrap_or_else(|| r.room_id().to_string()),
+                avatar: r.avatar_url(),
+                children,
+                who: self
+                    .client
+                    .user_id()
+                    .map(|u| u.to_owned())
+                    .into_iter()
+                    .collect(),
+            });
         }
         out.sort_by_key(|s| s.name.to_lowercase());
         out
@@ -426,35 +929,94 @@ impl Sdk {
     /// The room list's threads: each room's are listed (a request) when its activity or unread
     /// count changes, and their unread state read from the event cache every time.
     pub(crate) async fn threads(&mut self, rooms: &mut [RoomSummary]) {
-        let day = (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)).saturating_sub(86_400_000);
+        let day = (std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0))
+        .saturating_sub(86_400_000);
         for r in rooms.iter_mut().filter(|r| r.section != Section::Invite) {
-            let Some(room) = self.client.get_room(&r.id) else { continue };
+            let Some(room) = self.client.get_room(&r.id) else {
+                continue;
+            };
             // A reaction previewed: "... to <what it was to>", that message looked up once (the
             // event cache, else the server).
-            if let LatestEventValue::Remote(ev) = matrix_sdk::BaseRoom::latest_event(&room) && ev.raw().get_field::<String>("type").ok().flatten().as_deref() == Some("m.reaction")
-                && let Some(to) = ev.raw().get_field::<serde_json::Value>("content").ok().flatten().and_then(|c| c.get("m.relates_to")?.get("event_id")?.as_str()?.parse::<matrix_sdk::ruma::OwnedEventId>().ok())
+            if let LatestEventValue::Remote(ev) = matrix_sdk::BaseRoom::latest_event(&room)
+                && ev
+                    .raw()
+                    .get_field::<String>("type")
+                    .ok()
+                    .flatten()
+                    .as_deref()
+                    == Some("m.reaction")
+                && let Some(to) = ev
+                    .raw()
+                    .get_field::<serde_json::Value>("content")
+                    .ok()
+                    .flatten()
+                    .and_then(|c| {
+                        c.get("m.relates_to")?
+                            .get("event_id")?
+                            .as_str()?
+                            .parse::<matrix_sdk::ruma::OwnedEventId>()
+                            .ok()
+                    })
             {
                 // ponytail: looked up off to the side (never holding up the room list), so it shows from the list's next update.
                 let known = self.reacted.lock().unwrap().get(&to).cloned();
                 if known.is_none() {
-                    self.reacted.lock().unwrap().insert(to.clone(), String::new());
+                    self.reacted
+                        .lock()
+                        .unwrap()
+                        .insert(to.clone(), String::new());
                     let (cache, room, to) = (self.reacted.clone(), room.clone(), to.clone());
                     tokio::spawn(async move {
-                        let body = room.load_or_fetch_event(&to, None).await.ok().and_then(|e| e.raw().get_field::<serde_json::Value>("content").ok().flatten())
-                            .and_then(|c| Some(clip(strip_reply_fallback(c.get("body")?.as_str()?).lines().next().unwrap_or(""), 60).to_owned())).unwrap_or_default();
+                        let body = room
+                            .load_or_fetch_event(&to, None)
+                            .await
+                            .ok()
+                            .and_then(|e| {
+                                e.raw()
+                                    .get_field::<serde_json::Value>("content")
+                                    .ok()
+                                    .flatten()
+                            })
+                            .and_then(|c| {
+                                Some(
+                                    clip(
+                                        strip_reply_fallback(c.get("body")?.as_str()?)
+                                            .lines()
+                                            .next()
+                                            .unwrap_or(""),
+                                        60,
+                                    )
+                                    .to_owned(),
+                                )
+                            })
+                            .unwrap_or_default();
                         cache.lock().unwrap().insert(to, body);
                     });
                 }
-                if let (Some(p), Some(b)) = (&mut r.preview, known.filter(|b| !b.is_empty())) { *p = format!("{p} to {b}"); }
+                if let (Some(p), Some(b)) = (&mut r.preview, known.filter(|b| !b.is_empty())) {
+                    *p = format!("{p} to {b}");
+                }
             }
             // ponytail: only rooms active in the last day or unread are asked, and only for their
             // first page of threads; an older unread thread in a quiet, read room is missed.
             if (r.ts >= day || r.unread > 0) && self.listed.get(&r.id) != Some(&(r.ts, r.unread)) {
                 self.listed.insert(r.id.clone(), (r.ts, r.unread));
                 let (cache, id, room) = (self.thread_rows.clone(), r.id.clone(), room.clone());
-                tokio::spawn(async move { let rows = list_threads(&room).await; cache.lock().unwrap().insert(id, rows); });
+                tokio::spawn(async move {
+                    let rows = list_threads(&room).await;
+                    cache.lock().unwrap().insert(id, rows);
+                });
             }
-            let mut rows = self.thread_rows.lock().unwrap().get(&r.id).cloned().unwrap_or_default();
+            let mut rows = self
+                .thread_rows
+                .lock()
+                .unwrap()
+                .get(&r.id)
+                .cloned()
+                .unwrap_or_default();
             thread_unread(&room, &mut rows).await;
             rows.retain(|t| t.ts >= day || t.unread > 0);
             rows.sort_by(|a, b| b.ts.cmp(&a.ts)); // the most recently active first
@@ -464,9 +1026,13 @@ impl Sdk {
 
     pub(crate) fn items(&mut self, thread: bool) -> Vec<Item> {
         use matrix_sdk::ruma::events::room::message::{MessageFormat, MessageType};
-        use matrix_sdk_ui::timeline::{AnyOtherStateEventContentChange as S, MembershipChange as M, TimelineItemContent as C};
+        use matrix_sdk_ui::timeline::{
+            AnyOtherStateEventContentChange as S, MembershipChange as M, TimelineItemContent as C,
+        };
         let me = self.client.user_id().map(|u| u.to_owned());
-        let Some((items, _, tl)) = (if thread { &self.thread } else { &self.live }) else { return vec![] };
+        let Some((items, _, tl)) = (if thread { &self.thread } else { &self.live }) else {
+            return vec![];
+        };
         let tl = tl.clone();
         let mut to_fetch: Vec<matrix_sdk::ruma::OwnedEventId> = Vec::new();
         let mut thumbs: Vec<(String, MediaSource, MediaFormat)> = Vec::new();
@@ -474,135 +1040,347 @@ impl Sdk {
         let mut fresh = false;
         // Those a power level change names, by the names their own events here go under.
         // ponytail: someone with nothing in the loaded timeline is their username; ask the store if that grates.
-        let names: HashMap<String, String> = items.iter().filter_map(|i| { let e = i.as_event()?; match e.sender_profile() { TimelineDetails::Ready(p) => Some((e.sender().to_string(), p.display_name.clone()?)), _ => None } }).collect();
-        let out: Vec<Item> = items.iter().filter_map(|i| {
-            let Some(e) = i.as_event() else {
-                if matches!(i.as_virtual(), Some(matrix_sdk_ui::timeline::VirtualTimelineItem::ReadMarker)) { fresh = true; }
-                return None;
-            };
-            let profile = match e.sender_profile() { TimelineDetails::Ready(p) => Some(p), _ => None };
-            let sender = profile.and_then(|p| p.display_name.clone()).unwrap_or_else(|| e.sender().localpart().to_owned());
-            let kind = match e.content() {
-                // A live share: one item per beacon_info, the beacons aggregate onto it.
-                C::MsgLike(ml) if let matrix_sdk_ui::timeline::MsgLikeKind::LiveLocation(s) = &ml.kind => {
-                    let live = s.is_live();
-                    let loc = s.latest_location().and_then(|l| geo(l.geo_uri())).map(|(lat, lon)| Loc { lat, lon, live: Some(live) });
-                    let body = match (live, s.latest_location()) {
-                        (true, Some(l)) => format!("Live location, updated {}", clock(l.ts().0.into())),
-                        (true, None) => "Live location: waiting for the first update".to_owned(),
-                        (false, _) => "Live location ended".to_owned(),
-                    };
-                    Kind::Msg { body, html: None, media: None, loc, emote: false, removed: false }
-                }
-                C::MsgLike(_) => match e.content().as_message() {
-                    Some(m) => {
-                        let formatted = match m.msgtype() {
-                            MessageType::Text(t) => t.formatted.as_ref(),
-                            MessageType::Notice(t) => t.formatted.as_ref(),
-                            MessageType::Emote(t) => t.formatted.as_ref(),
-                            _ => None,
-                        };
-                        let att = attachment(m.msgtype(), &mut thumbs);
-                        let loc = match m.msgtype() {
-                            MessageType::Location(l) => geo(&l.geo_uri).map(|(lat, lon)| Loc { lat, lon, live: None }),
-                            _ => None,
-                        };
-                        // A location's body is the geo URI or a description; show only the latter.
-                        let body = match m.msgtype() {
-                            MessageType::Location(l) => l.location.as_ref().and_then(|c| c.description.clone()).or_else(|| Some(l.body.clone()).filter(|b| !b.starts_with("geo:") && b != "Location")).unwrap_or_default(),
-                            _ => strip_reply_fallback(m.body()),
-                        };
-                        Kind::Msg { body, html: formatted.filter(|f| f.format == MessageFormat::Html).map(|f| f.body.clone()), media: att, loc, emote: matches!(m.msgtype(), MessageType::Emote(_)), removed: false }
+        let names: HashMap<String, String> = items
+            .iter()
+            .filter_map(|i| {
+                let e = i.as_event()?;
+                match e.sender_profile() {
+                    TimelineDetails::Ready(p) => {
+                        Some((e.sender().to_string(), p.display_name.clone()?))
                     }
-                    // Removed: by whom and why are in the redaction, which the event carries.
-                    None if e.content().is_redacted() => {
-                        let because = e.latest_json().and_then(|j| j.get_field::<serde_json::Value>("unsigned").ok().flatten()).and_then(|u| u.get("redacted_because").cloned());
-                        let by = because.as_ref().and_then(|b| b.get("sender")?.as_str()?.parse::<OwnedUserId>().ok());
-                        // ponytail: someone else's removal names them by username; resolve their display name if moderators' read badly.
-                        let by = by.map(|u| if u == e.sender() { sender.clone() } else { u.localpart().to_owned() });
-                        let reason = because.as_ref().and_then(|b| b.get("content")?.get("reason")?.as_str().map(str::to_owned)).filter(|r| !r.trim().is_empty());
-                        let body = format!("Message removed{}{}", by.map(|b| format!(" by {b}")).unwrap_or_default(), reason.map(|r| format!(": {r}")).unwrap_or_default());
-                        Kind::Msg { body, html: None, media: None, loc: None, emote: false, removed: true }
-                    }
-                    None => Kind::Msg { body: e.content().as_unable_to_decrypt().map(|_| "🔒 Unable to decrypt".to_owned())?, html: None, media: None, loc: None, emote: false, removed: false },
-                },
-                C::MembershipChange(m) => {
-                    let who = m.display_name().unwrap_or_else(|| m.user_id().localpart().to_owned());
-                    Kind::State(match m.change() {
-                        Some(M::Joined) => format!("{who} joined the room"),
-                        Some(M::Left) => format!("{who} left the room"),
-                        Some(M::Invited) => format!("{sender} invited {who}"),
-                        Some(M::Banned) | Some(M::KickedAndBanned) => format!("{sender} banned {who}"),
-                        Some(M::Unbanned) => format!("{sender} unbanned {who}"),
-                        Some(M::Kicked) => format!("{sender} removed {who}"),
-                        Some(M::InvitationAccepted) => format!("{who} accepted the invitation"),
-                        Some(M::InvitationRejected) => format!("{who} rejected the invitation"),
-                        Some(M::InvitationRevoked) => format!("{sender} withdrew {who}'s invitation"),
-                        Some(M::Knocked) => format!("{who} knocked"),
-                        _ => format!("{who}'s membership changed"),
-                    })
-                }
-                C::ProfileChange(p) => {
-                    let avatar = p.avatar_url_change().is_some();
-                    Kind::State(match p.displayname_change().map(|c| (c.old.as_deref(), c.new.as_deref())) {
-                        Some((old, Some(new))) => format!("{} {} their name to {new}{}", old.unwrap_or(p.user_id().localpart()), if old.is_some() { "changed" } else { "set" }, if avatar { " and changed their avatar" } else { "" }),
-                        Some((old, None)) => format!("{} removed their name", old.unwrap_or(p.user_id().localpart())),
-                        None if avatar => format!("{sender} changed their avatar"),
-                        None => format!("{sender} changed their profile"),
-                    })
-                }
-                C::OtherState(o) => Kind::State(state_text(&sender, o.content(), &|u| names.get(u).cloned().unwrap_or_else(|| u.split(':').next().unwrap_or(u).trim_start_matches('@').to_owned()))),
-                _ => return None,
-            };
-            Some(Item {
-                id: match e.identifier() {
-                    TimelineEventItemId::EventId(id) => id.to_string(),
-                    TimelineEventItemId::TransactionId(id) => id.to_string(),
-                },
-                sender_id: e.sender().to_string(),
-                sender, avatar: profile.and_then(|p| p.avatar_url.clone()),
-                reply: e.content().in_reply_to().map(|r| match &r.event {
-                    TimelineDetails::Ready(ev) => {
-                        let who = match &ev.sender_profile { TimelineDetails::Ready(p) => p.display_name.clone(), _ => None }.unwrap_or_else(|| ev.sender.localpart().to_owned());
-                        let what = ev.content.as_message().map(|m| strip_reply_fallback(m.body())).unwrap_or_else(|| if ev.content.is_redacted() { "Message removed".to_owned() } else { "…".to_owned() });
-                        let html = ev.content.as_message().and_then(|m| match m.msgtype() { MessageType::Text(t) => t.formatted.as_ref(), MessageType::Notice(t) => t.formatted.as_ref(), MessageType::Emote(t) => t.formatted.as_ref(), _ => None })
-                            .filter(|f| f.format == MessageFormat::Html).map(|f| f.body.clone());
-                        // An image or video is quoted as its thumbnail, where it has one (queued here as the timeline's are).
-                        let had = thumbs.len();
-                        let media = ev.content.as_message().and_then(|m| attachment(m.msgtype(), &mut thumbs)).filter(|m| !m.file && thumbs.len() > had);
-                        (r.event_id.to_string(), who, what, html, media)
-                    }
-                    // fetch_details_for_event takes the *reply* item's id, not the parent's
-                    _ => { to_fetch.extend(e.event_id().map(|id| id.to_owned())); (r.event_id.to_string(), String::new(), "…".to_owned(), None, None) }
-                }),
-                kind,
-                reactions: e.reactions().iter().map(|(k, by)| (k.clone(), by.keys().map(|u| names.get(u.as_str()).cloned().unwrap_or_else(|| u.localpart().to_owned())).collect(), me.as_ref().is_some_and(|m| by.contains_key(m)))).collect(),
-                ts: e.timestamp().0.into(), own: e.is_own(), local: e.is_local_echo(),
-                upload: match e.send_state() {
-                    Some(EventSendState::NotSentYet { progress }) => Some(progress.as_ref().map_or(0.0, |p| p.progress.current as f32 / p.progress.total.max(1) as f32)),
-                    Some(EventSendState::SendingFailed { .. }) => Some(0.0),
                     _ => None,
-                },
-                edited: e.content().as_message().is_some_and(|m| m.is_edited()),
-                fresh: std::mem::take(&mut fresh),
-                thread: e.content().thread_summary().map(|s| s.num_replies),
-                // ponytail: receipts on events we do not show (unknown kinds) are not shown either.
-                receipts: {
-                    let mut r: Vec<(u64, String)> = e.read_receipts().iter().filter(|(u, _)| Some(*u) != me.as_ref()).map(|(u, r)| (r.ts.map(|t| t.0.into()).unwrap_or(0), u.to_string())).collect();
-                    r.sort_by(|a, b| b.0.cmp(&a.0));
-                    r.into_iter().map(|r| (r.1, r.0)).collect()
-                },
-                editable: e.is_editable() && e.content().as_message().is_some_and(|m| matches!(m.msgtype(), MessageType::Text(_) | MessageType::Emote(_) | MessageType::Notice(_))),
+                }
             })
-        }).collect();
+            .collect();
+        let out: Vec<Item> = items
+            .iter()
+            .filter_map(|i| {
+                let Some(e) = i.as_event() else {
+                    if matches!(
+                        i.as_virtual(),
+                        Some(matrix_sdk_ui::timeline::VirtualTimelineItem::ReadMarker)
+                    ) {
+                        fresh = true;
+                    }
+                    return None;
+                };
+                let profile = match e.sender_profile() {
+                    TimelineDetails::Ready(p) => Some(p),
+                    _ => None,
+                };
+                let sender = profile
+                    .and_then(|p| p.display_name.clone())
+                    .unwrap_or_else(|| e.sender().localpart().to_owned());
+                let kind = match e.content() {
+                    // A live share: one item per beacon_info, the beacons aggregate onto it.
+                    C::MsgLike(ml)
+                        if let matrix_sdk_ui::timeline::MsgLikeKind::LiveLocation(s) = &ml.kind =>
+                    {
+                        let live = s.is_live();
+                        let loc =
+                            s.latest_location()
+                                .and_then(|l| geo(l.geo_uri()))
+                                .map(|(lat, lon)| Loc {
+                                    lat,
+                                    lon,
+                                    live: Some(live),
+                                });
+                        let body = match (live, s.latest_location()) {
+                            (true, Some(l)) => {
+                                format!("Live location, updated {}", clock(l.ts().0.into()))
+                            }
+                            (true, None) => {
+                                "Live location: waiting for the first update".to_owned()
+                            }
+                            (false, _) => "Live location ended".to_owned(),
+                        };
+                        Kind::Msg {
+                            body,
+                            html: None,
+                            media: None,
+                            loc,
+                            emote: false,
+                            removed: false,
+                        }
+                    }
+                    C::MsgLike(_) => match e.content().as_message() {
+                        Some(m) => {
+                            let formatted = match m.msgtype() {
+                                MessageType::Text(t) => t.formatted.as_ref(),
+                                MessageType::Notice(t) => t.formatted.as_ref(),
+                                MessageType::Emote(t) => t.formatted.as_ref(),
+                                _ => None,
+                            };
+                            let att = attachment(m.msgtype(), &mut thumbs);
+                            let loc = match m.msgtype() {
+                                MessageType::Location(l) => geo(&l.geo_uri).map(|(lat, lon)| Loc {
+                                    lat,
+                                    lon,
+                                    live: None,
+                                }),
+                                _ => None,
+                            };
+                            // A location's body is the geo URI or a description; show only the latter.
+                            let body = match m.msgtype() {
+                                MessageType::Location(l) => l
+                                    .location
+                                    .as_ref()
+                                    .and_then(|c| c.description.clone())
+                                    .or_else(|| {
+                                        Some(l.body.clone())
+                                            .filter(|b| !b.starts_with("geo:") && b != "Location")
+                                    })
+                                    .unwrap_or_default(),
+                                _ => strip_reply_fallback(m.body()),
+                            };
+                            Kind::Msg {
+                                body,
+                                html: formatted
+                                    .filter(|f| f.format == MessageFormat::Html)
+                                    .map(|f| f.body.clone()),
+                                media: att,
+                                loc,
+                                emote: matches!(m.msgtype(), MessageType::Emote(_)),
+                                removed: false,
+                            }
+                        }
+                        // Removed: by whom and why are in the redaction, which the event carries.
+                        None if e.content().is_redacted() => {
+                            let because = e
+                                .latest_json()
+                                .and_then(|j| {
+                                    j.get_field::<serde_json::Value>("unsigned").ok().flatten()
+                                })
+                                .and_then(|u| u.get("redacted_because").cloned());
+                            let by = because.as_ref().and_then(|b| {
+                                b.get("sender")?.as_str()?.parse::<OwnedUserId>().ok()
+                            });
+                            // ponytail: someone else's removal names them by username; resolve their display name if moderators' read badly.
+                            let by = by.map(|u| {
+                                if u == e.sender() {
+                                    sender.clone()
+                                } else {
+                                    u.localpart().to_owned()
+                                }
+                            });
+                            let reason = because
+                                .as_ref()
+                                .and_then(|b| {
+                                    b.get("content")?.get("reason")?.as_str().map(str::to_owned)
+                                })
+                                .filter(|r| !r.trim().is_empty());
+                            let body = format!(
+                                "Message removed{}{}",
+                                by.map(|b| format!(" by {b}")).unwrap_or_default(),
+                                reason.map(|r| format!(": {r}")).unwrap_or_default()
+                            );
+                            Kind::Msg {
+                                body,
+                                html: None,
+                                media: None,
+                                loc: None,
+                                emote: false,
+                                removed: true,
+                            }
+                        }
+                        None => Kind::Msg {
+                            body: e
+                                .content()
+                                .as_unable_to_decrypt()
+                                .map(|_| "🔒 Unable to decrypt".to_owned())?,
+                            html: None,
+                            media: None,
+                            loc: None,
+                            emote: false,
+                            removed: false,
+                        },
+                    },
+                    C::MembershipChange(m) => {
+                        let who = m
+                            .display_name()
+                            .unwrap_or_else(|| m.user_id().localpart().to_owned());
+                        Kind::State(match m.change() {
+                            Some(M::Joined) => format!("{who} joined the room"),
+                            Some(M::Left) => format!("{who} left the room"),
+                            Some(M::Invited) => format!("{sender} invited {who}"),
+                            Some(M::Banned) | Some(M::KickedAndBanned) => {
+                                format!("{sender} banned {who}")
+                            }
+                            Some(M::Unbanned) => format!("{sender} unbanned {who}"),
+                            Some(M::Kicked) => format!("{sender} removed {who}"),
+                            Some(M::InvitationAccepted) => format!("{who} accepted the invitation"),
+                            Some(M::InvitationRejected) => format!("{who} rejected the invitation"),
+                            Some(M::InvitationRevoked) => {
+                                format!("{sender} withdrew {who}'s invitation")
+                            }
+                            Some(M::Knocked) => format!("{who} knocked"),
+                            _ => format!("{who}'s membership changed"),
+                        })
+                    }
+                    C::ProfileChange(p) => {
+                        let avatar = p.avatar_url_change().is_some();
+                        Kind::State(
+                            match p
+                                .displayname_change()
+                                .map(|c| (c.old.as_deref(), c.new.as_deref()))
+                            {
+                                Some((old, Some(new))) => format!(
+                                    "{} {} their name to {new}{}",
+                                    old.unwrap_or(p.user_id().localpart()),
+                                    if old.is_some() { "changed" } else { "set" },
+                                    if avatar {
+                                        " and changed their avatar"
+                                    } else {
+                                        ""
+                                    }
+                                ),
+                                Some((old, None)) => format!(
+                                    "{} removed their name",
+                                    old.unwrap_or(p.user_id().localpart())
+                                ),
+                                None if avatar => format!("{sender} changed their avatar"),
+                                None => format!("{sender} changed their profile"),
+                            },
+                        )
+                    }
+                    C::OtherState(o) => Kind::State(state_text(&sender, o.content(), &|u| {
+                        names.get(u).cloned().unwrap_or_else(|| {
+                            u.split(':')
+                                .next()
+                                .unwrap_or(u)
+                                .trim_start_matches('@')
+                                .to_owned()
+                        })
+                    })),
+                    _ => return None,
+                };
+                Some(Item {
+                    id: match e.identifier() {
+                        TimelineEventItemId::EventId(id) => id.to_string(),
+                        TimelineEventItemId::TransactionId(id) => id.to_string(),
+                    },
+                    sender_id: e.sender().to_string(),
+                    sender,
+                    avatar: profile.and_then(|p| p.avatar_url.clone()),
+                    reply: e.content().in_reply_to().map(|r| match &r.event {
+                        TimelineDetails::Ready(ev) => {
+                            let who = match &ev.sender_profile {
+                                TimelineDetails::Ready(p) => p.display_name.clone(),
+                                _ => None,
+                            }
+                            .unwrap_or_else(|| ev.sender.localpart().to_owned());
+                            let what = ev
+                                .content
+                                .as_message()
+                                .map(|m| strip_reply_fallback(m.body()))
+                                .unwrap_or_else(|| {
+                                    if ev.content.is_redacted() {
+                                        "Message removed".to_owned()
+                                    } else {
+                                        "…".to_owned()
+                                    }
+                                });
+                            let html = ev
+                                .content
+                                .as_message()
+                                .and_then(|m| match m.msgtype() {
+                                    MessageType::Text(t) => t.formatted.as_ref(),
+                                    MessageType::Notice(t) => t.formatted.as_ref(),
+                                    MessageType::Emote(t) => t.formatted.as_ref(),
+                                    _ => None,
+                                })
+                                .filter(|f| f.format == MessageFormat::Html)
+                                .map(|f| f.body.clone());
+                            // An image or video is quoted as its thumbnail, where it has one (queued here as the timeline's are).
+                            let had = thumbs.len();
+                            let media = ev
+                                .content
+                                .as_message()
+                                .and_then(|m| attachment(m.msgtype(), &mut thumbs))
+                                .filter(|m| !m.file && thumbs.len() > had);
+                            (r.event_id.to_string(), who, what, html, media)
+                        }
+                        // fetch_details_for_event takes the *reply* item's id, not the parent's
+                        _ => {
+                            to_fetch.extend(e.event_id().map(|id| id.to_owned()));
+                            (
+                                r.event_id.to_string(),
+                                String::new(),
+                                "…".to_owned(),
+                                None,
+                                None,
+                            )
+                        }
+                    }),
+                    kind,
+                    reactions: e
+                        .reactions()
+                        .iter()
+                        .map(|(k, by)| {
+                            (
+                                k.clone(),
+                                by.keys()
+                                    .map(|u| {
+                                        names
+                                            .get(u.as_str())
+                                            .cloned()
+                                            .unwrap_or_else(|| u.localpart().to_owned())
+                                    })
+                                    .collect(),
+                                me.as_ref().is_some_and(|m| by.contains_key(m)),
+                            )
+                        })
+                        .collect(),
+                    ts: e.timestamp().0.into(),
+                    own: e.is_own(),
+                    local: e.is_local_echo(),
+                    upload: match e.send_state() {
+                        Some(EventSendState::NotSentYet { progress }) => {
+                            Some(progress.as_ref().map_or(0.0, |p| {
+                                p.progress.current as f32 / p.progress.total.max(1) as f32
+                            }))
+                        }
+                        Some(EventSendState::SendingFailed { .. }) => Some(0.0),
+                        _ => None,
+                    },
+                    edited: e.content().as_message().is_some_and(|m| m.is_edited()),
+                    fresh: std::mem::take(&mut fresh),
+                    thread: e.content().thread_summary().map(|s| s.num_replies),
+                    // ponytail: receipts on events we do not show (unknown kinds) are not shown either.
+                    receipts: {
+                        let mut r: Vec<(u64, String)> = e
+                            .read_receipts()
+                            .iter()
+                            .filter(|(u, _)| Some(*u) != me.as_ref())
+                            .map(|(u, r)| (r.ts.map(|t| t.0.into()).unwrap_or(0), u.to_string()))
+                            .collect();
+                        r.sort_by(|a, b| b.0.cmp(&a.0));
+                        r.into_iter().map(|r| (r.1, r.0)).collect()
+                    },
+                    editable: e.is_editable()
+                        && e.content().as_message().is_some_and(|m| {
+                            matches!(
+                                m.msgtype(),
+                                MessageType::Text(_)
+                                    | MessageType::Emote(_)
+                                    | MessageType::Notice(_)
+                            )
+                        }),
+                })
+            })
+            .collect();
         for i in &out {
             self.fetch_avatar(i.avatar.as_ref());
         }
-        for (key, src, fmt) in thumbs { self.fetch_media(key, src, fmt, (800, 600)); }
+        for (key, src, fmt) in thumbs {
+            self.fetch_media(key, src, fmt, (800, 600));
+        }
         for id in to_fetch {
             if self.replies_fetched.insert(id.to_string()) {
                 let tl = tl.clone();
-                tokio::spawn(async move { let _ = tl.fetch_details_for_event(&id).await; });
+                tokio::spawn(async move {
+                    let _ = tl.fetch_details_for_event(&id).await;
+                });
             }
         }
         out
@@ -610,13 +1388,21 @@ impl Sdk {
 
     pub(crate) fn push_items(&mut self, ui: &UiSender) {
         let items = self.items(false);
-        ui.send(move |m| { m.set_items(items); });
+        ui.send(move |m| {
+            m.set_items(items);
+        });
     }
 
     pub(crate) fn push_thread_items(&mut self, ui: &UiSender) {
-        let Some((_, root)) = self.thread_of.clone() else { return };
+        let Some((_, root)) = self.thread_of.clone() else {
+            return;
+        };
         let items = self.items(true);
-        ui.send(move |m| if m.thread.as_ref().is_some_and(|t| t.root == root) { m.within(true, |m| m.set_items(items)); });
+        ui.send(move |m| {
+            if m.thread.as_ref().is_some_and(|t| t.root == root) {
+                m.within(true, |m| m.set_items(items));
+            }
+        });
     }
 }
 
@@ -630,51 +1416,103 @@ fn clip(s: &str, n: usize) -> &str {
 
 #[test]
 fn clip_keeps_words_whole() {
-    assert_eq!(clip("see https://example.org/long now", 8), "see https://example.org/long");
+    assert_eq!(
+        clip("see https://example.org/long now", 8),
+        "see https://example.org/long"
+    );
     assert_eq!(clip("short", 80), "short");
     assert_eq!(clip("héllo wörld", 5), "héllo");
 }
 
 pub(crate) async fn list_threads(room: &Room) -> Vec<ThreadRow> {
     use matrix_sdk::ruma::events::room::message::{MessageFormat, MessageType};
-    let service = matrix_sdk_ui::timeline::thread_list_service::ThreadListService::new(room.clone());
+    let service =
+        matrix_sdk_ui::timeline::thread_list_service::ThreadListService::new(room.clone());
     // ponytail: the first page only; page on (and keep the service, which follows new replies) for rooms with more.
-    if let Err(e) = service.paginate().await { eprintln!("maser: threads: {e:?}"); }
+    if let Err(e) = service.paginate().await {
+        eprintln!("maser: threads: {e:?}");
+    }
     // "Who: what they said" (its first line), as a room's preview; and, where it is formatted, ("who: ", its HTML).
     let said = |e: &matrix_sdk_ui::timeline::thread_list_service::ThreadListItemEvent| {
         let m = e.content.as_ref()?.as_message()?;
         let body = clip(m.body().lines().next().unwrap_or(""), 80);
-        let who = if e.is_own { "You".to_owned() } else { match &e.sender_profile { TimelineDetails::Ready(p) => p.display_name.clone(), _ => None }.unwrap_or_else(|| e.sender.localpart().to_owned()) };
-        let html = match m.msgtype() { MessageType::Text(t) => t.formatted.as_ref(), MessageType::Notice(t) => t.formatted.as_ref(), MessageType::Emote(t) => t.formatted.as_ref(), _ => None }
-            .filter(|f| f.format == MessageFormat::Html).map(|f| (format!("{who}: "), f.body.clone()));
+        let who = if e.is_own {
+            "You".to_owned()
+        } else {
+            match &e.sender_profile {
+                TimelineDetails::Ready(p) => p.display_name.clone(),
+                _ => None,
+            }
+            .unwrap_or_else(|| e.sender.localpart().to_owned())
+        };
+        let html = match m.msgtype() {
+            MessageType::Text(t) => t.formatted.as_ref(),
+            MessageType::Notice(t) => t.formatted.as_ref(),
+            MessageType::Emote(t) => t.formatted.as_ref(),
+            _ => None,
+        }
+        .filter(|f| f.format == MessageFormat::Html)
+        .map(|f| (format!("{who}: "), f.body.clone()));
         (!body.is_empty()).then(|| (format!("{who}: {body}"), html))
     };
     let full = |e: &matrix_sdk_ui::timeline::thread_list_service::ThreadListItemEvent| {
-        let p = match &e.sender_profile { TimelineDetails::Ready(p) => Some(p), _ => None };
+        let p = match &e.sender_profile {
+            TimelineDetails::Ready(p) => Some(p),
+            _ => None,
+        };
         Said {
-            id: e.sender.to_string(), who: p.and_then(|p| p.display_name.clone()).unwrap_or_else(|| e.sender.localpart().to_owned()), avatar: p.and_then(|p| p.avatar_url.clone()),
-            body: e.content.as_ref().and_then(|c| c.as_message()).map(|m| strip_reply_fallback(m.body()).chars().take(300).collect()).unwrap_or_default(), ts: e.timestamp.0.into(),
+            id: e.sender.to_string(),
+            who: p
+                .and_then(|p| p.display_name.clone())
+                .unwrap_or_else(|| e.sender.localpart().to_owned()),
+            avatar: p.and_then(|p| p.avatar_url.clone()),
+            body: e
+                .content
+                .as_ref()
+                .and_then(|c| c.as_message())
+                .map(|m| strip_reply_fallback(m.body()).chars().take(300).collect())
+                .unwrap_or_default(),
+            ts: e.timestamp.0.into(),
         }
     };
-    service.items().into_iter().map(|t| { let (name, preview) = (said(&t.root_event), t.latest_event.as_ref().and_then(said)); ThreadRow {
-        root: t.root_event.event_id.to_string(),
-        first: full(&t.root_event),
-        latest: t.latest_event.as_ref().map(full),
-        name_rich: name.as_ref().and_then(|n| n.1.clone()),
-        name: name.map_or_else(|| "Thread".to_owned(), |n| n.0),
-        rich: preview.as_ref().and_then(|p| p.1.clone()),
-        preview: preview.map(|p| p.0),
-        replies: t.num_replies,
-        ts: t.latest_event.as_ref().unwrap_or(&t.root_event).timestamp.0.into(),
-        unread: 0,
-        notifs: 0,
-    } }).collect()
+    service
+        .items()
+        .into_iter()
+        .map(|t| {
+            let (name, preview) = (said(&t.root_event), t.latest_event.as_ref().and_then(said));
+            ThreadRow {
+                root: t.root_event.event_id.to_string(),
+                first: full(&t.root_event),
+                latest: t.latest_event.as_ref().map(full),
+                name_rich: name.as_ref().and_then(|n| n.1.clone()),
+                name: name.map_or_else(|| "Thread".to_owned(), |n| n.0),
+                rich: preview.as_ref().and_then(|p| p.1.clone()),
+                preview: preview.map(|p| p.0),
+                replies: t.num_replies,
+                ts: t
+                    .latest_event
+                    .as_ref()
+                    .unwrap_or(&t.root_event)
+                    .timestamp
+                    .0
+                    .into(),
+                unread: 0,
+                notifs: 0,
+            }
+        })
+        .collect()
 }
 
 /// How much of each thread we have not read, as the event cache counts it.
 pub(crate) async fn thread_unread(room: &Room, rows: &mut [ThreadRow]) {
     for t in rows {
-        if let Ok(root) = matrix_sdk::ruma::EventId::parse(&t.root) && let Ok((cache, _)) = room.client().event_cache().thread(room.room_id(), &root).await {
+        if let Ok(root) = matrix_sdk::ruma::EventId::parse(&t.root)
+            && let Ok((cache, _)) = room
+                .client()
+                .event_cache()
+                .thread(room.room_id(), &root)
+                .await
+        {
             t.unread = cache.num_unread_messages().await.unwrap_or(0);
             t.notifs = cache.num_unread_notifications().await.unwrap_or(0);
         }
@@ -686,7 +1524,9 @@ pub(crate) async fn room_topic(room: &Room) -> Option<(String, Option<String>)> 
     let plain = room.topic()?;
     let html = match room.get_state_event_static::<RoomTopicEventContent>().await {
         Ok(Some(RawSyncOrStrippedState::Sync(raw))) => match raw.deserialize() {
-            Ok(SyncStateEvent::Original(ev)) => ev.content.topic_block.text.find_html().map(str::to_owned),
+            Ok(SyncStateEvent::Original(ev)) => {
+                ev.content.topic_block.text.find_html().map(str::to_owned)
+            }
             _ => None,
         },
         _ => None,
@@ -703,41 +1543,77 @@ pub(crate) fn save_session(file: &std::path::Path, client: &Client, saved: Saved
 /// OIDC authorization-code login: register as a native app with a loopback
 /// redirect, open the browser, catch the one redirect request, finish login.
 pub(crate) async fn oidc_login(client: &Client) -> anyhow_lite::Result<()> {
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.map_err(|e| e.to_string())?;
-    let redirect = Url::parse(&format!("http://127.0.0.1:{}/", listener.local_addr().map_err(|e| e.to_string())?.port())).map_err(|e| e.to_string())?;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .map_err(|e| e.to_string())?;
+    let redirect = Url::parse(&format!(
+        "http://127.0.0.1:{}/",
+        listener.local_addr().map_err(|e| e.to_string())?.port()
+    ))
+    .map_err(|e| e.to_string())?;
     let metadata = ClientMetadata {
         client_name: Some(Localized::new("maser".to_owned(), [])),
         ..ClientMetadata::new(
             ApplicationType::Native,
-            vec![OAuthGrantType::AuthorizationCode { redirect_uris: vec![redirect.clone()] }],
+            vec![OAuthGrantType::AuthorizationCode {
+                redirect_uris: vec![redirect.clone()],
+            }],
             Localized::new(Url::parse("https://github.com/element-hq/maser").unwrap(), None),
         )
     };
-    let registration = ClientRegistrationData { metadata: Raw::new(&metadata).map_err(|e| e.to_string())?, static_registrations: None };
+    let registration = ClientRegistrationData {
+        metadata: Raw::new(&metadata).map_err(|e| e.to_string())?,
+        static_registrations: None,
+    };
     let oauth = client.oauth();
-    let data = oauth.login(redirect.clone(), None, Some(registration), None).build().await.map_err(|e| e.to_string())?;
+    let data = oauth
+        .login(redirect.clone(), None, Some(registration), None)
+        .build()
+        .await
+        .map_err(|e| e.to_string())?;
     eprintln!("maser: opening {}", data.url);
-    match std::env::var("BROWSER") { // BROWSER=true for tests
-        Ok(browser) => { let _ = std::process::Command::new(browser).arg(data.url.as_str()).spawn(); }
+    match std::env::var("BROWSER") {
+        // BROWSER=true for tests
+        Ok(browser) => {
+            let _ = std::process::Command::new(browser)
+                .arg(data.url.as_str())
+                .spawn();
+        }
         Err(_) => open_external(data.url.as_str()),
     }
     // One HTTP request: "GET /?code=...&state=... HTTP/1.1".
     let (mut sock, _) = listener.accept().await.map_err(|e| e.to_string())?;
     let mut buf = vec![0u8; 8192];
-    let n = tokio::io::AsyncReadExt::read(&mut sock, &mut buf).await.map_err(|e| e.to_string())?;
-    let path = String::from_utf8_lossy(&buf[..n]).split_whitespace().nth(1).unwrap_or("/").to_owned();
+    let n = tokio::io::AsyncReadExt::read(&mut sock, &mut buf)
+        .await
+        .map_err(|e| e.to_string())?;
+    let path = String::from_utf8_lossy(&buf[..n])
+        .split_whitespace()
+        .nth(1)
+        .unwrap_or("/")
+        .to_owned();
     let _ = tokio::io::AsyncWriteExt::write_all(&mut sock, b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nConnection: close\r\n\r\n<p>Logged in to maser, you can close this tab.</p>").await;
     let url = redirect.join(&path).map_err(|e| e.to_string())?;
-    oauth.finish_login(UrlOrQuery::Url(url)).await.map_err(|e| e.to_string())
+    oauth
+        .finish_login(UrlOrQuery::Url(url))
+        .await
+        .map_err(|e| e.to_string())
 }
 
 /// Hand a URL or file path to the platform's default handler (browser, viewer).
 pub(crate) fn open_external(target: &str) {
     // Windows: rundll32 rather than `cmd /C start`, whose parser mangles `&` in query strings.
-    let (cmd, args): (&str, &[&str]) = if cfg!(target_os = "macos") { ("open", &[]) }
-        else if cfg!(windows) { ("rundll32", &["url.dll,FileProtocolHandler"]) }
-        else { ("xdg-open", &[]) };
-    let _ = std::process::Command::new(cmd).args(args).arg(target).spawn();
+    let (cmd, args): (&str, &[&str]) = if cfg!(target_os = "macos") {
+        ("open", &[])
+    } else if cfg!(windows) {
+        ("rundll32", &["url.dll,FileProtocolHandler"])
+    } else {
+        ("xdg-open", &[])
+    };
+    let _ = std::process::Command::new(cmd)
+        .args(args)
+        .arg(target)
+        .spawn();
 }
 
 /// Drive one verification request to its end, mirroring it into the modal. The side that did
@@ -745,99 +1621,256 @@ pub(crate) fn open_external(target: &str) {
 /// first: the change streams only carry later transitions, and accepting moves us to Ready at once.
 pub(crate) async fn verify_flow(req: VerificationRequest, ui: UiSender, slot: Flow) {
     *slot.lock().unwrap() = (Some(req.clone()), None);
-    let set = |v: Verify| { if std::env::var_os("MASER_TRACE").is_some() { eprintln!("verify: t {:.3} {}", t(), match &v { Verify::Idle => "idle", Verify::Busy(_) => "busy", Verify::Emoji(_) => "emoji", Verify::Done => "done", Verify::Failed(e) => e }); } ui.send(move |m| m.verify = v) };
+    let set = |v: Verify| {
+        if std::env::var_os("MASER_TRACE").is_some() {
+            eprintln!(
+                "verify: t {:.3} {}",
+                t(),
+                match &v {
+                    Verify::Idle => "idle",
+                    Verify::Busy(_) => "busy",
+                    Verify::Emoji(_) => "emoji",
+                    Verify::Done => "done",
+                    Verify::Failed(e) => e,
+                }
+            );
+        }
+        ui.send(move |m| m.verify = v)
+    };
     let mut states = req.changes();
     let mut st = req.state();
     let mut started = false;
     let trace = std::env::var_os("MASER_TRACE").is_some();
     loop {
-        if trace { eprintln!("verify: t {:.3} request state {} (we started {})", t(), match &st { VerificationRequestState::Created { .. } => "created", VerificationRequestState::Requested { .. } => "requested", VerificationRequestState::Ready { .. } => "ready", VerificationRequestState::Transitioned { .. } => "transitioned", VerificationRequestState::Done => "done", VerificationRequestState::Cancelled(_) => "cancelled" }, req.we_started()); }
+        if trace {
+            eprintln!(
+                "verify: t {:.3} request state {} (we started {})",
+                t(),
+                match &st {
+                    VerificationRequestState::Created { .. } => "created",
+                    VerificationRequestState::Requested { .. } => "requested",
+                    VerificationRequestState::Ready { .. } => "ready",
+                    VerificationRequestState::Transitioned { .. } => "transitioned",
+                    VerificationRequestState::Done => "done",
+                    VerificationRequestState::Cancelled(_) => "cancelled",
+                },
+                req.we_started()
+            );
+        }
         match st {
-            VerificationRequestState::Ready { .. } => if !req.we_started() && !started {
-                started = true;
-                match req.start_sas().await {
-                    Ok(Some(_)) => {}
-                    Ok(None) => { if trace { eprintln!("verify: t {:.3} start_sas: nothing started", t()); } }
-                    Err(e) => { set(Verify::Failed(e.to_string())); return; }
+            VerificationRequestState::Ready { .. } => {
+                if !req.we_started() && !started {
+                    started = true;
+                    match req.start_sas().await {
+                        Ok(Some(_)) => {}
+                        Ok(None) => {
+                            if trace {
+                                eprintln!("verify: t {:.3} start_sas: nothing started", t());
+                            }
+                        }
+                        Err(e) => {
+                            set(Verify::Failed(e.to_string()));
+                            return;
+                        }
+                    }
                 }
-            },
-            VerificationRequestState::Transitioned { verification: Verification::SasV1(sas) } => {
+            }
+            VerificationRequestState::Transitioned {
+                verification: Verification::SasV1(sas),
+            } => {
                 slot.lock().unwrap().1 = Some(sas.clone());
                 let mut states = sas.changes();
                 let mut st = sas.state();
                 loop {
-                    if trace { eprintln!("verify: t {:.3} sas state {}", t(), match &st { SasState::Created { .. } => "created", SasState::Started { .. } => "started", SasState::Accepted { .. } => "accepted", SasState::KeysExchanged { .. } => "keys exchanged", SasState::Confirmed => "confirmed", SasState::Done { .. } => "done", SasState::Cancelled(_) => "cancelled" }); }
+                    if trace {
+                        eprintln!(
+                            "verify: t {:.3} sas state {}",
+                            t(),
+                            match &st {
+                                SasState::Created { .. } => "created",
+                                SasState::Started { .. } => "started",
+                                SasState::Accepted { .. } => "accepted",
+                                SasState::KeysExchanged { .. } => "keys exchanged",
+                                SasState::Confirmed => "confirmed",
+                                SasState::Done { .. } => "done",
+                                SasState::Cancelled(_) => "cancelled",
+                            }
+                        );
+                    }
                     match st {
                         // The other side started SAS (`we_started` on a SAS is about the request, not this).
-                        SasState::Started { .. } => if let Err(e) = sas.accept().await { set(Verify::Failed(e.to_string())); return; },
-                        SasState::KeysExchanged { emojis: Some(e), .. } => set(Verify::Emoji(e.emojis.iter().map(|e| (e.symbol, e.description)).collect())),
-                        SasState::KeysExchanged { emojis: None, .. } => { let _ = sas.cancel().await; set(Verify::Failed("The other device doesn't support emoji verification.".into())); return; }
-                        SasState::Done { .. } => { set(Verify::Done); return; }
-                        SasState::Cancelled(c) => { set(Verify::Failed(format!("Cancelled: {}", c.reason()))); return; }
+                        SasState::Started { .. } => {
+                            if let Err(e) = sas.accept().await {
+                                set(Verify::Failed(e.to_string()));
+                                return;
+                            }
+                        }
+                        SasState::KeysExchanged {
+                            emojis: Some(e), ..
+                        } => set(Verify::Emoji(
+                            e.emojis.iter().map(|e| (e.symbol, e.description)).collect(),
+                        )),
+                        SasState::KeysExchanged { emojis: None, .. } => {
+                            let _ = sas.cancel().await;
+                            set(Verify::Failed(
+                                "The other device doesn't support emoji verification.".into(),
+                            ));
+                            return;
+                        }
+                        SasState::Done { .. } => {
+                            set(Verify::Done);
+                            return;
+                        }
+                        SasState::Cancelled(c) => {
+                            set(Verify::Failed(format!("Cancelled: {}", c.reason())));
+                            return;
+                        }
                         _ => {}
                     }
-                    st = match states.next().await { Some(s) => s, None => return };
+                    st = match states.next().await {
+                        Some(s) => s,
+                        None => return,
+                    };
                 }
             }
-            VerificationRequestState::Transitioned { .. } => { let _ = req.cancel().await; set(Verify::Failed("Only emoji verification is supported.".into())); return; }
-            VerificationRequestState::Done => { set(Verify::Done); return; }
-            VerificationRequestState::Cancelled(c) => { set(Verify::Failed(format!("Cancelled: {}", c.reason()))); return; }
+            VerificationRequestState::Transitioned { .. } => {
+                let _ = req.cancel().await;
+                set(Verify::Failed(
+                    "Only emoji verification is supported.".into(),
+                ));
+                return;
+            }
+            VerificationRequestState::Done => {
+                set(Verify::Done);
+                return;
+            }
+            VerificationRequestState::Cancelled(c) => {
+                set(Verify::Failed(format!("Cancelled: {}", c.reason())));
+                return;
+            }
             _ => {}
         }
-        st = match states.next().await { Some(s) => s, None => return };
+        st = match states.next().await {
+            Some(s) => s,
+            None => return,
+        };
     }
 }
 
 /// Fetch + decode an image off to the side, downscaled to fit `max` (0 = as is); the UI gets it through `tx`.
-pub(crate) fn fetch_image(media: matrix_sdk::Media, ui: UiSender, tx: UnboundedSender<(String, Arc<Image>)>, key: String, source: MediaSource, format: MediaFormat, max: (u32, u32)) {
+pub(crate) fn fetch_image(
+    media: matrix_sdk::Media,
+    ui: UiSender,
+    tx: UnboundedSender<(String, Arc<Image>)>,
+    key: String,
+    source: MediaSource,
+    format: MediaFormat,
+    max: (u32, u32),
+) {
     tokio::spawn(async move {
         // (The key is `t:` or `f:` and the attachment's own.)
-        let Ok(bytes) = download(&media, &ui, &key[2..], source, format).await else { return };
-        let Ok(mut decoded) = image::load_from_memory(&bytes) else { return };
-        if max.0 > 0 && (decoded.width() > max.0 || decoded.height() > max.1) { decoded = decoded.thumbnail(max.0, max.1); }
+        let Ok(bytes) = download(&media, &ui, &key[2..], source, format).await else {
+            return;
+        };
+        let Ok(mut decoded) = image::load_from_memory(&bytes) else {
+            return;
+        };
+        if max.0 > 0 && (decoded.width() > max.0 || decoded.height() > max.1) {
+            decoded = decoded.thumbnail(max.0, max.1);
+        }
         let rgba = decoded.to_rgba8();
-        let _ = tx.send((key, Arc::new(Image::from_rgba_unmultiplied([rgba.width() as usize, rgba.height() as usize], &rgba))));
+        let _ = tx.send((
+            key,
+            Arc::new(Image::from_rgba_unmultiplied(
+                [rgba.width() as usize, rgba.height() as usize],
+                &rgba,
+            )),
+        ));
     });
 }
 
 /// An animated GIF's frames to the UI (`anim_set`) as textures fitted to `max` pixels a side, each with when it
 /// ends (seconds from the start); none if it is not one, or is a single frame.
 // ponytail: GIF only (no animated WebP or APNG); frames stay for the session and stop at ~64 MB of pixels an image.
-pub(crate) fn fetch_anim(media: matrix_sdk::Media, ui: UiSender, key: String, source: MediaSource, max: u32) {
+pub(crate) fn fetch_anim(
+    media: matrix_sdk::Media,
+    ui: UiSender,
+    key: String,
+    source: MediaSource,
+    max: u32,
+) {
     tokio::spawn(async move {
-        let bytes = media.get_media_content(&MediaRequestParameters { source, format: MediaFormat::File }, true).await.unwrap_or_default();
+        let bytes = media
+            .get_media_content(
+                &MediaRequestParameters {
+                    source,
+                    format: MediaFormat::File,
+                },
+                true,
+            )
+            .await
+            .unwrap_or_default();
         let (ctx, name) = (ui.ctx.clone(), key.clone());
         let frames = tokio::task::spawn_blocking(move || {
             use image::AnimationDecoder;
             let (mut out, mut end, mut budget) = (vec![], 0.0, 64i64 << 20);
-            let Ok(dec) = image::codecs::gif::GifDecoder::new(std::io::Cursor::new(&bytes)) else { return out };
+            let Ok(dec) = image::codecs::gif::GifDecoder::new(std::io::Cursor::new(&bytes)) else {
+                return out;
+            };
             for f in dec.into_frames().map_while(Result::ok) {
                 // (As browsers do: a delay too short to mean it is a tenth of a second.)
                 let (n, d) = f.delay().numer_denom_ms();
                 let ms = n as f64 / d.max(1) as f64;
                 end += if ms < 20.0 { 0.1 } else { ms / 1000.0 };
                 let mut img = image::DynamicImage::ImageRgba8(f.into_buffer());
-                if img.width() > max || img.height() > max { img = img.thumbnail(max, max); }
+                if img.width() > max || img.height() > max {
+                    img = img.thumbnail(max, max);
+                }
                 let rgba = img.to_rgba8();
                 budget -= rgba.len() as i64;
-                if budget < 0 { break; }
-                out.push((ctx.load_texture(&name, Image::from_rgba_unmultiplied([rgba.width() as usize, rgba.height() as usize], &rgba), egui::TextureOptions::LINEAR), end));
+                if budget < 0 {
+                    break;
+                }
+                out.push((
+                    ctx.load_texture(
+                        &name,
+                        Image::from_rgba_unmultiplied(
+                            [rgba.width() as usize, rgba.height() as usize],
+                            &rgba,
+                        ),
+                        egui::TextureOptions::LINEAR,
+                    ),
+                    end,
+                ));
             }
-            if out.len() < 2 { out.clear(); }
+            if out.len() < 2 {
+                out.clear();
+            }
             out
-        }).await.unwrap_or_default();
+        })
+        .await
+        .unwrap_or_default();
         ui.send(move |_| anim_set(key, frames));
     });
 }
 
 /// What an attachment is known by (`Media::key`): its URI.
 pub(crate) fn media_key(source: &MediaSource) -> String {
-    match source { MediaSource::Plain(u) => u.to_string(), MediaSource::Encrypted(f) => f.url.to_string() }
+    match source {
+        MediaSource::Plain(u) => u.to_string(),
+        MediaSource::Encrypted(f) => f.url.to_string(),
+    }
 }
 
 /// Media from the cache or the server; while it comes from the server, how much is here shows
 /// on the attachment known by `key` (`Maser::downloads`).
-pub(crate) async fn download(media: &matrix_sdk::Media, ui: &UiSender, key: &str, source: MediaSource, format: MediaFormat) -> matrix_sdk::Result<Vec<u8>> {
+pub(crate) async fn download(
+    media: &matrix_sdk::Media,
+    ui: &UiSender,
+    key: &str,
+    source: MediaSource,
+    format: MediaFormat,
+) -> matrix_sdk::Result<Vec<u8>> {
     use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
     // The last percentage told (one message a percent, not a chunk); 0 until there is one to clear.
     // ponytail: a response without a Content-Length (total 0) shows no bar; fall back to the event's size if servers omit it.
@@ -846,38 +1879,151 @@ pub(crate) async fn download(media: &matrix_sdk::Media, ui: &UiSender, key: &str
         let (ui, key, told) = (ui.clone(), key.to_owned(), told.clone());
         move |got, total| {
             let pct = (got * 100).checked_div(total).unwrap_or(0).max(1);
-            if total > 0 && told.swap(pct, Relaxed) != pct { let key = key.clone(); ui.send(move |m| { m.downloads.insert(key, pct as f32 / 100.0); }); }
+            if total > 0 && told.swap(pct, Relaxed) != pct {
+                let key = key.clone();
+                ui.send(move |m| {
+                    m.downloads.insert(key, pct as f32 / 100.0);
+                });
+            }
         }
     });
-    let out = matrix_sdk::RECV_PROGRESS.scope(report, media.get_media_content(&MediaRequestParameters { source, format }, true)).await;
-    if told.load(Relaxed) > 0 { let key = key.to_owned(); ui.send(move |m| { m.downloads.remove(&key); }); }
+    let out = matrix_sdk::RECV_PROGRESS
+        .scope(
+            report,
+            media.get_media_content(&MediaRequestParameters { source, format }, true),
+        )
+        .await;
+    if told.load(Relaxed) > 0 {
+        let key = key.to_owned();
+        ui.send(move |m| {
+            m.downloads.remove(&key);
+        });
+    }
     out
 }
 
 /// A message's attachment (image, video, file, audio) as the UI has one; what to fetch for its
 /// thumbnail is added to `thumbs`.
-pub(crate) fn attachment(m: &matrix_sdk::ruma::events::room::message::MessageType, thumbs: &mut Vec<(String, MediaSource, MediaFormat)>) -> Option<Media> {
+pub(crate) fn attachment(
+    m: &matrix_sdk::ruma::events::room::message::MessageType,
+    thumbs: &mut Vec<(String, MediaSource, MediaFormat)>,
+) -> Option<Media> {
     use matrix_sdk::ruma::{UInt, events::room::message::MessageType};
     // Thumbnail: the sender's one for encrypted media (servers can't make one), else a server scale.
-    let mut media = |source: &MediaSource, tsrc: Option<&MediaSource>, blurhash: Option<&String>, w: Option<UInt>, h: Option<UInt>, video: bool, body: &str, filename: Option<&String>, size: Option<UInt>| {
+    let mut media = |source: &MediaSource,
+                     tsrc: Option<&MediaSource>,
+                     blurhash: Option<&String>,
+                     w: Option<UInt>,
+                     h: Option<UInt>,
+                     video: bool,
+                     body: &str,
+                     filename: Option<&String>,
+                     size: Option<UInt>| {
         let key = media_key(source);
-        let fmt = MediaFormat::Thumbnail(MediaThumbnailSettings::with_method(Method::Scale, 800u32.into(), 600u32.into()));
+        let fmt = MediaFormat::Thumbnail(MediaThumbnailSettings::with_method(
+            Method::Scale,
+            800u32.into(),
+            600u32.into(),
+        ));
         match (source, tsrc) {
-            (_, Some(t @ MediaSource::Encrypted(_))) => thumbs.push((format!("t:{key}"), t.clone(), MediaFormat::File)),
+            (_, Some(t @ MediaSource::Encrypted(_))) => {
+                thumbs.push((format!("t:{key}"), t.clone(), MediaFormat::File))
+            }
             (_, Some(t)) => thumbs.push((format!("t:{key}"), t.clone(), fmt)),
-            (MediaSource::Plain(_), None) if !video => thumbs.push((format!("t:{key}"), source.clone(), fmt)),
-            (MediaSource::Encrypted(_), None) if !video => thumbs.push((format!("t:{key}"), source.clone(), MediaFormat::File)),
+            (MediaSource::Plain(_), None) if !video => {
+                thumbs.push((format!("t:{key}"), source.clone(), fmt))
+            }
+            (MediaSource::Encrypted(_), None) if !video => {
+                thumbs.push((format!("t:{key}"), source.clone(), MediaFormat::File))
+            }
             _ => {}
         }
         let caption = filename.filter(|f| *f != body).map(|_| body.to_owned());
-        Media { key, source: source.clone(), blurhash: blurhash.cloned(), w: w.map(u64::from).unwrap_or(0) as u32, h: h.map(u64::from).unwrap_or(0) as u32, video, file: false, size: size.map(u64::from).unwrap_or(0), mime: String::new(), caption, name: filename.cloned().unwrap_or_else(|| body.to_owned()) }
+        Media {
+            key,
+            source: source.clone(),
+            blurhash: blurhash.cloned(),
+            w: w.map(u64::from).unwrap_or(0) as u32,
+            h: h.map(u64::from).unwrap_or(0) as u32,
+            video,
+            file: false,
+            size: size.map(u64::from).unwrap_or(0),
+            mime: String::new(),
+            caption,
+            name: filename.cloned().unwrap_or_else(|| body.to_owned()),
+        }
     };
     match m {
-        MessageType::Image(c) => { let i = c.info.as_deref(); Some(Media { mime: i.and_then(|i| i.mimetype.clone()).unwrap_or_default(), ..media(&c.source, i.and_then(|i| i.thumbnail_source.as_ref()), i.and_then(|i| i.blurhash.as_ref()), i.and_then(|i| i.width), i.and_then(|i| i.height), false, &c.body, c.filename.as_ref(), i.and_then(|i| i.size)) }) }
-        MessageType::Video(c) => { let i = c.info.as_deref(); Some(media(&c.source, i.and_then(|i| i.thumbnail_source.as_ref()), i.and_then(|i| i.blurhash.as_ref()), i.and_then(|i| i.width), i.and_then(|i| i.height), true, &c.body, c.filename.as_ref(), i.and_then(|i| i.size))) }
+        MessageType::Image(c) => {
+            let i = c.info.as_deref();
+            Some(Media {
+                mime: i.and_then(|i| i.mimetype.clone()).unwrap_or_default(),
+                ..media(
+                    &c.source,
+                    i.and_then(|i| i.thumbnail_source.as_ref()),
+                    i.and_then(|i| i.blurhash.as_ref()),
+                    i.and_then(|i| i.width),
+                    i.and_then(|i| i.height),
+                    false,
+                    &c.body,
+                    c.filename.as_ref(),
+                    i.and_then(|i| i.size),
+                )
+            })
+        }
+        MessageType::Video(c) => {
+            let i = c.info.as_deref();
+            Some(media(
+                &c.source,
+                i.and_then(|i| i.thumbnail_source.as_ref()),
+                i.and_then(|i| i.blurhash.as_ref()),
+                i.and_then(|i| i.width),
+                i.and_then(|i| i.height),
+                true,
+                &c.body,
+                c.filename.as_ref(),
+                i.and_then(|i| i.size),
+            ))
+        }
         // Files and audio: a card, no thumbnail (built as a video so none is fetched).
-        MessageType::File(c) => { let i = c.info.as_deref(); Some(Media { video: false, file: true, mime: i.and_then(|i| i.mimetype.clone()).unwrap_or_default(), ..media(&c.source, None, None, None, None, true, &c.body, c.filename.as_ref(), i.and_then(|i| i.size)) }) }
-        MessageType::Audio(c) => { let i = c.info.as_deref(); Some(Media { video: false, file: true, mime: i.and_then(|i| i.mimetype.clone()).unwrap_or_default(), ..media(&c.source, None, None, None, None, true, &c.body, c.filename.as_ref(), i.and_then(|i| i.size)) }) }
+        MessageType::File(c) => {
+            let i = c.info.as_deref();
+            Some(Media {
+                video: false,
+                file: true,
+                mime: i.and_then(|i| i.mimetype.clone()).unwrap_or_default(),
+                ..media(
+                    &c.source,
+                    None,
+                    None,
+                    None,
+                    None,
+                    true,
+                    &c.body,
+                    c.filename.as_ref(),
+                    i.and_then(|i| i.size),
+                )
+            })
+        }
+        MessageType::Audio(c) => {
+            let i = c.info.as_deref();
+            Some(Media {
+                video: false,
+                file: true,
+                mime: i.and_then(|i| i.mimetype.clone()).unwrap_or_default(),
+                ..media(
+                    &c.source,
+                    None,
+                    None,
+                    None,
+                    None,
+                    true,
+                    &c.body,
+                    c.filename.as_ref(),
+                    i.and_then(|i| i.size),
+                )
+            })
+        }
         _ => None,
     }
 }
@@ -885,24 +2031,64 @@ pub(crate) fn attachment(m: &matrix_sdk::ruma::events::room::message::MessageTyp
 /// A room's attachments, oldest first: (the attachment, who sent it, when, its event).
 // ponytail: the newest 1000 events at most (decrypted here; a server's URL filter cannot see into
 // encrypted rooms), stopping at 60 files; page further back on demand if rooms need their whole history.
-pub(crate) async fn list_files(room: Room, ui: UiSender, tx: UnboundedSender<(String, Arc<Image>)>) -> Vec<(Media, Member, u64, String)> {
-    use matrix_sdk::ruma::events::{AnySyncMessageLikeEvent, AnySyncTimelineEvent, SyncMessageLikeEvent};
+pub(crate) async fn list_files(
+    room: Room,
+    ui: UiSender,
+    tx: UnboundedSender<(String, Arc<Image>)>,
+) -> Vec<(Media, Member, u64, String)> {
+    use matrix_sdk::ruma::events::{
+        AnySyncMessageLikeEvent, AnySyncTimelineEvent, SyncMessageLikeEvent,
+    };
     let (mut out, mut from, mut thumbs) = (vec![], None::<String>, vec![]);
     for _ in 0..10 {
         let mut opts = matrix_sdk::room::MessagesOptions::backward().from(from.as_deref());
         opts.limit = 100u32.into();
-        let Ok(page) = room.messages(opts).await else { break };
+        let Ok(page) = room.messages(opts).await else {
+            break;
+        };
         for ev in &page.chunk {
-            let Ok(AnySyncTimelineEvent::MessageLike(AnySyncMessageLikeEvent::RoomMessage(SyncMessageLikeEvent::Original(m)))) = ev.raw().deserialize() else { continue };
-            let Some(media) = attachment(&m.content.msgtype, &mut thumbs) else { continue };
-            let (name, avatar) = match room.get_member_no_sync(&m.sender).await { Ok(Some(p)) => (p.name().to_owned(), p.avatar_url().map(|u| u.to_owned())), _ => (m.sender.localpart().to_owned(), None) };
-            let who = Member { id: m.sender.to_string(), name, avatar, resolved: true };
-            out.push((media, who, m.origin_server_ts.0.into(), m.event_id.to_string()));
+            let Ok(AnySyncTimelineEvent::MessageLike(AnySyncMessageLikeEvent::RoomMessage(
+                SyncMessageLikeEvent::Original(m),
+            ))) = ev.raw().deserialize()
+            else {
+                continue;
+            };
+            let Some(media) = attachment(&m.content.msgtype, &mut thumbs) else {
+                continue;
+            };
+            let (name, avatar) = match room.get_member_no_sync(&m.sender).await {
+                Ok(Some(p)) => (p.name().to_owned(), p.avatar_url().map(|u| u.to_owned())),
+                _ => (m.sender.localpart().to_owned(), None),
+            };
+            let who = Member {
+                id: m.sender.to_string(),
+                name,
+                avatar,
+                resolved: true,
+            };
+            out.push((
+                media,
+                who,
+                m.origin_server_ts.0.into(),
+                m.event_id.to_string(),
+            ));
         }
         from = page.end;
-        if from.is_none() || out.len() >= 60 { break; }
+        if from.is_none() || out.len() >= 60 {
+            break;
+        }
     }
-    for (key, src, fmt) in thumbs { fetch_image(room.client().media(), ui.clone(), tx.clone(), key, src, fmt, (800, 600)); }
+    for (key, src, fmt) in thumbs {
+        fetch_image(
+            room.client().media(),
+            ui.clone(),
+            tx.clone(),
+            key,
+            src,
+            fmt,
+            (800, 600),
+        );
+    }
     out.reverse();
     out
 }

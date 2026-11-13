@@ -9,35 +9,39 @@
 //! eframe/egui instead of blenderui, to compare size and get selectable text,
 //! native scrollbars, colour emoji and accessibility.
 
-use std::{collections::{HashMap, HashSet}, pin::Pin, sync::Arc, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    pin::Pin,
+    sync::Arc,
+    time::Duration,
+};
 
 mod actions;
-mod rooms;
-mod roomlist;
 mod app;
+mod backend;
 mod composer;
 mod cpd;
 mod emoji;
-mod backend;
 mod geo;
 mod login;
 mod media;
 mod modals;
 mod panels;
+mod roomlist;
+mod rooms;
 mod rtc;
 mod sdk;
 mod text;
-mod video;
 mod timeline;
 mod update;
+mod video;
 
-use {actions::*, cpd::*, backend::*, emoji::*, media::*, rooms::*, sdk::*, text::*, timeline::*};
+use {actions::*, backend::*, cpd::*, emoji::*, media::*, rooms::*, sdk::*, text::*, timeline::*};
 
 use futures_util::{Stream, StreamExt};
 
 use matrix_sdk::{
     Client, Room, RoomMemberships,
-    deserialized_responses::RawSyncOrStrippedState,
     authentication::{
         matrix::MatrixSession,
         oauth::{
@@ -45,26 +49,39 @@ use matrix_sdk::{
             registration::{ApplicationType, ClientMetadata, Localized, OAuthGrantType},
         },
     },
-    encryption::{VerificationState, verification::{SasState, SasVerification, Verification, VerificationRequest, VerificationRequestState}},
+    deserialized_responses::RawSyncOrStrippedState,
+    encryption::{
+        VerificationState,
+        verification::{
+            SasState, SasVerification, Verification, VerificationRequest, VerificationRequestState,
+        },
+    },
     media::{MediaFormat, MediaRequestParameters, MediaThumbnailSettings},
     ruma::{
         OwnedMxcUri, OwnedRoomId, OwnedUserId, UserId,
         api::client::uiaa,
-        events::{SyncStateEvent, key::verification::request::ToDeviceKeyVerificationRequestEvent, room::{MediaSource, message::RoomMessageEventContent, topic::RoomTopicEventContent}},
+        events::{
+            SyncStateEvent,
+            key::verification::request::ToDeviceKeyVerificationRequestEvent,
+            room::{MediaSource, message::RoomMessageEventContent, topic::RoomTopicEventContent},
+        },
         media::Method,
         serde::Raw,
     },
     utils::UrlOrQuery,
 };
 use matrix_sdk_base::latest_event::LatestEventValue;
-use serde::{Deserialize, Serialize};
-use url::Url;
 use matrix_sdk_ui::{
     eyeball_im::{Vector, VectorDiff},
     sync_service::SyncService,
-    timeline::{EventSendState, RoomExt, Timeline, TimelineDetails, TimelineEventItemId, TimelineFocus, TimelineItem},
+    timeline::{
+        EventSendState, RoomExt, Timeline, TimelineDetails, TimelineEventItemId, TimelineFocus,
+        TimelineItem,
+    },
 };
+use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
+use url::Url;
 
 // ---------------------------------------------------------------- snapshots
 
@@ -119,7 +136,13 @@ struct Ring {
 /// A thread, as the room list and the thread index show it: named by its first message, as a room is by its name.
 /// A message in brief: who sent it (user id, name, avatar), what it says and when.
 #[derive(Clone, Debug, Default, PartialEq)]
-struct Said { id: String, who: String, avatar: Option<OwnedMxcUri>, body: String, ts: u64 }
+struct Said {
+    id: String,
+    who: String,
+    avatar: Option<OwnedMxcUri>,
+    body: String,
+    ts: u64,
+}
 
 #[derive(Clone, PartialEq)]
 struct ThreadRow {
@@ -153,7 +176,9 @@ struct Account {
 }
 
 /// What an account can be colour coded with (the nth account starts with the nth).
-const SWATCHES: [u32; 8] = [0x0dbd8b, 0x4a9eff, 0xf5a623, 0xe64f7a, 0xa66cf0, 0x2ec4c4, 0xd9d94a, 0xff7847];
+const SWATCHES: [u32; 8] = [
+    0x0dbd8b, 0x4a9eff, 0xf5a623, 0xe64f7a, 0xa66cf0, 0x2ec4c4, 0xd9d94a, 0xff7847,
+];
 
 /// A member's standing in the open room, and what we may do about it.
 #[derive(Clone, PartialEq)]
@@ -170,7 +195,14 @@ struct Power {
 
 /// A power level as people say it.
 fn role(level: i64) -> String {
-    match level { i64::MAX => "Owner".into(), 150 => "Owner (150)".into(), 100 => "Admin (100)".into(), 50 => "Mod (50)".into(), 0 => "User (0)".into(), n => format!("Custom ({n})") }
+    match level {
+        i64::MAX => "Owner".into(),
+        150 => "Owner (150)".into(),
+        100 => "Admin (100)".into(),
+        50 => "Mod (50)".into(),
+        0 => "User (0)".into(),
+        n => format!("Custom ({n})"),
+    }
 }
 
 #[derive(Clone, PartialEq)]
@@ -185,12 +217,20 @@ struct Member {
 /// Someone's standing with us: their identity verified by ours, and their devices that they
 /// have not signed themselves (id, name), then those they have.
 #[derive(Clone, Default)]
-struct Trust { verified: bool, unverified: Vec<(String, String)>, signed: Vec<(String, String)> }
+struct Trust {
+    verified: bool,
+    unverified: Vec<(String, String)>,
+    signed: Vec<(String, String)>,
+}
 
 #[derive(Clone)]
 /// Image: its key and (where the event says) its size, which the thumbnail is shown at until the original is here.
 /// Pick: a map whose centre is the location to share, started at (lat, lon).
-enum Lightbox { Image(String, u32, u32), Map(String), Pick(f64, f64) }
+enum Lightbox {
+    Image(String, u32, u32),
+    Map(String),
+    Pick(f64, f64),
+}
 
 /// The right panel.
 #[derive(Clone, PartialEq)]
@@ -243,13 +283,22 @@ struct View {
 }
 
 /// The thread open in the right panel: its root event and its timeline's state.
-struct Thread { root: String, view: View }
+struct Thread {
+    root: String,
+    view: View,
+}
 
 /// The room list's layout (app settings). `Resizable`: one scroll, each section as tall as dragged (its
 /// first ten rooms to start with). `Scrolling`: each section scrolls on its own, hairlines between them.
 /// `Whole`: one scroll with every section whole.
 #[derive(Clone, Copy, PartialEq, Default, Debug, Serialize, Deserialize)]
-enum ListStyle { #[default] Resizable, Scrolling, #[serde(alias = "Filtered")] Whole }
+enum ListStyle {
+    #[default]
+    Resizable,
+    Scrolling,
+    #[serde(alias = "Filtered")]
+    Whole,
+}
 
 /// `~/.maser/layout`: window rect, panel widths and the right panel's contents, so a relaunch
 /// draws the same skeleton before the SDK has anything to put in it.
@@ -301,8 +350,15 @@ struct Persisted {
 }
 
 impl Persisted {
-    fn load() -> Persisted { std::fs::read(data_dir().join("layout")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default() }
-    fn panel(&self) -> Panel { Self::panel_of(self.panel.as_deref()) }
+    fn load() -> Persisted {
+        std::fs::read(data_dir().join("layout"))
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default()
+    }
+    fn panel(&self) -> Panel {
+        Self::panel_of(self.panel.as_deref())
+    }
     /// (A thread is opened by `Maser::open_thread`, not from here.)
     fn panel_of(panel: Option<&str>) -> Panel {
         match panel {
@@ -310,7 +366,12 @@ impl Persisted {
             Some("threads") => Panel::Threads,
             Some("info") => Panel::Info,
             Some("files") => Panel::Files,
-            Some(p) if let Some(id) = p.strip_prefix("member:") => Panel::Member(Member { id: id.to_owned(), name: id.to_owned(), avatar: None, resolved: false }),
+            Some(p) if let Some(id) = p.strip_prefix("member:") => Panel::Member(Member {
+                id: id.to_owned(),
+                name: id.to_owned(),
+                avatar: None,
+                resolved: false,
+            }),
             _ => Panel::None,
         }
     }
@@ -321,22 +382,49 @@ enum Kind {
     /// A message: plain body, `formatted_body` when it has an HTML one, an image/video, or a
     /// location (static `m.location`, or a live share's latest beacon).
     /// `emote`: an `m.emote`, shown as "* sender body". `removed`: redacted, the body says by whom.
-    Msg { body: String, html: Option<String>, media: Option<Media>, loc: Option<Loc>, emote: bool, removed: bool },
+    Msg {
+        body: String,
+        html: Option<String>,
+        media: Option<Media>,
+        loc: Option<Loc>,
+        emote: bool,
+        removed: bool,
+    },
     /// A state change, as one line ("alice joined the room").
     State(String),
 }
 
 /// A point on the map; `live` is None for a static location, else whether the share is still on.
 #[derive(Clone, PartialEq)]
-struct Loc { lat: f64, lon: f64, live: Option<bool> }
+struct Loc {
+    lat: f64,
+    lon: f64,
+    live: Option<bool>,
+}
 
 /// An image, video or file attachment. Thumbnails are cached under `t:<key>`, originals under
 /// `f:<key>`, decoded blurhashes under `b:<hash>` in `Maser::images`.
 /// `file`: anything that is not an image or video (a card with a download button); `size` in
 /// bytes (0 unknown) and `mime` as the sender gave them.
 #[derive(Clone)]
-struct Media { key: String, source: MediaSource, blurhash: Option<String>, w: u32, h: u32, video: bool, file: bool, size: u64, mime: String, caption: Option<String>, name: String }
-impl PartialEq for Media { fn eq(&self, o: &Self) -> bool { self.key == o.key } }
+struct Media {
+    key: String,
+    source: MediaSource,
+    blurhash: Option<String>,
+    w: u32,
+    h: u32,
+    video: bool,
+    file: bool,
+    size: u64,
+    mime: String,
+    caption: Option<String>,
+    name: String,
+}
+impl PartialEq for Media {
+    fn eq(&self, o: &Self) -> bool {
+        self.key == o.key
+    }
+}
 
 #[derive(Clone, PartialEq)]
 struct Item {
@@ -372,16 +460,32 @@ struct Item {
 impl Item {
     /// Sent and known to the server (an event id, not a local echo's transaction id): can be
     /// replied to, linked and removed.
-    fn remote(&self) -> bool { self.id.starts_with('$') }
+    fn remote(&self) -> bool {
+        self.id.starts_with('$')
+    }
 }
 
 /// The message search dialog: what is asked, of this room or all, and what was found for search number `seq`.
 #[derive(Clone, Default)]
-struct Search { q: String, all: bool, hits: Vec<SearchHit>, seq: u64, busy: bool, focused: bool }
+struct Search {
+    q: String,
+    all: bool,
+    hits: Vec<SearchHit>,
+    seq: u64,
+    busy: bool,
+    focused: bool,
+}
 
 /// A message found: where it is and what it says.
 #[derive(Clone)]
-struct SearchHit { room: OwnedRoomId, room_name: String, id: String, hit: Said, before: Option<Said>, after: Option<Said> }
+struct SearchHit {
+    room: OwnedRoomId,
+    room_name: String,
+    id: String,
+    hit: Said,
+    before: Option<Said>,
+    after: Option<Said>,
+}
 
 /// What the composer is writing.
 #[derive(Clone, PartialEq, Default)]
@@ -395,7 +499,11 @@ enum Compose {
 /// A permalink being followed: scroll to this event once it is in the timeline, paginating
 /// back (`pages` so far) until it is. `settle` frames of scrolling remain once it is found.
 #[derive(Clone)]
-struct Goto { id: String, pages: u8, settle: u8 }
+struct Goto {
+    id: String,
+    pages: u8,
+    settle: u8,
+}
 
 /// The reactions the message menu offers.
 const QUICK_REACTIONS: [&str; 8] = ["👍", "👎", "😄", "🎉", "❤️", "🚀", "👀", "😢"];
@@ -415,8 +523,12 @@ const RADIUS: u8 = 8;
 const RADIUS_LARGE: u8 = 12;
 /// `--cpd-color-bg-decorative-N` / `--cpd-color-text-decorative-N`, N = 1..=6.
 const DECORATIVE: [(Tok, Tok); 6] = [
-    (cpd::BG_DECORATIVE_1, cpd::TEXT_DECORATIVE_1), (cpd::BG_DECORATIVE_2, cpd::TEXT_DECORATIVE_2), (cpd::BG_DECORATIVE_3, cpd::TEXT_DECORATIVE_3),
-    (cpd::BG_DECORATIVE_4, cpd::TEXT_DECORATIVE_4), (cpd::BG_DECORATIVE_5, cpd::TEXT_DECORATIVE_5), (cpd::BG_DECORATIVE_6, cpd::TEXT_DECORATIVE_6),
+    (cpd::BG_DECORATIVE_1, cpd::TEXT_DECORATIVE_1),
+    (cpd::BG_DECORATIVE_2, cpd::TEXT_DECORATIVE_2),
+    (cpd::BG_DECORATIVE_3, cpd::TEXT_DECORATIVE_3),
+    (cpd::BG_DECORATIVE_4, cpd::TEXT_DECORATIVE_4),
+    (cpd::BG_DECORATIVE_5, cpd::TEXT_DECORATIVE_5),
+    (cpd::BG_DECORATIVE_6, cpd::TEXT_DECORATIVE_6),
 ];
 
 /// Compound's `useIdColorHash`: sum of UTF-16 code units mod 6.
@@ -432,55 +544,101 @@ fn decorative(id: &str) -> (Tok, Tok) {
 
 /// Drop the legacy plain-text reply fallback ("> <@u> quoted\n\nbody").
 fn strip_reply_fallback(body: &str) -> String {
-    if !body.starts_with("> ") { return body.to_owned(); }
-    body.split_once("\n\n").map_or_else(String::new, |(_, rest)| rest.to_owned())
+    if !body.starts_with("> ") {
+        return body.to_owned();
+    }
+    body.split_once("\n\n")
+        .map_or_else(String::new, |(_, rest)| rest.to_owned())
 }
 
 /// Seconds since launch, for MASER_TRACE lines.
 fn t() -> f64 {
     static T0: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
-    T0.get_or_init(std::time::Instant::now).elapsed().as_secs_f64()
+    T0.get_or_init(std::time::Instant::now)
+        .elapsed()
+        .as_secs_f64()
 }
 
 fn clock(ts: u64) -> String {
     use chrono::TimeZone;
-    chrono::Local.timestamp_millis_opt(ts as i64).single().map(|t| t.format("%H:%M").to_string()).unwrap_or_default()
+    chrono::Local
+        .timestamp_millis_opt(ts as i64)
+        .single()
+        .map(|t| t.format("%H:%M").to_string())
+        .unwrap_or_default()
 }
 
 /// Where a room goes in the room list.
 #[derive(Clone, Copy, PartialEq, Debug)]
-enum Section { Fav, Invite, Dm, Room, Low }
+enum Section {
+    Fav,
+    Invite,
+    Dm,
+    Room,
+    Low,
+}
 
 /// The room list's sections, in order, with their labels (which also key their saved layout).
-const SECTIONS: [(Section, &str); 5] = [(Section::Invite, "Invites"), (Section::Fav, "Favourites"), (Section::Dm, "People"), (Section::Room, "Rooms"), (Section::Low, "Low priority")];
+const SECTIONS: [(Section, &str); 5] = [
+    (Section::Invite, "Invites"),
+    (Section::Fav, "Favourites"),
+    (Section::Dm, "People"),
+    (Section::Room, "Rooms"),
+    (Section::Low, "Low priority"),
+];
 
 /// A joined space, what it lists as children (rooms and spaces) and which of our accounts are in it.
 #[derive(Clone, PartialEq)]
-struct Space { id: OwnedRoomId, name: String, avatar: Option<OwnedMxcUri>, children: Vec<OwnedRoomId>, who: Vec<OwnedUserId> }
+struct Space {
+    id: OwnedRoomId,
+    name: String,
+    avatar: Option<OwnedMxcUri>,
+    children: Vec<OwnedRoomId>,
+    who: Vec<OwnedUserId>,
+}
 
 /// When something happened, in full: the date, year and time.
 fn dated(ts: u64) -> String {
     use chrono::TimeZone;
-    chrono::Local.timestamp_millis_opt(ts as i64).single().map(|t| t.format("%-d %b %Y, %H:%M").to_string()).unwrap_or_default()
+    chrono::Local
+        .timestamp_millis_opt(ts as i64)
+        .single()
+        .map(|t| t.format("%-d %b %Y, %H:%M").to_string())
+        .unwrap_or_default()
 }
 
 /// When something happened, briefly, for the room list: the time today, the weekday within the
 /// last week, else the date.
 fn brief(ts: u64) -> String {
     use chrono::TimeZone;
-    let Some(t) = chrono::Local.timestamp_millis_opt(ts as i64).single() else { return String::new() };
+    let Some(t) = chrono::Local.timestamp_millis_opt(ts as i64).single() else {
+        return String::new();
+    };
     let days = (chrono::Local::now().date_naive() - t.date_naive()).num_days();
-    t.format(match days { 0 => "%H:%M", 1..7 => "%a", _ => "%-d %b" }).to_string()
+    t.format(match days {
+        0 => "%H:%M",
+        1..7 => "%a",
+        _ => "%-d %b",
+    })
+    .to_string()
 }
 
 enum Cmd {
     /// The directory, new chats and rooms, invites and room settings (see `rooms`).
     Rooms(RoomCmd),
-    Login { hs: String, user: String, pass: String },
+    Login {
+        hs: String,
+        user: String,
+        pass: String,
+    },
     /// OIDC (MAS): open the browser, wait for the loopback redirect.
-    Oidc { hs: String },
+    Oidc {
+        hs: String,
+    },
     /// Does this homeserver advertise OAuth 2.0 (native OIDC) login? Hides the password form.
-    Probe { hs: String },
+    Probe {
+        hs: String,
+    },
     Open(OwnedRoomId),
     /// The wrapped command is about the open thread's timeline, not the room's.
     InThread(Box<Cmd>),
@@ -585,19 +743,31 @@ type Flow = Arc<std::sync::Mutex<(Option<VerificationRequest>, Option<SasVerific
 
 /// Where the session-verification modal is.
 #[derive(Clone, PartialEq)]
-enum Verify { Idle, Busy(String), Emoji(Vec<(&'static str, &'static str)>), Done, Failed(String) }
+enum Verify {
+    Idle,
+    Busy(String),
+    Emoji(Vec<(&'static str, &'static str)>),
+    Done,
+    Failed(String),
+}
 
 /// What `session.json` holds: homeserver + either auth API's session.
 #[derive(Serialize, Deserialize)]
 #[serde(untagged)]
 enum Saved {
     Matrix(MatrixSession),
-    OAuth { client_id: String, user: UserSession },
+    OAuth {
+        client_id: String,
+        user: UserSession,
+    },
 }
 
 // ---------------------------------------------------------------- view
 
-use egui::{Align, Color32, FontId, Label, Layout, Rect, RichText, Sense, Stroke, TextEdit, TextFormat, Vec2, pos2, text::LayoutJob};
+use egui::{
+    Align, Color32, FontId, Label, Layout, Rect, RichText, Sense, Stroke, TextEdit, TextFormat,
+    Vec2, pos2, text::LayoutJob,
+};
 
 type Image = egui::ColorImage;
 
@@ -617,7 +787,9 @@ impl UiSender {
 
 /// The light theme is on.
 static LIGHT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-fn light() -> bool { LIGHT.load(std::sync::atomic::Ordering::Relaxed) }
+fn light() -> bool {
+    LIGHT.load(std::sync::atomic::Ordering::Relaxed)
+}
 
 /// A colour token as the theme in use has it.
 fn c(t: Tok) -> Color32 {
@@ -626,7 +798,9 @@ fn c(t: Tok) -> Color32 {
 }
 
 /// A colour that is the same in both themes (account swatches, colours messages ask for), from 0xRRGGBB.
-fn rgb(x: u32) -> Color32 { Color32::from_rgb((x >> 16) as u8, (x >> 8) as u8, x as u8) }
+fn rgb(x: u32) -> Color32 {
+    Color32::from_rgb((x >> 16) as u8, (x >> 8) as u8, x as u8)
+}
 
 /// Dialog widths: confirmations, forms, and things to read.
 const NARROW: f32 = 320.0;
@@ -640,18 +814,38 @@ fn dialog(id: egui::Id, ctx: &egui::Context) -> egui::Modal {
 
 /// What a dialog's button does: the thing the dialog is for, anything else, or something that cannot be undone.
 #[derive(Clone, Copy, PartialEq)]
-enum Act { Primary, Secondary, Destructive }
+enum Act {
+    Primary,
+    Secondary,
+    Destructive,
+}
 
 /// A Compound button (a 36 px pill, semibold) for a dialog's actions: `ui.add(action("Save", Act::Primary))`.
 /// Buttons inline in panels and menus are plain `ui.button`s, which the style keeps smaller.
 // ponytail: the solid kinds have no hover or pressed shade (egui paints an explicit fill as given); a widget of our own if that is missed.
 fn action(text: impl Into<String>, kind: Act) -> egui::Button<'static> {
     let (fill, ink, edge) = match kind {
-        Act::Primary => (cpd::BG_ACTION_PRIMARY_REST, cpd::TEXT_ON_SOLID_PRIMARY, Stroke::NONE),
-        Act::Destructive => (cpd::BG_CRITICAL_PRIMARY, cpd::TEXT_ON_SOLID_PRIMARY, Stroke::NONE),
-        Act::Secondary => (BG_CANVAS, TEXT_PRIMARY, Stroke::new(BORDER_WIDTH_1, c(BORDER))),
+        Act::Primary => (
+            cpd::BG_ACTION_PRIMARY_REST,
+            cpd::TEXT_ON_SOLID_PRIMARY,
+            Stroke::NONE,
+        ),
+        Act::Destructive => (
+            cpd::BG_CRITICAL_PRIMARY,
+            cpd::TEXT_ON_SOLID_PRIMARY,
+            Stroke::NONE,
+        ),
+        Act::Secondary => (
+            BG_CANVAS,
+            TEXT_PRIMARY,
+            Stroke::new(BORDER_WIDTH_1, c(BORDER)),
+        ),
     };
-    egui::Button::new(bold(text).color(c(ink))).fill(c(fill)).stroke(edge).corner_radius(SPACE_9X / 2.0).min_size(Vec2::new(SPACE_20X, SPACE_9X))
+    egui::Button::new(bold(text).color(c(ink)))
+        .fill(c(fill))
+        .stroke(edge)
+        .corner_radius(SPACE_9X / 2.0)
+        .min_size(Vec2::new(SPACE_20X, SPACE_9X))
 }
 
 /// A heading over a group of settings.
@@ -661,14 +855,28 @@ fn section(ui: &mut egui::Ui, title: &str) {
 }
 
 /// A faint wash over the background (hover, placeholders): lighter on dark, darker on light.
-fn veil(alpha: u8) -> Color32 { if light() { Color32::from_black_alpha(alpha) } else { Color32::from_white_alpha(alpha) } }
+fn veil(alpha: u8) -> Color32 {
+    if light() {
+        Color32::from_black_alpha(alpha)
+    } else {
+        Color32::from_white_alpha(alpha)
+    }
+}
 
 /// Dress egui in the theme: Compound's canvas background, primary text, subtle fills and hairlines.
 fn apply_theme(ctx: &egui::Context, on_light: bool) {
     LIGHT.store(on_light, std::sync::atomic::Ordering::Relaxed);
-    ctx.set_theme(if on_light { egui::Theme::Light } else { egui::Theme::Dark });
+    ctx.set_theme(if on_light {
+        egui::Theme::Light
+    } else {
+        egui::Theme::Dark
+    });
     ctx.all_styles_mut(|s| {
-        s.visuals = if on_light { egui::Visuals::light() } else { egui::Visuals::dark() };
+        s.visuals = if on_light {
+            egui::Visuals::light()
+        } else {
+            egui::Visuals::dark()
+        };
         let v = &mut s.visuals;
         v.panel_fill = c(BG_CANVAS);
         v.window_fill = c(BG_CANVAS);
@@ -693,18 +901,32 @@ fn apply_theme(ctx: &egui::Context, on_light: bool) {
             (T::Button, FontId::proportional(FONT_SIZE_BODY_SM)),
             (T::Monospace, FontId::monospace(FONT_SIZE_BODY_SM)),
             (T::Heading, FontId::new(FONT_SIZE_HEADING_SM, bold_family())),
-        ].into();
+        ]
+        .into();
         // Its 4 px grid, and its shapes: inputs and inline buttons 8, menus and dialogs 12.
         s.spacing.item_spacing = Vec2::new(SPACE_2X, SPACE_1X);
         s.spacing.button_padding = Vec2::new(SPACE_3X, SPACE_1X);
         s.spacing.interact_size.y = SPACE_7X;
         s.spacing.menu_margin = egui::Margin::same(SPACE_2X as i8);
         s.spacing.window_margin = egui::Margin::same(SPACE_6X as i8);
-        for w in [&mut v.widgets.noninteractive, &mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active, &mut v.widgets.open] { w.corner_radius = RADIUS.into(); }
+        for w in [
+            &mut v.widgets.noninteractive,
+            &mut v.widgets.inactive,
+            &mut v.widgets.hovered,
+            &mut v.widgets.active,
+            &mut v.widgets.open,
+        ] {
+            w.corner_radius = RADIUS.into();
+        }
         v.menu_corner_radius = RADIUS_LARGE.into();
         v.window_corner_radius = RADIUS_LARGE.into();
         v.window_stroke = Stroke::new(BORDER_WIDTH_1, c(BORDER));
-        v.popup_shadow = egui::Shadow { offset: [0, 4], blur: 24, spread: 0, color: Color32::from_black_alpha(if on_light { 26 } else { 96 }) };
+        v.popup_shadow = egui::Shadow {
+            offset: [0, 4],
+            blur: 24,
+            spread: 0,
+            color: Color32::from_black_alpha(if on_light { 26 } else { 96 }),
+        };
         v.window_shadow = v.popup_shadow;
     });
 }
@@ -950,7 +1172,9 @@ struct Maser {
 }
 
 /// A line for the log (stderr: ~/.maser/maser.log when launched as an app), with the time.
-fn note(what: &str) { eprintln!("{} maser: {what}", chrono::Local::now().format("%F %T")); }
+fn note(what: &str) {
+    eprintln!("{} maser: {what}", chrono::Local::now().format("%F %T"));
+}
 
 fn data_dir() -> std::path::PathBuf {
     let d = std::env::home_dir().unwrap_or_default().join(".maser");
@@ -969,7 +1193,10 @@ fn main() {
     // after which stores, sockets and logins all fail. Ask for more (10240 is macOS's most).
     #[cfg(unix)]
     unsafe {
-        let mut l = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+        let mut l = libc::rlimit {
+            rlim_cur: 0,
+            rlim_max: 0,
+        };
         if libc::getrlimit(libc::RLIMIT_NOFILE, &mut l) == 0 && l.rlim_cur < 10240 {
             l.rlim_cur = l.rlim_max.min(10240);
             libc::setrlimit(libc::RLIMIT_NOFILE, &l);
@@ -978,76 +1205,152 @@ fn main() {
     // Launched as an app (stderr is /dev/null: a device, but no terminal; not a pipe or a file, which whoever ran us reads), what we print goes to ~/.maser/maser.log: sync trouble
     // (`note`), errors, a panic's message. Kept to about a megabyte, with the one before beside it.
     #[cfg(unix)]
-    if !std::io::IsTerminal::is_terminal(&std::io::stderr()) && unsafe { let mut st: libc::stat = std::mem::zeroed(); libc::fstat(2, &mut st) != 0 || st.st_mode & libc::S_IFMT == libc::S_IFCHR } {
+    if !std::io::IsTerminal::is_terminal(&std::io::stderr())
+        && unsafe {
+            let mut st: libc::stat = std::mem::zeroed();
+            libc::fstat(2, &mut st) != 0 || st.st_mode & libc::S_IFMT == libc::S_IFCHR
+        }
+    {
         use std::os::fd::AsRawFd;
         let path = data_dir().join("maser.log");
-        if std::fs::metadata(&path).is_ok_and(|m| m.len() > 1 << 20) { let _ = std::fs::rename(&path, path.with_extension("log.old")); }
-        if let Ok(f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) { unsafe { libc::dup2(f.as_raw_fd(), 2); } }
+        if std::fs::metadata(&path).is_ok_and(|m| m.len() > 1 << 20) {
+            let _ = std::fs::rename(&path, path.with_extension("log.old"));
+        }
+        if let Ok(f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)
+        {
+            unsafe {
+                libc::dup2(f.as_raw_fd(), 2);
+            }
+        }
     }
     note(&format!("started, version {}", update::VERSION));
-    rustls::crypto::ring::default_provider().install_default().expect("rustls provider");
+    rustls::crypto::ring::default_provider()
+        .install_default()
+        .expect("rustls provider");
     // `maser --screenshot out.png [--wait secs]`: capture the window after `wait` seconds and exit.
     let shot = std::env::args().skip_while(|a| a != "--screenshot").nth(1);
-    let wait: f64 = std::env::args().skip_while(|a| a != "--wait").nth(1).and_then(|w| w.parse().ok()).unwrap_or(5.0);
-    let icon = image::load_from_memory(include_bytes!("../assets/icon.png")).ok().map(|icon| {
-        let mut rgba = icon.to_rgba8();
-        for p in rgba.pixels_mut() { if p.0[0] < 24 && p.0[1] < 24 && p.0[2] < 24 { p.0[3] = 0; } } // black corners -> transparent
-        egui::IconData { width: rgba.width(), height: rgba.height(), rgba: rgba.into_raw() }
-    });
+    let wait: f64 = std::env::args()
+        .skip_while(|a| a != "--wait")
+        .nth(1)
+        .and_then(|w| w.parse().ok())
+        .unwrap_or(5.0);
+    let icon = image::load_from_memory(include_bytes!("../assets/icon.png"))
+        .ok()
+        .map(|icon| {
+            let mut rgba = icon.to_rgba8();
+            for p in rgba.pixels_mut() {
+                if p.0[0] < 24 && p.0[1] < 24 && p.0[2] < 24 {
+                    p.0[3] = 0;
+                }
+            } // black corners -> transparent
+            egui::IconData {
+                width: rgba.width(),
+                height: rgba.height(),
+                rgba: rgba.into_raw(),
+            }
+        });
     let saved = Persisted::load();
     let mut viewport = egui::ViewportBuilder::default().with_title("maser");
     viewport = match saved.win {
-        Some([x, y, w, h]) if w > 100.0 && h > 100.0 => viewport.with_position([x, y]).with_inner_size([w, h]),
+        Some([x, y, w, h]) if w > 100.0 && h > 100.0 => {
+            viewport.with_position([x, y]).with_inner_size([w, h])
+        }
         _ => viewport.with_inner_size([900.0, 600.0]),
     };
     viewport = viewport.with_min_inner_size([200.0 + Maser::CENTRE_MIN + 160.0, 300.0]);
-    if let Some(icon) = icon { viewport = viewport.with_icon(icon); }
+    if let Some(icon) = icon {
+        viewport = viewport.with_icon(icon);
+    }
     // Test runs: macOS stops painting an occluded window, which would stall the frame-driven hook
     // steps and the screenshot, so keep it on top.
-    if shot.is_some() { viewport = viewport.with_always_on_top(); }
-    let opts = eframe::NativeOptions { viewport, ..Default::default() };
-    eframe::run_native("maser", opts, Box::new(move |cc| {
-        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
-        let (ui_tx, ui_rx) = std::sync::mpsc::channel();
-        install_fonts(&cc.egui_ctx);
-        // Animated scroll targets outlive the frame that set them and fight the offset
-        // corrections the timeline makes when history is prepended.
-        // Pad, prepend and stale-offset corrections can each need a re-run of the same frame.
-        cc.egui_ctx.options_mut(|o| o.max_passes = std::num::NonZeroUsize::new(4).unwrap());
-        apply_theme(&cc.egui_ctx, saved.light);
-        cc.egui_ctx.all_styles_mut(|s| {
-            s.scroll_animation = egui::style::ScrollAnimation::none();
-            // No kinetic coasting or rubber band: a programmatic offset past the previous frame's
-            // bounds (prepend shift, window shrink) would otherwise be treated as overscroll and
-            // spring back, leaving a velocity that coasts for half a second (the "drift").
-            s.spacing.scroll.kinetic = egui::style::KineticScrollStyle { decay_time: 0.0, rubber_band: false, ..Default::default() };
-        });
-        let ui = UiSender { tx: ui_tx, ctx: cc.egui_ctx.clone() };
-        let saved = saved.clone();
-        let mut app = Maser::fresh(tx, ui_rx);
-        app.panel = saved.panel();
-        app.seen = saved.clone(); app.layout = saved;
-        app.send_off();
-        app.shot = shot.map(|p| (p, std::time::Instant::now(), wait));
-        std::thread::spawn(move || {
-            tokio::runtime::Builder::new_multi_thread().enable_all().worker_threads(2).build().unwrap().block_on(backend(rx, ui));
-        });
-        Ok(Box::new(app))
-    })).expect("eframe");
+    if shot.is_some() {
+        viewport = viewport.with_always_on_top();
+    }
+    let opts = eframe::NativeOptions {
+        viewport,
+        ..Default::default()
+    };
+    eframe::run_native(
+        "maser",
+        opts,
+        Box::new(move |cc| {
+            let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+            let (ui_tx, ui_rx) = std::sync::mpsc::channel();
+            install_fonts(&cc.egui_ctx);
+            // Animated scroll targets outlive the frame that set them and fight the offset
+            // corrections the timeline makes when history is prepended.
+            // Pad, prepend and stale-offset corrections can each need a re-run of the same frame.
+            cc.egui_ctx
+                .options_mut(|o| o.max_passes = std::num::NonZeroUsize::new(4).unwrap());
+            apply_theme(&cc.egui_ctx, saved.light);
+            cc.egui_ctx.all_styles_mut(|s| {
+                s.scroll_animation = egui::style::ScrollAnimation::none();
+                // No kinetic coasting or rubber band: a programmatic offset past the previous frame's
+                // bounds (prepend shift, window shrink) would otherwise be treated as overscroll and
+                // spring back, leaving a velocity that coasts for half a second (the "drift").
+                s.spacing.scroll.kinetic = egui::style::KineticScrollStyle {
+                    decay_time: 0.0,
+                    rubber_band: false,
+                    ..Default::default()
+                };
+            });
+            let ui = UiSender {
+                tx: ui_tx,
+                ctx: cc.egui_ctx.clone(),
+            };
+            let saved = saved.clone();
+            let mut app = Maser::fresh(tx, ui_rx);
+            app.panel = saved.panel();
+            app.seen = saved.clone();
+            app.layout = saved;
+            app.send_off();
+            app.shot = shot.map(|p| (p, std::time::Instant::now(), wait));
+            std::thread::spawn(move || {
+                tokio::runtime::Builder::new_multi_thread()
+                    .enable_all()
+                    .worker_threads(2)
+                    .build()
+                    .unwrap()
+                    .block_on(backend(rx, ui));
+            });
+            Ok(Box::new(app))
+        }),
+    )
+    .expect("eframe");
 }
 
 /// Sizes, gaps and colours come from Compound's tokens (cpd.rs), not from numbers at the call site.
 #[test]
 fn no_literal_sizes() {
-    let needles = [[".si", "ze("].concat(), ["add_sp", "ace("].concat(), ["FontId::prop", "ortional("].concat(), ["Modal", "::new("].concat(), [" c(", "0x"].concat()];
+    let needles = [
+        [".si", "ze("].concat(),
+        ["add_sp", "ace("].concat(),
+        ["FontId::prop", "ortional("].concat(),
+        ["Modal", "::new("].concat(),
+        [" c(", "0x"].concat(),
+    ];
     for f in std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/src")).unwrap() {
         let path = f.unwrap().path();
         // (rtc.rs: the call view, not swept yet.)
-        if path.ends_with("cpd.rs") || path.ends_with("rtc.rs") { continue; }
+        if path.ends_with("cpd.rs") || path.ends_with("rtc.rs") {
+            continue;
+        }
         for (n, line) in std::fs::read_to_string(&path).unwrap().lines().enumerate() {
             for needle in &needles {
-                let literal = line.match_indices(needle.as_str()).any(|(i, _)| needle.ends_with("0x") || needle.starts_with("Modal") && !line.contains("popup(&ctx") || line[i + needle.len()..].starts_with(|c: char| c.is_ascii_digit()));
-                assert!(!literal, "{}:{}: use a cpd token (or `dialog`) for `{needle}`", path.display(), n + 1);
+                let literal = line.match_indices(needle.as_str()).any(|(i, _)| {
+                    needle.ends_with("0x")
+                        || needle.starts_with("Modal") && !line.contains("popup(&ctx")
+                        || line[i + needle.len()..].starts_with(|c: char| c.is_ascii_digit())
+                });
+                assert!(
+                    !literal,
+                    "{}:{}: use a cpd token (or `dialog`) for `{needle}`",
+                    path.display(),
+                    n + 1
+                );
             }
         }
     }

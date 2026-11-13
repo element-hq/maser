@@ -6,10 +6,15 @@
 /// or when the user denied access.
 #[cfg(target_os = "macos")]
 mod imp {
-    use std::sync::{Arc, Mutex};
-    use objc2::{ClassType, DeclaredClass, declare_class, msg_send_id, mutability, rc::Retained, runtime::ProtocolObject};
+    use objc2::{
+        ClassType, DeclaredClass, declare_class, msg_send_id, mutability, rc::Retained,
+        runtime::ProtocolObject,
+    };
+    use objc2_core_location::{
+        CLAuthorizationStatus, CLLocation, CLLocationManager, CLLocationManagerDelegate,
+    };
     use objc2_foundation::{NSArray, NSObject, NSObjectProtocol};
-    use objc2_core_location::{CLAuthorizationStatus, CLLocation, CLLocationManager, CLLocationManagerDelegate};
+    use std::sync::{Arc, Mutex};
 
     type Fix = Arc<Mutex<Option<(f64, f64)>>>;
     declare_class!(
@@ -45,7 +50,11 @@ mod imp {
         }
     );
 
-    pub struct Geo { manager: Retained<CLLocationManager>, _delegate: Retained<Delegate>, fix: Fix }
+    pub struct Geo {
+        manager: Retained<CLLocationManager>,
+        _delegate: Retained<Delegate>,
+        fix: Fix,
+    }
     impl Geo {
         /// Main thread only (callbacks come through the run loop): called from the UI.
         pub fn start() -> Self {
@@ -54,7 +63,11 @@ mod imp {
             let manager = unsafe { CLLocationManager::new() };
             // The delegate's authorization callback asks for permission and starts updates.
             unsafe { manager.setDelegate(Some(ProtocolObject::from_ref(&*delegate))) };
-            Geo { manager, _delegate: delegate, fix }
+            Geo {
+                manager,
+                _delegate: delegate,
+                fix,
+            }
         }
         pub fn get(&self) -> Option<(f64, f64)> {
             let _ = &self.manager;
@@ -75,19 +88,36 @@ mod imp {
         pub fn start() -> Self {
             let fix = Fix::default();
             let out = fix.clone();
-            std::thread::spawn(move || if let Err(e) = watch(&out) && std::env::var_os("MASER_TRACE").is_some() { eprintln!("geo: {e}"); });
+            std::thread::spawn(move || {
+                if let Err(e) = watch(&out)
+                    && std::env::var_os("MASER_TRACE").is_some()
+                {
+                    eprintln!("geo: {e}");
+                }
+            });
             Geo(fix)
         }
-        pub fn get(&self) -> Option<(f64, f64)> { *self.0.lock().unwrap() }
+        pub fn get(&self) -> Option<(f64, f64)> {
+            *self.0.lock().unwrap()
+        }
     }
 
     /// GeoClue2: a client on the system bus, whose LocationUpdated signal names each new fix.
     #[cfg(target_os = "linux")]
     fn watch(fix: &Fix) -> zbus::Result<()> {
-        use zbus::{blocking::{Connection, Proxy}, zvariant::OwnedObjectPath};
+        use zbus::{
+            blocking::{Connection, Proxy},
+            zvariant::OwnedObjectPath,
+        };
         const DEST: &str = "org.freedesktop.GeoClue2";
         let bus = Connection::system()?;
-        let client: OwnedObjectPath = Proxy::new(&bus, DEST, "/org/freedesktop/GeoClue2/Manager", "org.freedesktop.GeoClue2.Manager")?.call("GetClient", &())?;
+        let client: OwnedObjectPath = Proxy::new(
+            &bus,
+            DEST,
+            "/org/freedesktop/GeoClue2/Manager",
+            "org.freedesktop.GeoClue2.Manager",
+        )?
+        .call("GetClient", &())?;
         let client = Proxy::new(&bus, DEST, client, "org.freedesktop.GeoClue2.Client")?;
         client.set_property("DesktopId", "maser")?;
         let updates = client.receive_signal("LocationUpdated")?;
@@ -95,7 +125,8 @@ mod imp {
         for msg in updates {
             let (_old, new): (OwnedObjectPath, OwnedObjectPath) = msg.body().deserialize()?;
             let at = Proxy::new(&bus, DEST, new, "org.freedesktop.GeoClue2.Location")?;
-            *fix.lock().unwrap() = Some((at.get_property("Latitude")?, at.get_property("Longitude")?));
+            *fix.lock().unwrap() =
+                Some((at.get_property("Latitude")?, at.get_property("Longitude")?));
         }
         Ok(())
     }
@@ -105,14 +136,21 @@ mod imp {
     fn watch(fix: &Fix) -> windows::core::Result<()> {
         let locator = windows::Devices::Geolocation::Geolocator::new()?;
         loop {
-            let at = locator.GetGeopositionAsync()?.get()?.Coordinate()?.Point()?.Position()?;
+            let at = locator
+                .GetGeopositionAsync()?
+                .get()?
+                .Coordinate()?
+                .Point()?
+                .Position()?;
             *fix.lock().unwrap() = Some((at.Latitude, at.Longitude));
             std::thread::sleep(std::time::Duration::from_secs(10));
         }
     }
 
     #[cfg(not(any(target_os = "linux", windows)))]
-    fn watch(_: &Fix) -> Result<(), String> { Err("no location service on this platform".into()) }
+    fn watch(_: &Fix) -> Result<(), String> {
+        Err("no location service on this platform".into())
+    }
 }
 
 pub(crate) use imp::Geo;
