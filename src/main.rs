@@ -652,6 +652,8 @@ enum Cmd {
     OpenThread(OwnedRoomId, Option<String>),
     /// List the room's threads.
     Threads(OwnedRoomId),
+    /// List more of them: the next (older) page.
+    MoreThreads(OwnedRoomId),
     /// List the room's attachments (for the files panel).
     Files(OwnedRoomId),
     /// Send a text message, as a reply when an event id is given.
@@ -1144,6 +1146,11 @@ struct Maser {
     thread: Option<Thread>,
     in_thread: bool,
     threads: Option<Vec<ThreadRow>>,
+    /// There are older threads than those listed; the next page of them is asked for; and it has
+    /// come (so the list stays where it was, under what was added above).
+    threads_more: bool,
+    threads_asked: bool,
+    threads_shift: bool,
     /// The open room's attachments, oldest first (`None` while they are fetched): (it, who sent
     /// it, when).
     files: Option<Vec<(Media, Member, u64, String)>>,

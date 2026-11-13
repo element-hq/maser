@@ -1,6 +1,9 @@
 //! The SDK side's state: client, sync, the open room's timeline and its snapshot for the view.
 
 use super::*;
+pub(crate) use matrix_sdk_ui::timeline::thread_list_service::{
+    ThreadListPaginationState, ThreadListService,
+};
 
 pub(crate) async fn build_client(hs: &str, dir: &std::path::Path) -> anyhow_lite::Result<Client> {
     use matrix_sdk::{config::StoreConfig, cross_process_lock::CrossProcessLockConfig};
@@ -121,6 +124,9 @@ pub(crate) struct Sdk {
     /// Threads per room for the room list, and the (activity, unread count) each was listed at.
     pub(crate) thread_rows: Arc<std::sync::Mutex<HashMap<OwnedRoomId, Vec<ThreadRow>>>>,
     pub(crate) listed: HashMap<OwnedRoomId, (u64, u64)>,
+    /// The threads panel's list, of the room it is open on: kept to page on through (and it
+    /// follows new replies).
+    pub(crate) thread_list: Option<(OwnedRoomId, Arc<ThreadListService>)>,
     /// What reactions previewed in the room list were to: the target event's first line.
     pub(crate) reacted: Arc<std::sync::Mutex<HashMap<matrix_sdk::ruma::OwnedEventId, String>>>,
     /// The display names of those the room list's previews are by, per room (None: they have
@@ -489,6 +495,7 @@ impl Sdk {
             in_thread: false,
             thread_rows: Default::default(),
             listed: HashMap::new(),
+            thread_list: None,
             reacted: Default::default(),
             senders: HashMap::new(),
         })
@@ -1461,14 +1468,18 @@ fn clip_keeps_words_whole() {
 }
 
 pub(crate) async fn list_threads(room: &Room) -> Vec<ThreadRow> {
-    use matrix_sdk::ruma::events::room::message::{MessageFormat, MessageType};
-    let service =
-        matrix_sdk_ui::timeline::thread_list_service::ThreadListService::new(room.clone());
-    // ponytail: the first page only; page on (and keep the service, which follows new replies) for
-    // rooms with more.
+    let service = ThreadListService::new(room.clone());
+    // ponytail: the first page only (the room list shows the lately active, which are on it); the
+    // threads panel pages on, with a service of its own.
     if let Err(e) = service.paginate().await {
         eprintln!("maser: threads: {e:?}");
     }
+    thread_rows(&service)
+}
+
+/// The threads a list service has loaded so far, newest first.
+pub(crate) fn thread_rows(service: &ThreadListService) -> Vec<ThreadRow> {
+    use matrix_sdk::ruma::events::room::message::{MessageFormat, MessageType};
     // "Who: what they said" (its first line), as a room's preview; and, where it is formatted,
     // ("who: ", its HTML).
     let said = |e: &matrix_sdk_ui::timeline::thread_list_service::ThreadListItemEvent| {
