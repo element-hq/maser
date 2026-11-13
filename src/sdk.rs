@@ -358,9 +358,8 @@ impl Sdk {
                 }
             },
         );
-        // Someone joined, left or was invited: the open room's member list (if it is loaded) is
-        // read again. ponytail: a reload per member event; coalesce if a room with mass
-        // joins makes it churn.
+        // Someone joined, left or was invited: the open room's member list is out of date (its
+        // panel reads it again, at its own pace: member events can come by the hundred).
         let ui2 = ui.clone();
         client.add_event_handler(
             move |_: matrix_sdk::ruma::events::room::member::SyncRoomMemberEvent, room: Room| {
@@ -368,8 +367,8 @@ impl Sdk {
                 async move {
                     let id = room.room_id().to_owned();
                     ui.send(move |m| {
-                        if m.selected.as_ref() == Some(&id) && !m.members.is_empty() {
-                            m.send(Cmd::Members(id));
+                        if m.selected.as_ref() == Some(&id) {
+                            m.members_stale = true;
                         }
                     });
                 }

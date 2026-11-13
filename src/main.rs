@@ -866,6 +866,36 @@ fn action(text: impl Into<String>, kind: Act) -> egui::Button<'static> {
         .min_size(Vec2::new(SPACE_20X, SPACE_9X))
 }
 
+/// Nothing has the keyboard, and it is a dialog field's to take: not in the frame Enter is pressed,
+/// when a one-line field has just let go of it for the dialog's action (`confirmed`) to see.
+fn unclaimed(ctx: &egui::Context) -> bool {
+    ctx.memory(|m| m.focused().is_none()) && !ctx.input(|i| i.key_pressed(egui::Key::Enter))
+}
+
+/// A dialog's positive action, as drawn: it has the keyboard (so Enter does it) unless something
+/// else in the dialog does, and Enter in a one-line field (which lets go of the keyboard at it)
+/// does it too. True when it is to be done.
+fn confirmed(r: egui::Response) -> bool {
+    // (Not the Enter that opened the dialog: only one pressed in a dialog already showing.)
+    let frame = r.ctx.cumulative_frame_nr();
+    let before = r.ctx.data_mut(|d| d.get_temp::<u64>(r.id));
+    if before != Some(frame) {
+        r.ctx.data_mut(|d| d.insert_temp(r.id, frame));
+    }
+    let free = r.enabled() && r.ctx.memory(|m| m.focused().is_none());
+    if free {
+        r.request_focus();
+    }
+    let enter = free
+        && before.is_some_and(|b| b + 1 == frame)
+        && r.ctx.input(|i| i.key_pressed(egui::Key::Enter));
+    r.clicked() || enter
+}
+
+/// The least time between two readings of the member list (each is a pass over the store, on the
+/// loop that everything else waits its turn on).
+const MEMBERS_EVERY: f64 = 3.0;
+
 /// A heading over a group of settings.
 fn section(ui: &mut egui::Ui, title: &str) {
     ui.add_space(SPACE_4X);
@@ -1166,6 +1196,10 @@ struct Maser {
     members: Vec<Member>,
     /// Those of `members` who are invited and have not joined: their own section of the list.
     invited: HashSet<String>,
+    /// Membership has changed since the list was read; and when it was last asked for (it is
+    /// asked for again no sooner than `MEMBERS_EVERY` later, however much changes or fails).
+    members_stale: bool,
+    members_asked: f64,
     /// How many of the newest timeline items are rendered; grows as the user scrolls up.
     shown: usize,
     /// Scroll the timeline to its newest message on the next frame (room just opened / sent).
