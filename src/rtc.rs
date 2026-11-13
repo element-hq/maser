@@ -383,7 +383,8 @@ async fn run(
     push(&mut state, &status.borrow(), &participants.borrow());
     if mic.is_some() {
         loop {
-            // (What woke the loop is only named inside the macro, and acted on outside it, where rustfmt reaches.)
+            // (What woke the loop is only named inside the macro, and acted on outside it, where
+            // rustfmt reaches.)
             enum Wake<T, E> {
                 Stop,
                 Status,
@@ -1195,7 +1196,8 @@ async fn reconcile(inner: Arc<Inner>, sfu: Arc<SfuClient>) {
             Some(p) = published => Some(p),
         };
         if let Some((root, tracks)) = changed {
-            // A peer's track set changed (mute, or a track added); its key is whatever we watched the root under.
+            // A peer's track set changed (mute, or a track added); its key is whatever we watched
+            // the root under.
             if let Some(identity) = watched.get(&root).cloned() {
                 let origin = members
                     .borrow()
@@ -2042,7 +2044,8 @@ mod vp8 {
         ) -> Option<(Vec<u8>, bool)> {
             let (w, h) = (f.width as usize, f.height as usize);
             let (cw, ch) = (w.div_ceil(2), h.div_ceil(2));
-            // A frame whose planes are shorter than its size says (seen once from the camera path) is dropped, not a panic.
+            // A frame whose planes are shorter than its size says (seen once from the camera path)
+            // is dropped, not a panic.
             let short = |d: &[u8], stride: u32, rows: usize, cols: usize| {
                 rows == 0 || cols == 0 || d.len() < (rows - 1) * stride as usize + cols
             };
@@ -2351,7 +2354,8 @@ impl Drop for Video {
 }
 
 /// A moving test card (colour bands and a sweeping bar) for `MASER_TONE` runs; `MASER_TONE=noise`
-/// adds grain, so that it costs the encoder, the uplink and the decoder what a camera's picture does.
+/// adds grain, so that it costs the encoder, the uplink and the decoder what a camera's picture
+/// does.
 fn test_card(n: u64) -> I420Buffer {
     let (w, h) = (VIDEO_W as usize, VIDEO_H as usize);
     let mut rgb = vec![0u8; w * h * 3];
@@ -2405,7 +2409,8 @@ mod camera {
         scale: u32,
     }
 
-    /// The camera of that name (else the default), RGB, downscaled by an integer factor to at most 640 wide.
+    /// The camera of that name (else the default), RGB, downscaled by an integer factor to at most
+    /// 640 wide.
     pub fn open(name: Option<&str>) -> Result<Camera, String> {
         nokhwa::nokhwa_initialize(|_| {});
         let t0 = std::time::Instant::now();
@@ -2487,7 +2492,8 @@ struct Jitter {
     buf: VecDeque<i16>,
     /// Playing; starts once `depth` is buffered, stops on underrun.
     live: bool,
-    /// Samples buffered before it starts playing: PRIME, more while the peer's sound arrives in bursts (`deepen`).
+    /// Samples buffered before it starts playing: PRIME, more while the peer's sound arrives in
+    /// bursts (`deepen`).
     depth: usize,
     /// Frames since the depth last grew.
     calm: u32,
@@ -2495,7 +2501,8 @@ struct Jitter {
     dry: u32,
 }
 
-/// Samples buffered before a peer starts playing (120 ms: payloads are 40 ms, and arrive with jitter).
+/// Samples buffered before a peer starts playing (120 ms: payloads are 40 ms, and arrive with
+/// jitter).
 const PRIME: usize = 6 * OPUS_FRAME_SAMPLES;
 
 /// The depth after a frame that came `wait` samples of time after the one before. A wait the
@@ -2547,8 +2554,9 @@ impl Audio {
                         while !stop2.load(Ordering::Relaxed) {
                             std::thread::park_timeout(Duration::from_millis(200));
                         }
-                        // Paused first: cpal's stream on a device that is not the default holds a handle
-                        // to itself (its disconnect listener), so dropping it alone leaves the microphone open.
+                        // Paused first: cpal's stream on a device that is not the default holds a
+                        // handle to itself (its disconnect listener), so
+                        // dropping it alone leaves the microphone open.
                         for s in &streams {
                             let _ = cpal::traits::StreamTrait::pause(s);
                         }
@@ -2673,7 +2681,8 @@ pub(crate) mod devices {
     use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
     use cpal::{FromSample, Sample, SizedSample, Stream};
 
-    /// Open the microphone of that name (else the default) and the default speaker; the streams stop when dropped.
+    /// Open the microphone of that name (else the default) and the default speaker; the streams
+    /// stop when dropped.
     pub fn open(
         tx: mpsc::Sender<Vec<i16>>,
         queues: Arc<Mutex<HashMap<String, Jitter>>>,
@@ -2704,7 +2713,8 @@ pub(crate) mod devices {
                         break;
                     }
                     n += 1;
-                    // Paced from the start, not sleep-to-sleep: a bare 20 ms sleep drifts late and starves the receiver.
+                    // Paced from the start, not sleep-to-sleep: a bare 20 ms sleep drifts late and
+                    // starves the receiver.
                     std::thread::sleep(
                         (start + Duration::from_millis(20 * n))
                             .saturating_duration_since(std::time::Instant::now()),
@@ -2861,7 +2871,8 @@ mod tests {
         // 200 ms between frames: more than it holds, so it holds that and a payload from now on.
         deepen(&mut j, 9_600);
         assert_eq!(j.depth, 9_600 + 1_920);
-        // A pause is not jitter; and calm eases it back, a frame per 5 s, no further than where it began.
+        // A pause is not jitter; and calm eases it back, a frame per 5 s, no further than where it
+        // began.
         deepen(&mut j, 96_000);
         assert_eq!(j.depth, 11_520);
         for _ in 0..250 {

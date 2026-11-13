@@ -127,7 +127,8 @@ mod imp {
         player: Retained<AnyObject>,
         item: Retained<AnyObject>,
         output: Retained<AnyObject>,
-        /// Quarter turns clockwise the frames are stored short of upright (a phone's portrait video: one).
+        /// Quarter turns clockwise the frames are stored short of upright (a phone's portrait
+        /// video: one).
         turns: u8,
     }
 
@@ -158,7 +159,8 @@ mod imp {
                 let _: () = msg_send![&*item, addOutput: &*output];
                 let player: Retained<AnyObject> =
                     msg_send_id![class!(AVPlayer), playerWithPlayerItem: &*item];
-                // How the track says its frames are to be turned (the output hands them over as stored).
+                // How the track says its frames are to be turned (the output hands them over as
+                // stored).
                 let asset: Retained<AnyObject> = msg_send_id![&*item, asset];
                 let vide: Retained<AnyObject> =
                     msg_send_id![class!(NSString), stringWithUTF8String: c"vide".as_ptr()];
@@ -246,7 +248,8 @@ mod imp {
                 let _: () = msg_send![&*self.player, setMuted: muted];
             }
         }
-        /// To the exact time (no tolerance: the default lands on a nearby keyframe, so scrubbing jumps).
+        /// To the exact time (no tolerance: the default lands on a nearby keyframe, so scrubbing
+        /// jumps).
         pub(crate) fn seek(&self, secs: f64) {
             unsafe {
                 let zero = CMTimeMakeWithSeconds(0.0, 600);
@@ -532,7 +535,8 @@ mod imp {
         }
     }
 
-    /// The default speaker, playing the queue while the clock runs: the stream, its rate and channels.
+    /// The default speaker, playing the queue while the clock runs: the stream, its rate and
+    /// channels.
     fn speaker(shared: Arc<Mutex<Shared>>) -> Option<(cpal::Stream, u32, usize)> {
         use cpal::traits::{DeviceTrait, HostTrait};
         let dev = cpal::default_host().default_output_device()?;
@@ -553,7 +557,8 @@ mod imp {
         Some((stream, rate, ch))
     }
 
-    /// Interleaved sound at another rate and channel count (mono goes to every channel; of more, the first are kept).
+    /// Interleaved sound at another rate and channel count (mono goes to every channel; of more,
+    /// the first are kept).
     // ponytail: linear, each chunk on its own (nothing carried across its edges): fine for a
     // clip's sound, use a real resampler if the edges are ever heard.
     pub(super) fn fit(pcm: &[f32], rate: u32, ch: usize, to_rate: u32, to_ch: usize) -> Vec<f32> {
@@ -796,7 +801,8 @@ mod source {
                         return None;
                     }
                     if ffi::av_read_frame(self.fmt, self.pkt) < 0 {
-                        // The end of the file: an empty packet has the decoders give up what they hold.
+                        // The end of the file: an empty packet has the decoders give up what they
+                        // hold.
                         self.done = true;
                         for (_, ctx, _) in self.dec {
                             if !ctx.is_null() {
@@ -890,7 +896,8 @@ mod source {
                     reader.SetCurrentMediaType(stream, None, &ty)
                 };
                 want(VIDEO, &MFMediaType_Video, &MFVideoFormat_RGB32)?;
-                // Sound is optional: floats if the reader will convert, else 16-bit (`read` takes either).
+                // Sound is optional: floats if the reader will convert, else 16-bit (`read` takes
+                // either).
                 if want(AUDIO, &MFMediaType_Audio, &MFAudioFormat_Float).is_err() {
                     let _ = want(AUDIO, &MFMediaType_Audio, &MFAudioFormat_PCM);
                 }
@@ -1123,11 +1130,13 @@ impl Maser {
                 v.muted = !v.muted;
                 p.set_muted(v.muted);
             }
-            // The position is left-aligned in a slot as wide as the duration: its start and "/ duration" both stay put as it ticks.
+            // The position is left-aligned in a slot as wide as the duration: its start and "/
+            // duration" both stay put as it ticks.
             let [now, total] = [mmss(pos), format!(" / {}", mmss(dur))].map(|s| {
                 paint.layout_no_wrap(s, FontId::proportional(FONT_SIZE_BODY_SM), Color32::WHITE)
             });
-            // (As wide as the duration could be in the widest digit: digits are not all one width in this font.)
+            // (As wide as the duration could be in the widest digit: digits are not all one width
+            // in this font.)
             let slot = ('0'..='9')
                 .map(|d| {
                     paint
@@ -1184,7 +1193,8 @@ impl Maser {
                     ui.ctx().data_mut(|d| d.insert_temp(poke, t()));
                     ui.ctx().request_repaint();
                 }
-                // Once picked, the scrubber steps a frame at a time with the arrow keys (which then do not move focus).
+                // Once picked, the scrubber steps a frame at a time with the arrow keys (which then
+                // do not move focus).
                 if seek.has_focus() {
                     ui.memory_mut(|m| {
                         m.set_focus_lock_filter(

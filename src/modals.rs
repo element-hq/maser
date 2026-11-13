@@ -3,7 +3,8 @@
 use super::*;
 
 impl Maser {
-    /// Fast switcher: filters rooms by name, canonical alias and (DMs) the other's id; arrows move, Enter opens, Esc closes.
+    /// Fast switcher: filters rooms by name, canonical alias and (DMs) the other's id; arrows move,
+    /// Enter opens, Esc closes.
     pub(crate) fn switcher(&mut self, ctx: &egui::Context) {
         let Some((mut q, mut sel)) = self.switcher.take() else {
             return;
@@ -22,7 +23,8 @@ impl Maser {
                         .any(|a| a.to_lowercase().contains(&ql))
             })
             .collect();
-        // Those looked at last (this session) first, then by their latest activity; the one we are in, last.
+        // Those looked at last (this session) first, then by their latest activity; the one we are
+        // in, last.
         found.sort_by_key(|r| {
             (
                 self.selected.as_ref() == Some(&r.id),
@@ -182,7 +184,8 @@ impl Maser {
     }
     /// Search messages (the SDK's index of what the event cache has seen): of the open room or
     /// all of them, searched as the term is typed; a result goes to its message.
-    // ponytail: the index holds what has been received since it was turned on (sync and scrollback), not a room's whole history; ask the server too if older messages matter.
+    // ponytail: the index holds what has been received since it was turned on (sync and
+    // scrollback), not a room's whole history; ask the server too if older messages matter.
     pub(crate) fn search_modal(&mut self, ctx: &egui::Context) {
         let Some(mut s) = self.search.take() else {
             return;
@@ -244,7 +247,8 @@ impl Maser {
                                     );
                                 }
                                 for (n, h) in s.hits.iter().enumerate() {
-                                    // Each as the timeline has it, between the messages either side (dimmed); hairlines between results.
+                                    // Each as the timeline has it, between the messages either side
+                                    // (dimmed); hairlines between results.
                                     if n > 0 {
                                         ui.painter().hline(
                                             ui.max_rect().x_range(),

@@ -430,7 +430,8 @@ impl Maser {
                 self.send(Cmd::History(room, id.to_owned()));
             }
         } else if url == "maser:fold" {
-            // (A run of state changes opened out or put back: the timeline did that where it was clicked.)
+            // (A run of state changes opened out or put back: the timeline did that where it was
+            // clicked.)
         } else if !self.navigate(url) {
             open_external(url);
         }

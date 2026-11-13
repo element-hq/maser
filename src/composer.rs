@@ -31,8 +31,10 @@ impl Maser {
     }
 
     /// From the message being edited (or, with none, the composer) to our previous (-1) or next
-    /// (1) message that can be: Up and Down walk the timeline. Past the newest is the composer again.
-    // ponytail: moving on drops what was changed and not sent; keep per-message drafts if that bites.
+    /// (1) message that can be: Up and Down walk the timeline. Past the newest is the composer
+    /// again.
+    // ponytail: moving on drops what was changed and not sent; keep per-message drafts if that
+    // bites.
     pub(crate) fn edit_step(&mut self, by: isize) {
         let ours: Vec<&Item> = self
             .items
@@ -59,7 +61,8 @@ impl Maser {
 
     /// The box a message being edited is in the timeline, where its text was: the composer's
     /// input (mentions completed, pills). Enter sends the new version, Esc gives up (both back to
-    /// the composer); Up off its first line and Down off its last go to the message before and after.
+    /// the composer); Up off its first line and Down off its last go to the message before and
+    /// after.
     pub(crate) fn edit_box(&mut self, ui: &mut egui::Ui) {
         let Some((id, mut text, focus, mut pills)) = self.edit.take() else {
             return;
@@ -83,7 +86,8 @@ impl Maser {
             (false, false, false, false)
         };
         // The text goes exactly where the message's was (same font, line height and width), so
-        // nothing moves as editing starts or walks on; the box is painted around it, over the margins.
+        // nothing moves as editing starts or walks on; the box is painted around it, over the
+        // margins.
         let bg = ui.painter().add(egui::Shape::Noop);
         let fmt = TextFormat {
             font_id: FontId::proportional(BODY),
@@ -190,7 +194,8 @@ impl Maser {
     /// best matches first, people by who spoke last. Rooms match on their name or alias.
     fn candidates(&mut self, sigil: char, q: &str) -> Vec<(Member, String)> {
         let hit = |a: &str| a.to_lowercase().contains(q);
-        // Emoji by shortcode (the room's packs' first, then Unicode's): what is put in the text rides in the link, as "emoji:…".
+        // Emoji by shortcode (the room's packs' first, then Unicode's): what is put in the text
+        // rides in the link, as "emoji:…".
         if sigil == ':' {
             let custom = self
                 .emotes
@@ -270,8 +275,9 @@ impl Maser {
                 })
                 .collect()
         };
-        // ponytail: a linear scan a frame while the list is up; index it if rooms of 10k members drag.
-        // Within that, whoever spoke last in the timeline we have (others than me) comes first.
+        // ponytail: a linear scan a frame while the list is up; index it if rooms of 10k members
+        // drag. Within that, whoever spoke last in the timeline we have (others than me)
+        // comes first.
         let spoke: HashMap<&str, usize> = self
             .items
             .iter()
@@ -306,8 +312,8 @@ impl Maser {
         out
     }
 
-    /// What a picked mention is in the text: its pill's label and a space; someone named first thing is addressed ("Neil: ").
-    /// What a picked mention or emoji puts in the text.
+    /// What a picked mention is in the text: its pill's label and a space; someone named first
+    /// thing is addressed ("Neil: "). What a picked mention or emoji puts in the text.
     fn mention_text(start: usize, (m, url): &(Member, String)) -> String {
         // (A custom emoji is a pill too, shown as its image: `id` is that image.)
         if m.id.starts_with("mxc://") {
@@ -364,8 +370,9 @@ impl Maser {
 
     /// A message input (the composer's, an edit's), first half: a mention being typed in it
     /// (@someone, #room) and who or what it could be. Up and Down move through them, Enter
-    /// picks, Esc puts the list away; Tab completes (and on a bare word, lists people as if it began with @). Takes those keys before the input's owner
-    /// (and then `mention_field`, which shows the input and the list) can.
+    /// picks, Esc puts the list away; Tab completes (and on a bare word, lists people as if it
+    /// began with @). Takes those keys before the input's owner (and then `mention_field`,
+    /// which shows the input and the list) can.
     fn mention_keys(
         &mut self,
         ui: &mut egui::Ui,
@@ -375,7 +382,8 @@ impl Maser {
         enabled: bool,
     ) -> Mentioning {
         let focused = ui.memory(|m| m.has_focus(input));
-        // The list is the input's that has the keyboard, or had it last (a click on the list takes it away).
+        // The list is the input's that has the keyboard, or had it last (a click on the list takes
+        // it away).
         let owner = egui::Id::unique("mention owner");
         if focused {
             ui.ctx().data_mut(|d| d.insert_temp(owner, input));
@@ -395,7 +403,8 @@ impl Maser {
         let token = cursor.and_then(|cur| {
             mention_at(text, cur).map(|(start, sigil, q)| (start, cur, sigil, q.to_lowercase()))
         });
-        // A bare word: Tab on it lists who it could be, as if it began with @ (for as long as the cursor stays in that word).
+        // A bare word: Tab on it lists who it could be, as if it began with @ (for as long as the
+        // cursor stays in that word).
         let bare = cursor
             .and_then(|cur| {
                 crate::text::word_at(text, cur)
@@ -414,8 +423,9 @@ impl Maser {
             Some((_, _, sigil, q)) if self.ac_off.is_none() => self.candidates(*sigil, q),
             _ => vec![],
         };
-        // Tab completes the one picked out, as its pill; Tab again (or Shift-Tab) swaps that pill for the
-        // next match (or the one before), round and round, for as long as the cursor stays just after it.
+        // Tab completes the one picked out, as its pill; Tab again (or Shift-Tab) swaps that pill
+        // for the next match (or the one before), round and round, for as long as the
+        // cursor stays just after it.
         let cyc = input.with("mention cycle");
         let cycle = ui
             .ctx()
@@ -516,7 +526,8 @@ impl Maser {
 
     /// A message input, second half: the input itself (as `build` dresses it), its pills kept
     /// whole and painted, Matrix links pasted into it made pills, and the mention list over it.
-    /// `esc`: Esc is the owner's to act on (else it only puts the list away, and egui takes the focus).
+    /// `esc`: Esc is the owner's to act on (else it only puts the list away, and egui takes the
+    /// focus).
     #[allow(clippy::too_many_arguments)]
     fn mention_field(
         &mut self,
@@ -559,7 +570,8 @@ impl Maser {
             });
             let file = match image {
                 Some(img) => save_pasted(&img),
-                // (Not under the smoke hooks, whose pastes are their own text: the real clipboard is not theirs to read.)
+                // (Not under the smoke hooks, whose pastes are their own text: the real clipboard
+                // is not theirs to read.)
                 None => pasted
                     .as_ref()
                     .filter(|_| std::env::var_os("MASER_KEYS").is_none())
@@ -579,7 +591,8 @@ impl Maser {
                 self.upload(room, path);
             }
         }
-        // A link pasted over selected text makes that text the link (Markdown), not the link in its place.
+        // A link pasted over selected text makes that text the link (Markdown), not the link in its
+        // place.
         if let Some(url) = pasted.as_deref().map(str::trim).filter(|u| {
             ["https://", "http://", "matrix:", "mailto:"]
                 .iter()
@@ -622,7 +635,8 @@ impl Maser {
             {
                 job.append(&rest[..i], 0.0, fmt.clone());
                 rest = &rest[i + label.len()..];
-                // A custom emoji: room for its image, and its shortcode out of sight (too small to see, and clear).
+                // A custom emoji: room for its image, and its shortcode out of sight (too small to
+                // see, and clear).
                 if url.starts_with("mxc://") {
                     job.append("", EMOTE, fmt.clone());
                     job.append(
@@ -638,14 +652,16 @@ impl Maser {
                 }
                 job.append("", PILL_LEAD, fmt.clone());
                 job.append(label, 0.0, fmt.clone());
-                // (Room for the pill's rounded end, and a gap before what follows: as the timeline's.)
+                // (Room for the pill's rounded end, and a gap before what follows: as the
+                // timeline's.)
                 job.append("", PILL_TAIL, fmt.clone());
             }
             job.append(rest, 0.0, fmt.clone());
             ui.fonts_mut(|f| f.layout_job(job))
         };
         let before = text.clone();
-        // (The keys egui would otherwise move or drop the focus on, while they mean something here.)
+        // (The keys egui would otherwise move or drop the focus on, while they mean something
+        // here.)
         let keys = egui::EventFilter {
             horizontal_arrows: true,
             vertical_arrows: true,
@@ -657,7 +673,8 @@ impl Maser {
             .layouter(&mut layouter)
             .show(ui);
         let edit = out.response.response.clone();
-        // A pill is one thing: an edit that takes part of it takes it all, and the cursor steps over it.
+        // A pill is one thing: an edit that takes part of it takes it all, and the cursor steps
+        // over it.
         {
             let mut st = out.state.clone();
             let mut moved = None;
@@ -678,7 +695,8 @@ impl Maser {
                 .collect();
             let was_id = input.with("cursor");
             let was: usize = ui.ctx().data(|d| d.get_temp(was_id)).unwrap_or(0);
-            // Into a pill from one side comes out of the other; a click inside lands on the nearer edge.
+            // Into a pill from one side comes out of the other; a click inside lands on the nearer
+            // edge.
             let snap = |i: usize| {
                 spans
                     .iter()
@@ -887,7 +905,8 @@ impl Maser {
                             )
                             .selectable(false),
                         );
-                        // An image or video as its thumbnail (once that is here: it is, for one on screen), else its first line.
+                        // An image or video as its thumbnail (once that is here: it is, for one on
+                        // screen), else its first line.
                         match media
                             .filter(|m| self.tex(ui.ctx(), &format!("t:{}", m.key)).is_some())
                         {
@@ -956,7 +975,8 @@ impl Maser {
                             self.emoji = Some((None, b.rect.left_top()));
                         }
                     }
-                    // The input, as an edit's is: mentions completed over it, pills in it (the list's keys go first).
+                    // The input, as an edit's is: mentions completed over it, pills in it (the
+                    // list's keys go first).
                     let input = egui::Id::unique(("composer input", self.in_thread));
                     let (mut draft, mut pills) = (
                         std::mem::take(&mut self.draft),
@@ -979,21 +999,24 @@ impl Maser {
                     {
                         self.cancel_compose();
                     }
-                    // (Short in a thread: a hint that wraps in the narrow panel makes its composer taller than the room's.)
+                    // (Short in a thread: a hint that wraps in the narrow panel makes its composer
+                    // taller than the room's.)
                     let hint = if matches!(self.compose, Compose::Reply(..)) || self.in_thread {
                         "Reply…"
                     } else {
                         "Message…"
                     };
-                    // The input starts where the timeline's message bodies do, leaving the avatar column:
-                    // with several accounts, who we are talking as here goes in it.
+                    // The input starts where the timeline's message bodies do, leaving the avatar
+                    // column: with several accounts, who we are talking as here
+                    // goes in it.
                     let me = self
                         .acting
                         .clone()
                         .filter(|_| enabled && self.accounts.len() > 1)
                         .and_then(|u| self.accounts.iter().find(|a| a.user == u).cloned());
                     // Enter sends; Shift-Enter is a line break (what Enter is to a multiline edit).
-                    // ponytail: the input grows with its lines without limit; scroll it past a dozen if essays get pasted.
+                    // ponytail: the input grows with its lines without limit; scroll it past a
+                    // dozen if essays get pasted.
                     let send = enabled
                         && m.focused
                         && ui.input_mut(|i| {
@@ -1048,7 +1071,8 @@ impl Maser {
                             .map(|r| r.who.clone())
                             .filter(|w| !w.is_empty())
                             .unwrap_or_else(|| vec![a.user.clone()]);
-                        // The account talking left the list (toggled off, logged out): another of the room's takes over.
+                        // The account talking left the list (toggled off, logged out): another of
+                        // the room's takes over.
                         if !who.contains(&a.user) {
                             self.act_as(who[0].clone());
                         }
@@ -1056,7 +1080,8 @@ impl Maser {
                         let resp = self
                             .avatar(ui, a.avatar.as_ref(), a.user.as_str(), &a.name, AVATAR)
                             .on_hover_text(format!("Talking as {}", a.user));
-                        // The line and avatar are who is talking; with more of our accounts in the room, the avatar picks another.
+                        // The line and avatar are who is talking; with more of our accounts in the
+                        // room, the avatar picks another.
                         self.account_line(
                             ui,
                             Rect::from_min_size(
@@ -1065,7 +1090,8 @@ impl Maser {
                             ),
                             std::slice::from_ref(&a.user),
                         ); // against the panel's edge
-                        // Whether the room is to be trusted: green with everyone in it verified, red with an unverified device about.
+                        // Whether the room is to be trusted: green with everyone in it verified,
+                        // red with an unverified device about.
                         if let Some(id) = self.selected.clone() {
                             self.trust_mark(
                                 ui,
@@ -1122,7 +1148,8 @@ struct Mentioning {
 
 /// What editing a message starts from (an emote as the command that makes one) and its pills
 /// (the mentions its HTML has); `None` for what cannot be edited as text.
-// ponytail: a mention is found again by its label in the body; one sent under other words stays plain text (and is sent so).
+// ponytail: a mention is found again by its label in the body; one sent under other words stays
+// plain text (and is sent so).
 fn edit_text(i: &Item) -> Option<(String, Vec<(String, String)>)> {
     let Kind::Msg {
         body,

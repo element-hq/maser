@@ -5,114 +5,222 @@
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) struct Tok(pub u32, pub u32);
 
-pub(crate) const TEXT_PRIMARY: Tok = Tok(0xebeef2ff, 0x1b1d22ff); // --cpd-color-text-primary
-pub(crate) const TEXT_SECONDARY: Tok = Tok(0x808994ff, 0x656d77ff); // --cpd-color-text-secondary
-pub(crate) const TEXT_DISABLED: Tok = Tok(0x656c76ff, 0x818a95ff); // --cpd-color-text-disabled
-pub(crate) const TEXT_ACTION_PRIMARY: Tok = Tok(0xebeef2ff, 0x1b1d22ff); // --cpd-color-text-action-primary
-pub(crate) const TEXT_ACTION_ACCENT: Tok = Tok(0x129a78ff, 0x007a61ff); // --cpd-color-text-action-accent
-pub(crate) const TEXT_ACTION_SUCCESS: Tok = Tok(0x129a78ff, 0x007a61ff); // --cpd-color-text-action-success
-pub(crate) const TEXT_LINK_EXTERNAL: Tok = Tok(0x7aacf4ff, 0x064ab1ff); // --cpd-color-text-link-external
-pub(crate) const TEXT_CRITICAL_PRIMARY: Tok = Tok(0xfd3e3cff, 0xd51928ff); // --cpd-color-text-critical-primary
-pub(crate) const TEXT_SUCCESS_PRIMARY: Tok = Tok(0x129a78ff, 0x007a61ff); // --cpd-color-text-success-primary
-pub(crate) const TEXT_INFO_PRIMARY: Tok = Tok(0x7aacf4ff, 0x064ab1ff); // --cpd-color-text-info-primary
-pub(crate) const TEXT_ON_SOLID_PRIMARY: Tok = Tok(0x101317ff, 0xffffffff); // --cpd-color-text-on-solid-primary
-pub(crate) const TEXT_DECORATIVE_1: Tok = Tok(0x56c02cff, 0x005f00ff); // --cpd-color-text-decorative-1
-pub(crate) const TEXT_DECORATIVE_2: Tok = Tok(0x21bacdff, 0x00548cff); // --cpd-color-text-decorative-2
-pub(crate) const TEXT_DECORATIVE_3: Tok = Tok(0xd991deff, 0x822198ff); // --cpd-color-text-decorative-3
-pub(crate) const TEXT_DECORATIVE_4: Tok = Tok(0xad9cfeff, 0x5d26cdff); // --cpd-color-text-decorative-4
-pub(crate) const TEXT_DECORATIVE_5: Tok = Tok(0xfe84a2ff, 0x9f0850ff); // --cpd-color-text-decorative-5
-pub(crate) const TEXT_DECORATIVE_6: Tok = Tok(0xf6913dff, 0x9b2200ff); // --cpd-color-text-decorative-6
-pub(crate) const TEXT_BADGE_ACCENT: Tok = Tok(0x1fc090ff, 0x005c45ff); // --cpd-color-text-badge-accent
-pub(crate) const TEXT_BADGE_INFO: Tok = Tok(0x7aacf4ff, 0x064ab1ff); // --cpd-color-text-badge-info
-pub(crate) const TEXT_WARNING_PRIMARY: Tok = Tok(0xda670dff, 0xbc4500ff); // --cpd-color-text-warning-primary
-pub(crate) const BG_SUBTLE_PRIMARY: Tok = Tok(0x26282dff, 0xe1e6ecff); // --cpd-color-bg-subtle-primary
-pub(crate) const BG_SUBTLE_SECONDARY: Tok = Tok(0x1d1f24ff, 0xf0f2f5ff); // --cpd-color-bg-subtle-secondary
-pub(crate) const BG_SUBTLE_TERTIARY: Tok = Tok(0x14171bff, 0xfbfcfdff); // --cpd-color-bg-subtle-tertiary
-pub(crate) const BG_CANVAS_DEFAULT: Tok = Tok(0x101317ff, 0xffffffff); // --cpd-color-bg-canvas-default
-pub(crate) const BG_CANVAS_DISABLED: Tok = Tok(0x181a1fff, 0xf7f9faff); // --cpd-color-bg-canvas-disabled
-pub(crate) const BG_ACTION_PRIMARY_REST: Tok = Tok(0xebeef2ff, 0x1b1d22ff); // --cpd-color-bg-action-primary-rest
-pub(crate) const BG_ACTION_PRIMARY_HOVERED: Tok = Tok(0xbdc3ccff, 0x3c4045ff); // --cpd-color-bg-action-primary-hovered
-pub(crate) const BG_ACTION_PRIMARY_PRESSED: Tok = Tok(0xa3aab4ff, 0x4c5158ff); // --cpd-color-bg-action-primary-pressed
-pub(crate) const BG_ACTION_PRIMARY_DISABLED: Tok = Tok(0x4a4f55ff, 0xa6adb7ff); // --cpd-color-bg-action-primary-disabled
-pub(crate) const BG_ACTION_SECONDARY_REST: Tok = Tok(0x101317ff, 0xffffffff); // --cpd-color-bg-action-secondary-rest
-pub(crate) const BG_ACTION_SECONDARY_HOVERED: Tok = Tok(0xd9c3df0a, 0x3668810a); // --cpd-color-bg-action-secondary-hovered
-pub(crate) const BG_ACTION_SECONDARY_PRESSED: Tok = Tok(0xe9dbf00f, 0x0526570f); // --cpd-color-bg-action-secondary-pressed
-pub(crate) const BG_ACTION_TERTIARY_REST: Tok = Tok(0x101317ff, 0xffffffff); // --cpd-color-bg-action-tertiary-rest
-pub(crate) const BG_ACTION_TERTIARY_HOVERED: Tok = Tok(0x1d1f24ff, 0xf0f2f5ff); // --cpd-color-bg-action-tertiary-hovered
-pub(crate) const BG_ACTION_TERTIARY_SELECTED: Tok = Tok(0x26282dff, 0xe1e6ecff); // --cpd-color-bg-action-tertiary-selected
-pub(crate) const BG_CRITICAL_PRIMARY: Tok = Tok(0xfd3e3cff, 0xd51928ff); // --cpd-color-bg-critical-primary
-pub(crate) const BG_CRITICAL_HOVERED: Tok = Tok(0xff665dff, 0xbc0f22ff); // --cpd-color-bg-critical-hovered
-pub(crate) const BG_CRITICAL_SUBTLE: Tok = Tok(0x3e0000ff, 0xfff7f6ff); // --cpd-color-bg-critical-subtle
-pub(crate) const BG_CRITICAL_SUBTLE_HOVERED: Tok = Tok(0x470000ff, 0xffefecff); // --cpd-color-bg-critical-subtle-hovered
-pub(crate) const BG_SUCCESS_SUBTLE: Tok = Tok(0x001f0eff, 0xf1fbf6ff); // --cpd-color-bg-success-subtle
-pub(crate) const BG_SUCCESS_REST: Tok = Tok(0x129a78ff, 0x007a61ff); // --cpd-color-bg-success-rest
-pub(crate) const BG_SUCCESS_HOVERED: Tok = Tok(0x17ac84ff, 0x006b52ff); // --cpd-color-bg-success-hovered
-pub(crate) const BG_SUCCESS_PRESSED: Tok = Tok(0x1fc090ff, 0x005c45ff); // --cpd-color-bg-success-pressed
-pub(crate) const BG_INFO_SUBTLE: Tok = Tok(0x00095dff, 0xf4f8ffff); // --cpd-color-bg-info-subtle
-pub(crate) const BG_DECORATIVE_1: Tok = Tok(0x002600ff, 0xe0f8d9ff); // --cpd-color-bg-decorative-1
-pub(crate) const BG_DECORATIVE_2: Tok = Tok(0x001b4eff, 0xe3f5f8ff); // --cpd-color-bg-decorative-2
-pub(crate) const BG_DECORATIVE_3: Tok = Tok(0x37004eff, 0xfaeefbff); // --cpd-color-bg-decorative-3
-pub(crate) const BG_DECORATIVE_4: Tok = Tok(0x22006aff, 0xf1efffff); // --cpd-color-bg-decorative-4
-pub(crate) const BG_DECORATIVE_5: Tok = Tok(0x450018ff, 0xffecf0ff); // --cpd-color-bg-decorative-5
-pub(crate) const BG_DECORATIVE_6: Tok = Tok(0x470000ff, 0xffefe4ff); // --cpd-color-bg-decorative-6
-pub(crate) const BG_ACCENT_REST: Tok = Tok(0x129a78ff, 0x007a61ff); // --cpd-color-bg-accent-rest
-pub(crate) const BG_ACCENT_HOVERED: Tok = Tok(0x17ac84ff, 0x006b52ff); // --cpd-color-bg-accent-hovered
-pub(crate) const BG_ACCENT_PRESSED: Tok = Tok(0x1fc090ff, 0x005c45ff); // --cpd-color-bg-accent-pressed
-pub(crate) const BG_ACCENT_SELECTED: Tok = Tok(0x002412ff, 0x00b85c1c); // --cpd-color-bg-accent-selected
-pub(crate) const BG_ACCENT_SUBTLE: Tok = Tok(0x001f0eff, 0xf1fbf6ff); // --cpd-color-bg-accent-subtle
-pub(crate) const BG_BADGE_ACCENT: Tok = Tok(0x002e1bff, 0xc6eedbff); // --cpd-color-bg-badge-accent
-pub(crate) const BG_BADGE_INFO: Tok = Tok(0x001e6fff, 0xd8e7feff); // --cpd-color-bg-badge-info
-pub(crate) const BG_BADGE_DEFAULT: Tok = Tok(0x101317ff, 0xffffffff); // --cpd-color-bg-badge-default
-pub(crate) const BG_BADGE_PRIMARY: Tok = Tok(0xebeef2ff, 0x1b1d22ff); // --cpd-color-bg-badge-primary
-pub(crate) const BG_BADGE_SECONDARY: Tok = Tok(0x26282dff, 0xe1e6ecff); // --cpd-color-bg-badge-secondary
-pub(crate) const BG_BADGE_CRITICAL: Tok = Tok(0x470000ff, 0xffefecff); // --cpd-color-bg-badge-critical
-pub(crate) const BORDER_DISABLED: Tok = Tok(0x323539ff, 0xcdd3daff); // --cpd-color-border-disabled
-pub(crate) const BORDER_FOCUSED: Tok = Tok(0x4187ebff, 0x0467ddff); // --cpd-color-border-focused
-pub(crate) const BORDER_INTERACTIVE_PRIMARY: Tok = Tok(0x656c76ff, 0x818a95ff); // --cpd-color-border-interactive-primary
-pub(crate) const BORDER_INTERACTIVE_SECONDARY: Tok = Tok(0x3c3f44ff, 0xbdc4ccff); // --cpd-color-border-interactive-secondary
-pub(crate) const BORDER_INTERACTIVE_HOVERED: Tok = Tok(0xa3aab4ff, 0x4c5158ff); // --cpd-color-border-interactive-hovered
-pub(crate) const BORDER_INTERACTIVE_PRESSED: Tok = Tok(0xebeef2ff, 0x1b1d22ff); // --cpd-color-border-interactive-pressed
-pub(crate) const BORDER_CRITICAL_PRIMARY: Tok = Tok(0xfd3e3cff, 0xd51928ff); // --cpd-color-border-critical-primary
-pub(crate) const BORDER_CRITICAL_HOVERED: Tok = Tok(0xff665dff, 0xbc0f22ff); // --cpd-color-border-critical-hovered
-pub(crate) const BORDER_CRITICAL_SUBTLE: Tok = Tok(0x710000ff, 0xffc5bcff); // --cpd-color-border-critical-subtle
-pub(crate) const BORDER_SUCCESS_SUBTLE: Tok = Tok(0x003d29ff, 0x98e1c1ff); // --cpd-color-border-success-subtle
-pub(crate) const BORDER_SUCCESS_PRIMARY: Tok = Tok(0x129a78ff, 0x007a61ff); // --cpd-color-border-success-primary
-pub(crate) const BORDER_INFO_SUBTLE: Tok = Tok(0x0b49abff, 0x7eaff6ff); // --cpd-color-border-info-subtle
-pub(crate) const BORDER_ACCENT_SUBTLE: Tok = Tok(0x005a43ff, 0x0bc491ff); // --cpd-color-border-accent-subtle
-pub(crate) const BORDER_ACCENT_PRIMARY: Tok = Tok(0x129a78ff, 0x007a61ff); // --cpd-color-border-accent-primary
-pub(crate) const ICON_PRIMARY: Tok = Tok(0xebeef2ff, 0x1b1d22ff); // --cpd-color-icon-primary
-pub(crate) const ICON_SECONDARY: Tok = Tok(0x808994ff, 0x656d77ff); // --cpd-color-icon-secondary
-pub(crate) const ICON_TERTIARY: Tok = Tok(0x656c76ff, 0x818a95ff); // --cpd-color-icon-tertiary
-pub(crate) const ICON_QUATERNARY: Tok = Tok(0x4a4f55ff, 0xa6adb7ff); // --cpd-color-icon-quaternary
-pub(crate) const ICON_DISABLED: Tok = Tok(0x4a4f55ff, 0xa6adb7ff); // --cpd-color-icon-disabled
-pub(crate) const ICON_PRIMARY_ALPHA: Tok = Tok(0xf6f9fef2, 0x020408e6); // --cpd-color-icon-primary-alpha
-pub(crate) const ICON_SECONDARY_ALPHA: Tok = Tok(0xe1effe8a, 0x0310219c); // --cpd-color-icon-secondary-alpha
-pub(crate) const ICON_TERTIARY_ALPHA: Tok = Tok(0xe0edff69, 0x03152b80); // --cpd-color-icon-tertiary-alpha
-pub(crate) const ICON_QUATERNARY_ALPHA: Tok = Tok(0xe7f1fd45, 0x01153259); // --cpd-color-icon-quaternary-alpha
-pub(crate) const ICON_ACCENT_TERTIARY: Tok = Tok(0x007a62ff, 0x009b78ff); // --cpd-color-icon-accent-tertiary
-pub(crate) const ICON_ACCENT_PRIMARY: Tok = Tok(0x129a78ff, 0x007a61ff); // --cpd-color-icon-accent-primary
-pub(crate) const ICON_CRITICAL_PRIMARY: Tok = Tok(0xfd3e3cff, 0xd51928ff); // --cpd-color-icon-critical-primary
-pub(crate) const ICON_SUCCESS_PRIMARY: Tok = Tok(0x129a78ff, 0x007a61ff); // --cpd-color-icon-success-primary
-pub(crate) const ICON_INFO_PRIMARY: Tok = Tok(0x7aacf4ff, 0x064ab1ff); // --cpd-color-icon-info-primary
-pub(crate) const ICON_ON_SOLID_PRIMARY: Tok = Tok(0x101317ff, 0xffffffff); // --cpd-color-icon-on-solid-primary
-pub(crate) const ICON_WARNING_PRIMARY: Tok = Tok(0xda670dff, 0xbc4500ff); // --cpd-color-icon-warning-primary
-pub(crate) const GRADIENT_SUBTLE_STOP1: Tok = Tok(0x003d29ff, 0x04b96a69); // --cpd-color-gradient-subtle-stop1
-pub(crate) const GRADIENT_SUBTLE_STOP2: Tok = Tok(0x002e1bff, 0x07b6613b); // --cpd-color-gradient-subtle-stop2
-pub(crate) const GRADIENT_SUBTLE_STOP3: Tok = Tok(0x002412ff, 0x00b85c1c); // --cpd-color-gradient-subtle-stop3
-pub(crate) const GRADIENT_SUBTLE_STOP4: Tok = Tok(0x001f0eff, 0x16bb690f); // --cpd-color-gradient-subtle-stop4
-pub(crate) const GRADIENT_SUBTLE_STOP5: Tok = Tok(0x001f0cff, 0x16bb7908); // --cpd-color-gradient-subtle-stop5
-pub(crate) const GRADIENT_INFO_STOP1: Tok = Tok(0x00095dff, 0xf4f8ffff); // --cpd-color-gradient-info-stop1
-pub(crate) const GRADIENT_INFO_STOP2: Tok = Tok(0x101317ff, 0xffffffff); // --cpd-color-gradient-info-stop2
-pub(crate) const GRADIENT_CRITICAL_STOP1: Tok = Tok(0x3e0000ff, 0xfff7f6ff); // --cpd-color-gradient-critical-stop1
-pub(crate) const GRADIENT_CRITICAL_STOP2: Tok = Tok(0x101317ff, 0xffffffff); // --cpd-color-gradient-critical-stop2
-pub(crate) const SEPARATOR_PRIMARY: Tok = Tok(0x26282dff, 0xe1e6ecff); // --cpd-color-separator-primary
-pub(crate) const SEPARATOR_SECONDARY: Tok = Tok(0x1d1f24ff, 0xf0f2f5ff); // --cpd-color-separator-secondary
-pub(crate) const BG_CANVAS_DEFAULT_LEVEL_1: Tok = Tok(0x1d1f24ff, 0xffffffff); // --cpd-color-bg-canvas-default-level-1
-pub(crate) const BG_SUBTLE_SECONDARY_LEVEL_0: Tok = Tok(0x101317ff, 0xf0f2f5ff); // --cpd-color-bg-subtle-secondary-level-0
-pub(crate) const GRADIENT_ACTION_STOP1: Tok = Tok(0x1fc090ff, 0x98e1c1ff); // --cpd-color-gradient-action-stop1
-pub(crate) const GRADIENT_ACTION_STOP2: Tok = Tok(0x129a78ff, 0x0bc491ff); // --cpd-color-gradient-action-stop2
-pub(crate) const GRADIENT_ACTION_STOP3: Tok = Tok(0x005a43ff, 0x007a61ff); // --cpd-color-gradient-action-stop3
-pub(crate) const GRADIENT_ACTION_STOP4: Tok = Tok(0x003d29ff, 0x005c45ff); // --cpd-color-gradient-action-stop4
+// --cpd-color-text-primary
+pub(crate) const TEXT_PRIMARY: Tok = Tok(0xebeef2ff, 0x1b1d22ff);
+// --cpd-color-text-secondary
+pub(crate) const TEXT_SECONDARY: Tok = Tok(0x808994ff, 0x656d77ff);
+// --cpd-color-text-disabled
+pub(crate) const TEXT_DISABLED: Tok = Tok(0x656c76ff, 0x818a95ff);
+// --cpd-color-text-action-primary
+pub(crate) const TEXT_ACTION_PRIMARY: Tok = Tok(0xebeef2ff, 0x1b1d22ff);
+// --cpd-color-text-action-accent
+pub(crate) const TEXT_ACTION_ACCENT: Tok = Tok(0x129a78ff, 0x007a61ff);
+// --cpd-color-text-action-success
+pub(crate) const TEXT_ACTION_SUCCESS: Tok = Tok(0x129a78ff, 0x007a61ff);
+// --cpd-color-text-link-external
+pub(crate) const TEXT_LINK_EXTERNAL: Tok = Tok(0x7aacf4ff, 0x064ab1ff);
+// --cpd-color-text-critical-primary
+pub(crate) const TEXT_CRITICAL_PRIMARY: Tok = Tok(0xfd3e3cff, 0xd51928ff);
+// --cpd-color-text-success-primary
+pub(crate) const TEXT_SUCCESS_PRIMARY: Tok = Tok(0x129a78ff, 0x007a61ff);
+// --cpd-color-text-info-primary
+pub(crate) const TEXT_INFO_PRIMARY: Tok = Tok(0x7aacf4ff, 0x064ab1ff);
+// --cpd-color-text-on-solid-primary
+pub(crate) const TEXT_ON_SOLID_PRIMARY: Tok = Tok(0x101317ff, 0xffffffff);
+// --cpd-color-text-decorative-1
+pub(crate) const TEXT_DECORATIVE_1: Tok = Tok(0x56c02cff, 0x005f00ff);
+// --cpd-color-text-decorative-2
+pub(crate) const TEXT_DECORATIVE_2: Tok = Tok(0x21bacdff, 0x00548cff);
+// --cpd-color-text-decorative-3
+pub(crate) const TEXT_DECORATIVE_3: Tok = Tok(0xd991deff, 0x822198ff);
+// --cpd-color-text-decorative-4
+pub(crate) const TEXT_DECORATIVE_4: Tok = Tok(0xad9cfeff, 0x5d26cdff);
+// --cpd-color-text-decorative-5
+pub(crate) const TEXT_DECORATIVE_5: Tok = Tok(0xfe84a2ff, 0x9f0850ff);
+// --cpd-color-text-decorative-6
+pub(crate) const TEXT_DECORATIVE_6: Tok = Tok(0xf6913dff, 0x9b2200ff);
+// --cpd-color-text-badge-accent
+pub(crate) const TEXT_BADGE_ACCENT: Tok = Tok(0x1fc090ff, 0x005c45ff);
+// --cpd-color-text-badge-info
+pub(crate) const TEXT_BADGE_INFO: Tok = Tok(0x7aacf4ff, 0x064ab1ff);
+// --cpd-color-text-warning-primary
+pub(crate) const TEXT_WARNING_PRIMARY: Tok = Tok(0xda670dff, 0xbc4500ff);
+// --cpd-color-bg-subtle-primary
+pub(crate) const BG_SUBTLE_PRIMARY: Tok = Tok(0x26282dff, 0xe1e6ecff);
+// --cpd-color-bg-subtle-secondary
+pub(crate) const BG_SUBTLE_SECONDARY: Tok = Tok(0x1d1f24ff, 0xf0f2f5ff);
+// --cpd-color-bg-subtle-tertiary
+pub(crate) const BG_SUBTLE_TERTIARY: Tok = Tok(0x14171bff, 0xfbfcfdff);
+// --cpd-color-bg-canvas-default
+pub(crate) const BG_CANVAS_DEFAULT: Tok = Tok(0x101317ff, 0xffffffff);
+// --cpd-color-bg-canvas-disabled
+pub(crate) const BG_CANVAS_DISABLED: Tok = Tok(0x181a1fff, 0xf7f9faff);
+// --cpd-color-bg-action-primary-rest
+pub(crate) const BG_ACTION_PRIMARY_REST: Tok = Tok(0xebeef2ff, 0x1b1d22ff);
+// --cpd-color-bg-action-primary-hovered
+pub(crate) const BG_ACTION_PRIMARY_HOVERED: Tok = Tok(0xbdc3ccff, 0x3c4045ff);
+// --cpd-color-bg-action-primary-pressed
+pub(crate) const BG_ACTION_PRIMARY_PRESSED: Tok = Tok(0xa3aab4ff, 0x4c5158ff);
+// --cpd-color-bg-action-primary-disabled
+pub(crate) const BG_ACTION_PRIMARY_DISABLED: Tok = Tok(0x4a4f55ff, 0xa6adb7ff);
+// --cpd-color-bg-action-secondary-rest
+pub(crate) const BG_ACTION_SECONDARY_REST: Tok = Tok(0x101317ff, 0xffffffff);
+// --cpd-color-bg-action-secondary-hovered
+pub(crate) const BG_ACTION_SECONDARY_HOVERED: Tok = Tok(0xd9c3df0a, 0x3668810a);
+// --cpd-color-bg-action-secondary-pressed
+pub(crate) const BG_ACTION_SECONDARY_PRESSED: Tok = Tok(0xe9dbf00f, 0x0526570f);
+// --cpd-color-bg-action-tertiary-rest
+pub(crate) const BG_ACTION_TERTIARY_REST: Tok = Tok(0x101317ff, 0xffffffff);
+// --cpd-color-bg-action-tertiary-hovered
+pub(crate) const BG_ACTION_TERTIARY_HOVERED: Tok = Tok(0x1d1f24ff, 0xf0f2f5ff);
+// --cpd-color-bg-action-tertiary-selected
+pub(crate) const BG_ACTION_TERTIARY_SELECTED: Tok = Tok(0x26282dff, 0xe1e6ecff);
+// --cpd-color-bg-critical-primary
+pub(crate) const BG_CRITICAL_PRIMARY: Tok = Tok(0xfd3e3cff, 0xd51928ff);
+// --cpd-color-bg-critical-hovered
+pub(crate) const BG_CRITICAL_HOVERED: Tok = Tok(0xff665dff, 0xbc0f22ff);
+// --cpd-color-bg-critical-subtle
+pub(crate) const BG_CRITICAL_SUBTLE: Tok = Tok(0x3e0000ff, 0xfff7f6ff);
+// --cpd-color-bg-critical-subtle-hovered
+pub(crate) const BG_CRITICAL_SUBTLE_HOVERED: Tok = Tok(0x470000ff, 0xffefecff);
+// --cpd-color-bg-success-subtle
+pub(crate) const BG_SUCCESS_SUBTLE: Tok = Tok(0x001f0eff, 0xf1fbf6ff);
+// --cpd-color-bg-success-rest
+pub(crate) const BG_SUCCESS_REST: Tok = Tok(0x129a78ff, 0x007a61ff);
+// --cpd-color-bg-success-hovered
+pub(crate) const BG_SUCCESS_HOVERED: Tok = Tok(0x17ac84ff, 0x006b52ff);
+// --cpd-color-bg-success-pressed
+pub(crate) const BG_SUCCESS_PRESSED: Tok = Tok(0x1fc090ff, 0x005c45ff);
+// --cpd-color-bg-info-subtle
+pub(crate) const BG_INFO_SUBTLE: Tok = Tok(0x00095dff, 0xf4f8ffff);
+// --cpd-color-bg-decorative-1
+pub(crate) const BG_DECORATIVE_1: Tok = Tok(0x002600ff, 0xe0f8d9ff);
+// --cpd-color-bg-decorative-2
+pub(crate) const BG_DECORATIVE_2: Tok = Tok(0x001b4eff, 0xe3f5f8ff);
+// --cpd-color-bg-decorative-3
+pub(crate) const BG_DECORATIVE_3: Tok = Tok(0x37004eff, 0xfaeefbff);
+// --cpd-color-bg-decorative-4
+pub(crate) const BG_DECORATIVE_4: Tok = Tok(0x22006aff, 0xf1efffff);
+// --cpd-color-bg-decorative-5
+pub(crate) const BG_DECORATIVE_5: Tok = Tok(0x450018ff, 0xffecf0ff);
+// --cpd-color-bg-decorative-6
+pub(crate) const BG_DECORATIVE_6: Tok = Tok(0x470000ff, 0xffefe4ff);
+// --cpd-color-bg-accent-rest
+pub(crate) const BG_ACCENT_REST: Tok = Tok(0x129a78ff, 0x007a61ff);
+// --cpd-color-bg-accent-hovered
+pub(crate) const BG_ACCENT_HOVERED: Tok = Tok(0x17ac84ff, 0x006b52ff);
+// --cpd-color-bg-accent-pressed
+pub(crate) const BG_ACCENT_PRESSED: Tok = Tok(0x1fc090ff, 0x005c45ff);
+// --cpd-color-bg-accent-selected
+pub(crate) const BG_ACCENT_SELECTED: Tok = Tok(0x002412ff, 0x00b85c1c);
+// --cpd-color-bg-accent-subtle
+pub(crate) const BG_ACCENT_SUBTLE: Tok = Tok(0x001f0eff, 0xf1fbf6ff);
+// --cpd-color-bg-badge-accent
+pub(crate) const BG_BADGE_ACCENT: Tok = Tok(0x002e1bff, 0xc6eedbff);
+// --cpd-color-bg-badge-info
+pub(crate) const BG_BADGE_INFO: Tok = Tok(0x001e6fff, 0xd8e7feff);
+// --cpd-color-bg-badge-default
+pub(crate) const BG_BADGE_DEFAULT: Tok = Tok(0x101317ff, 0xffffffff);
+// --cpd-color-bg-badge-primary
+pub(crate) const BG_BADGE_PRIMARY: Tok = Tok(0xebeef2ff, 0x1b1d22ff);
+// --cpd-color-bg-badge-secondary
+pub(crate) const BG_BADGE_SECONDARY: Tok = Tok(0x26282dff, 0xe1e6ecff);
+// --cpd-color-bg-badge-critical
+pub(crate) const BG_BADGE_CRITICAL: Tok = Tok(0x470000ff, 0xffefecff);
+// --cpd-color-border-disabled
+pub(crate) const BORDER_DISABLED: Tok = Tok(0x323539ff, 0xcdd3daff);
+// --cpd-color-border-focused
+pub(crate) const BORDER_FOCUSED: Tok = Tok(0x4187ebff, 0x0467ddff);
+// --cpd-color-border-interactive-primary
+pub(crate) const BORDER_INTERACTIVE_PRIMARY: Tok = Tok(0x656c76ff, 0x818a95ff);
+// --cpd-color-border-interactive-secondary
+pub(crate) const BORDER_INTERACTIVE_SECONDARY: Tok = Tok(0x3c3f44ff, 0xbdc4ccff);
+// --cpd-color-border-interactive-hovered
+pub(crate) const BORDER_INTERACTIVE_HOVERED: Tok = Tok(0xa3aab4ff, 0x4c5158ff);
+// --cpd-color-border-interactive-pressed
+pub(crate) const BORDER_INTERACTIVE_PRESSED: Tok = Tok(0xebeef2ff, 0x1b1d22ff);
+// --cpd-color-border-critical-primary
+pub(crate) const BORDER_CRITICAL_PRIMARY: Tok = Tok(0xfd3e3cff, 0xd51928ff);
+// --cpd-color-border-critical-hovered
+pub(crate) const BORDER_CRITICAL_HOVERED: Tok = Tok(0xff665dff, 0xbc0f22ff);
+// --cpd-color-border-critical-subtle
+pub(crate) const BORDER_CRITICAL_SUBTLE: Tok = Tok(0x710000ff, 0xffc5bcff);
+// --cpd-color-border-success-subtle
+pub(crate) const BORDER_SUCCESS_SUBTLE: Tok = Tok(0x003d29ff, 0x98e1c1ff);
+// --cpd-color-border-success-primary
+pub(crate) const BORDER_SUCCESS_PRIMARY: Tok = Tok(0x129a78ff, 0x007a61ff);
+// --cpd-color-border-info-subtle
+pub(crate) const BORDER_INFO_SUBTLE: Tok = Tok(0x0b49abff, 0x7eaff6ff);
+// --cpd-color-border-accent-subtle
+pub(crate) const BORDER_ACCENT_SUBTLE: Tok = Tok(0x005a43ff, 0x0bc491ff);
+// --cpd-color-border-accent-primary
+pub(crate) const BORDER_ACCENT_PRIMARY: Tok = Tok(0x129a78ff, 0x007a61ff);
+// --cpd-color-icon-primary
+pub(crate) const ICON_PRIMARY: Tok = Tok(0xebeef2ff, 0x1b1d22ff);
+// --cpd-color-icon-secondary
+pub(crate) const ICON_SECONDARY: Tok = Tok(0x808994ff, 0x656d77ff);
+// --cpd-color-icon-tertiary
+pub(crate) const ICON_TERTIARY: Tok = Tok(0x656c76ff, 0x818a95ff);
+// --cpd-color-icon-quaternary
+pub(crate) const ICON_QUATERNARY: Tok = Tok(0x4a4f55ff, 0xa6adb7ff);
+// --cpd-color-icon-disabled
+pub(crate) const ICON_DISABLED: Tok = Tok(0x4a4f55ff, 0xa6adb7ff);
+// --cpd-color-icon-primary-alpha
+pub(crate) const ICON_PRIMARY_ALPHA: Tok = Tok(0xf6f9fef2, 0x020408e6);
+// --cpd-color-icon-secondary-alpha
+pub(crate) const ICON_SECONDARY_ALPHA: Tok = Tok(0xe1effe8a, 0x0310219c);
+// --cpd-color-icon-tertiary-alpha
+pub(crate) const ICON_TERTIARY_ALPHA: Tok = Tok(0xe0edff69, 0x03152b80);
+// --cpd-color-icon-quaternary-alpha
+pub(crate) const ICON_QUATERNARY_ALPHA: Tok = Tok(0xe7f1fd45, 0x01153259);
+// --cpd-color-icon-accent-tertiary
+pub(crate) const ICON_ACCENT_TERTIARY: Tok = Tok(0x007a62ff, 0x009b78ff);
+// --cpd-color-icon-accent-primary
+pub(crate) const ICON_ACCENT_PRIMARY: Tok = Tok(0x129a78ff, 0x007a61ff);
+// --cpd-color-icon-critical-primary
+pub(crate) const ICON_CRITICAL_PRIMARY: Tok = Tok(0xfd3e3cff, 0xd51928ff);
+// --cpd-color-icon-success-primary
+pub(crate) const ICON_SUCCESS_PRIMARY: Tok = Tok(0x129a78ff, 0x007a61ff);
+// --cpd-color-icon-info-primary
+pub(crate) const ICON_INFO_PRIMARY: Tok = Tok(0x7aacf4ff, 0x064ab1ff);
+// --cpd-color-icon-on-solid-primary
+pub(crate) const ICON_ON_SOLID_PRIMARY: Tok = Tok(0x101317ff, 0xffffffff);
+// --cpd-color-icon-warning-primary
+pub(crate) const ICON_WARNING_PRIMARY: Tok = Tok(0xda670dff, 0xbc4500ff);
+// --cpd-color-gradient-subtle-stop1
+pub(crate) const GRADIENT_SUBTLE_STOP1: Tok = Tok(0x003d29ff, 0x04b96a69);
+// --cpd-color-gradient-subtle-stop2
+pub(crate) const GRADIENT_SUBTLE_STOP2: Tok = Tok(0x002e1bff, 0x07b6613b);
+// --cpd-color-gradient-subtle-stop3
+pub(crate) const GRADIENT_SUBTLE_STOP3: Tok = Tok(0x002412ff, 0x00b85c1c);
+// --cpd-color-gradient-subtle-stop4
+pub(crate) const GRADIENT_SUBTLE_STOP4: Tok = Tok(0x001f0eff, 0x16bb690f);
+// --cpd-color-gradient-subtle-stop5
+pub(crate) const GRADIENT_SUBTLE_STOP5: Tok = Tok(0x001f0cff, 0x16bb7908);
+// --cpd-color-gradient-info-stop1
+pub(crate) const GRADIENT_INFO_STOP1: Tok = Tok(0x00095dff, 0xf4f8ffff);
+// --cpd-color-gradient-info-stop2
+pub(crate) const GRADIENT_INFO_STOP2: Tok = Tok(0x101317ff, 0xffffffff);
+// --cpd-color-gradient-critical-stop1
+pub(crate) const GRADIENT_CRITICAL_STOP1: Tok = Tok(0x3e0000ff, 0xfff7f6ff);
+// --cpd-color-gradient-critical-stop2
+pub(crate) const GRADIENT_CRITICAL_STOP2: Tok = Tok(0x101317ff, 0xffffffff);
+// --cpd-color-separator-primary
+pub(crate) const SEPARATOR_PRIMARY: Tok = Tok(0x26282dff, 0xe1e6ecff);
+// --cpd-color-separator-secondary
+pub(crate) const SEPARATOR_SECONDARY: Tok = Tok(0x1d1f24ff, 0xf0f2f5ff);
+// --cpd-color-bg-canvas-default-level-1
+pub(crate) const BG_CANVAS_DEFAULT_LEVEL_1: Tok = Tok(0x1d1f24ff, 0xffffffff);
+// --cpd-color-bg-subtle-secondary-level-0
+pub(crate) const BG_SUBTLE_SECONDARY_LEVEL_0: Tok = Tok(0x101317ff, 0xf0f2f5ff);
+// --cpd-color-gradient-action-stop1
+pub(crate) const GRADIENT_ACTION_STOP1: Tok = Tok(0x1fc090ff, 0x98e1c1ff);
+// --cpd-color-gradient-action-stop2
+pub(crate) const GRADIENT_ACTION_STOP2: Tok = Tok(0x129a78ff, 0x0bc491ff);
+// --cpd-color-gradient-action-stop3
+pub(crate) const GRADIENT_ACTION_STOP3: Tok = Tok(0x005a43ff, 0x007a61ff);
+// --cpd-color-gradient-action-stop4
+pub(crate) const GRADIENT_ACTION_STOP4: Tok = Tok(0x003d29ff, 0x005c45ff);
 
 pub(crate) const SPACE_SCALE: f32 = 4.0; // --cpd-space-scale
 pub(crate) const SPACE_0X: f32 = 0.0; // --cpd-space-0x

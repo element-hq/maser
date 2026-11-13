@@ -341,7 +341,8 @@ impl Maser {
         self.layout.accounts.get(user.as_str()).is_none_or(|a| a.1)
     }
 
-    /// Is this the one account whose rooms show? (It cannot be turned off: some account's always do.)
+    /// Is this the one account whose rooms show? (It cannot be turned off: some account's always
+    /// do.)
     pub(crate) fn only_on(&self, user: &OwnedUserId) -> bool {
         self.account_on(user)
             && !self
@@ -375,7 +376,8 @@ impl Maser {
     }
 
     /// Tell the SDK side which accounts are toggled off.
-    // ponytail: an account that is off still syncs, its rooms are only left out; stop its sync if that costs.
+    // ponytail: an account that is off still syncs, its rooms are only left out; stop its sync if
+    // that costs.
     pub(crate) fn send_off(&self) {
         self.send(Cmd::Off(
             self.layout
@@ -387,9 +389,9 @@ impl Maser {
         ));
     }
 
-    /// (While several accounts are on:) an account's colour as a chunky line, rounded on its right (it sits against a left
-    /// edge, which may be in a scroll area's margin: hence the wider clip); several accounts
-    /// share it top to bottom.
+    /// (While several accounts are on:) an account's colour as a chunky line, rounded on its right
+    /// (it sits against a left edge, which may be in a scroll area's margin: hence the wider
+    /// clip); several accounts share it top to bottom.
     pub(crate) fn account_line(&self, ui: &egui::Ui, rect: Rect, who: &[OwnedUserId]) {
         // With one account's rooms showing there is nothing to tell apart.
         if self
@@ -456,7 +458,8 @@ impl Maser {
                 pos2(corner.x, ui.clip_rect().top()),
                 ui.clip_rect().left_bottom(),
             )));
-        // Where the ray `n` of `who.len()` equal turns from the top edge to the left one meets the ear's long side.
+        // Where the ray `n` of `who.len()` equal turns from the top edge to the left one meets the
+        // ear's long side.
         let at = |n: usize| {
             let a = n as f32 / who.len() as f32 * std::f32::consts::FRAC_PI_2;
             corner + Vec2::angled(a) * size / (a.cos() + a.sin())
@@ -517,10 +520,12 @@ impl Maser {
         self.order_rooms();
     }
 
-    /// The room list's order: rooms with mentions first, then those with other missed notifications (the one `held` in the group it had), then the latest activity.
+    /// The room list's order: rooms with mentions first, then those with other missed notifications
+    /// (the one `held` in the group it had), then the latest activity.
     fn order_rooms(&mut self) {
         let held = self.held.clone();
-        // Mentions, then other missed notifications (and the open room that had them), then the rest.
+        // Mentions, then other missed notifications (and the open room that had them), then the
+        // rest.
         let group = |r: &RoomSummary| {
             if r.mentions > 0 {
                 2
@@ -528,7 +533,8 @@ impl Maser {
                 (r.notifs > 0) as u8
             }
         };
-        // (The open room stays in the group it was opened in until another is opened: read, it does not drop away under the pointer.)
+        // (The open room stays in the group it was opened in until another is opened: read, it does
+        // not drop away under the pointer.)
         let first = |r: &RoomSummary| {
             held.as_ref()
                 .filter(|h| h.0 == r.id)
@@ -568,8 +574,9 @@ impl Maser {
         if self.typing.is_empty() && items.len() != self.items.len() {
             self.typing_hole = false;
         }
-        // Emptied (the SDK reset the room's cache, on a gappy sync say): its start is no longer loaded,
-        // so the fill below asks again (a thread, whose events only come by paginating, stayed blank).
+        // Emptied (the SDK reset the room's cache, on a gappy sync say): its start is no longer
+        // loaded, so the fill below asks again (a thread, whose events only come by
+        // paginating, stayed blank).
         if items.is_empty() && !self.items.is_empty() {
             self.at_start = false;
         }
@@ -586,9 +593,11 @@ impl Maser {
         }
     }
 
-    /// Write `~/.maser/layout` when the window or panels change (after they have been still for 0.5 s).
+    /// Write `~/.maser/layout` when the window or panels change (after they have been still for 0.5
+    /// s).
     pub(crate) fn persist(&mut self, ctx: &egui::Context) {
-        // Outer position (what `with_position` takes) and inner size (what `with_inner_size` takes).
+        // Outer position (what `with_position` takes) and inner size (what `with_inner_size`
+        // takes).
         self.layout.win = ctx
             .input(|i| i.viewport().outer_rect.zip(i.viewport().inner_rect))
             .map(|(o, r)| [o.min.x, o.min.y, r.width(), r.height()])
@@ -642,13 +651,15 @@ impl Maser {
             return;
         } // the fields below are the thread's just now
         (self.thread, self.threads) = (None, None);
-        // A room come to other than by stepping through the trail goes on its end (dropping what was ahead).
+        // A room come to other than by stepping through the trail goes on its end (dropping what
+        // was ahead).
         if self.trail.0.get(self.trail.1) != Some(&id) {
             self.trail.0.truncate(self.trail.1 + 1);
             self.trail.0.push(id.clone());
             self.trail.1 = self.trail.0.len() - 1;
         }
-        // Talk as whoever we were if they are in this room too, else as the (first) account that is.
+        // Talk as whoever we were if they are in this room too, else as the (first) account that
+        // is.
         if let Some(r) = self.rooms.iter().find(|r| r.id == id)
             && !self.acting.as_ref().is_some_and(|a| r.who.contains(a))
         {
@@ -660,7 +671,8 @@ impl Maser {
         // What was aimed at the old room's messages goes with it (an edit gives the draft back).
         self.cancel_compose();
         self.edit = None;
-        // What was being written stays with the room it was for; this room's (if any) is taken up again.
+        // What was being written stays with the room it was for; this room's (if any) is taken up
+        // again.
         let left = (
             std::mem::take(&mut self.draft),
             std::mem::take(&mut self.draft_pills),
@@ -714,7 +726,8 @@ impl Maser {
         self.member_filter.clear();
         self.panel_stack.clear(); // Back does not lead to another room's views
         self.shown = WINDOW;
-        // The right panel as this room last had it (a room new to us keeps it open on the member list, or shut).
+        // The right panel as this room last had it (a room new to us keeps it open on the member
+        // list, or shut).
         let saved = self.layout.rooms.get(id.as_str()).cloned();
         if let Some((_, Some(w))) = &saved {
             self.layout.right = Some(*w);
@@ -785,7 +798,8 @@ impl eframe::App for Maser {
                 f(self);
             }
         }
-        // MASER_TRACE: what asked for this frame, about once a second (for when it paints without pause).
+        // MASER_TRACE: what asked for this frame, about once a second (for when it paints without
+        // pause).
         if std::env::var_os("MASER_TRACE").is_some()
             && ui.ctx().current_pass_index() == 0
             && ui.ctx().cumulative_frame_nr() % 60 == 0
@@ -807,7 +821,8 @@ impl eframe::App for Maser {
             .selected
             .as_ref()
             .and_then(|id| self.rooms.iter().find(|r| &r.id == id));
-        // Only when it changes: a viewport command asks for another frame, so one a frame never idles.
+        // Only when it changes: a viewport command asks for another frame, so one a frame never
+        // idles.
         let title = room.map_or_else(|| "maser".to_owned(), |r| format!("{} — maser", r.name));
         let key = egui::Id::unique("window title");
         if ctx.data(|d| d.get_temp::<String>(key)).as_ref() != Some(&title) {
@@ -815,7 +830,8 @@ impl eframe::App for Maser {
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
         }
         // Here: the window focused and the user doing something (pointer, keys, wheel) just now.
-        // ponytail: "just now" is ACTIVE seconds; reading without touching anything for longer sends nothing until the next move.
+        // ponytail: "just now" is ACTIVE seconds; reading without touching anything for longer
+        // sends nothing until the next move.
         const ACTIVE: f64 = 15.0;
         let now = ctx.input(|i| i.time);
         if ctx.input(|i| i.focused && !i.events.is_empty()) {
@@ -847,7 +863,8 @@ impl eframe::App for Maser {
             {
                 let saved = self.panel.clone();
                 self.open(id.clone());
-                // `open` resets a profile to the member list; the saved one comes back and resolves.
+                // `open` resets a profile to the member list; the saved one comes back and
+                // resolves.
                 if let Panel::Member(m) = saved {
                     if let Ok(uid) = m.id.parse::<OwnedUserId>() {
                         self.send(Cmd::Profile(id, uid));
@@ -880,8 +897,9 @@ impl eframe::App for Maser {
                 self.switcher = Some((q, 0));
                 unsafe { std::env::remove_var("MASER_SWITCHER") };
             }
-            // Smoke test: MASER_KEYS="down up enter wait:30 wheel:400" injects one step per frame once a
-            // room is open and settled (wheel scrolls the timeline up by logical px).
+            // Smoke test: MASER_KEYS="down up enter wait:30 wheel:400" injects one step per frame
+            // once a room is open and settled (wheel scrolls the timeline up by logical
+            // px).
             if self.rescroll == 0
                 && (!self.items.is_empty()
                     || (self.selected.is_none() && self.restore_room.is_none()))
@@ -922,7 +940,8 @@ impl eframe::App for Maser {
                             self.open(id);
                         }
                     }
-                    // Verification hooks: recover:<key with _ for spaces>, verify, sas:yes|no, bootstrap:<password>.
+                    // Verification hooks: recover:<key with _ for spaces>, verify, sas:yes|no,
+                    // bootstrap:<password>.
                     Some(("recover", key)) => {
                         self.verify = Verify::Busy("Recovering…".into());
                         self.send(Cmd::Recover(key.replace('_', " ")));
@@ -980,7 +999,8 @@ impl eframe::App for Maser {
                             self.play_video(&m, true);
                         }
                     }
-                    // unsend: cancels the newest upload still under way (waiting for one); save:<path> downloads the newest attachment there.
+                    // unsend: cancels the newest upload still under way (waiting for one);
+                    // save:<path> downloads the newest attachment there.
                     None if k == "unsend" => match (
                         self.items.iter().rev().find(|i| i.upload.is_some()),
                         self.selected.clone(),
@@ -1013,8 +1033,10 @@ impl eframe::App for Maser {
                             self.answer(&r, false);
                         }
                     }
-                    // Message actions on the newest message they apply to: act:menu|emoji (the picker)|reply|edit|remove|history|source|link|react,
-                    // cancel (the reply or edit), goto:<matrix URI or matrix.to URL> (as clicking that link).
+                    // Message actions on the newest message they apply to: act:menu|emoji (the
+                    // picker)|reply|edit|remove|history|source|link|react,
+                    // cancel (the reply or edit), goto:<matrix URI or matrix.to URL> (as clicking
+                    // that link).
                     Some(("act", what)) => {
                         if let Some(i) = self
                             .items
@@ -1054,8 +1076,9 @@ impl eframe::App for Maser {
                         }
                     }
                     Some(("goto", url)) => self.follow(url),
-                    // Room dialogs: dialog:dm|create|invite|settings|explore, then find:<search text>, choose (the
-                    // first match), roomname:<name>, roomtopic:<topic>, roomavatar:<path>, public, encrypt, submit.
+                    // Room dialogs: dialog:dm|create|invite|settings|explore, then find:<search
+                    // text>, choose (the first match), roomname:<name>,
+                    // roomtopic:<topic>, roomavatar:<path>, public, encrypt, submit.
                     Some(("dialog", which)) => match (which, self.selected.clone()) {
                         ("dm", _) => self.show_dialog(Dialog::Dm(Picker::default())),
                         ("create", _) => {
@@ -1067,8 +1090,9 @@ impl eframe::App for Maser {
                         ("settings", _) => self.room_settings(),
                         _ => self.show_dialog(Dialog::Directory(String::new(), None)),
                     },
-                    // Room list: roomact:fav|low|unread|link|menu (on the open room), space:<name prefix> (none: all
-                    // chats), spaces (opens the switcher), collapse:<section label, _ for spaces> (toggles it).
+                    // Room list: roomact:fav|low|unread|link|menu (on the open room), space:<name
+                    // prefix> (none: all chats), spaces (opens the switcher),
+                    // collapse:<section label, _ for spaces> (toggles it).
                     Some(("roomact", what)) => {
                         if let Some(r) = self
                             .selected
@@ -1106,8 +1130,10 @@ impl eframe::App for Maser {
                             .map(|s| s.id.clone())
                     }
                     None if k == "spaces" => self.space_open = true,
-                    // account:<n> opens the nth account's menu; acctoggle:<n> toggles it; swatch:<n>:<m> gives it the mth colour;
-                    // as:<n> talks as it in the open room; login:<user>:<pass> adds an account on the first one's homeserver.
+                    // account:<n> opens the nth account's menu; acctoggle:<n> toggles it;
+                    // swatch:<n>:<m> gives it the mth colour; as:<n> talks as
+                    // it in the open room; login:<user>:<pass> adds an account on the first one's
+                    // homeserver.
                     Some(("account", n)) => {
                         ctx.data_mut(|d| {
                             d.insert_temp(
@@ -1163,7 +1189,8 @@ impl eframe::App for Maser {
                         }
                     }
                     None if k == "addaccount" => self.add_account(),
-                    // member:<id prefix> shows a member's info; kick / ban open the reason modal for them.
+                    // member:<id prefix> shows a member's info; kick / ban open the reason modal
+                    // for them.
                     Some(("member", p)) => {
                         if let Some(m) = self.members.iter().find(|m| m.id.starts_with(p)).cloned()
                         {
@@ -1184,8 +1211,10 @@ impl eframe::App for Maser {
                             self.moderate = Some((k == "ban", u, String::new()));
                         }
                     }
-                    // threads toggles the thread index; thread:<n> opens the open room's nth listed thread (startthread: one on
-                    // its newest message); threadsay:<text> sends into the open thread (threadattach:<path> a file, then upload); threadback / threadclose leave it.
+                    // threads toggles the thread index; thread:<n> opens the open room's nth listed
+                    // thread (startthread: one on its newest message);
+                    // threadsay:<text> sends into the open thread (threadattach:<path> a file, then
+                    // upload); threadback / threadclose leave it.
                     None if k == "threads" => self.toggle_threads(),
                     None if k == "info" => self.panel = Panel::Info,
                     None if k == "search" => self.search = Some(Search::default()),
@@ -1238,12 +1267,17 @@ impl eframe::App for Maser {
                             self.within(true, |m| m.upload(id, path.into()));
                         }
                     }
-                    // focus gives the composer the keyboard; paste:<text> pastes into it (a later step: it must have focus by then).
+                    // focus gives the composer the keyboard; paste:<text> pastes into it (a later
+                    // step: it must have focus by then).
                     None if k == "focus" => self.focus_composer = true,
-                    // type:<text> types into the composer (as paste, needs focus); key:<up|down|enter|esc> presses a key.
-                    // appsettings opens the app's settings; list:<0|1|2> lays the room list out (resizable, scrolling, whole); pills:<yes|no> shows the filter pills and pill:<n> turns one on.
+                    // type:<text> types into the composer (as paste, needs focus);
+                    // key:<up|down|enter|esc> presses a key. appsettings opens
+                    // the app's settings; list:<0|1|2> lays the room list out (resizable,
+                    // scrolling, whole); pills:<yes|no> shows the filter pills and pill:<n> turns
+                    // one on.
                     None if k == "appsettings" => self.settings = true,
-                    // pack:mine|room opens the image pack editor (on your own pack, or the open room's); packadd:<path> adds an image to it.
+                    // pack:mine|room opens the image pack editor (on your own pack, or the open
+                    // room's); packadd:<path> adds an image to it.
                     Some(("packadd", path)) => {
                         if let Some(p) = &mut self.pack {
                             p.uploading += 1;
@@ -1265,7 +1299,8 @@ impl eframe::App for Maser {
                     Some(("pill", n)) => self.list_filter = n.parse().ok(),
                     Some(("combined", yn)) => self.layout.combined = yn == "yes",
                     // point:<x>,<y> moves the pointer there (points); press clicks where it is.
-                    // (Pointer events count only from a frame's start: they go in with the next one's input.)
+                    // (Pointer events count only from a frame's start: they go in with the next
+                    // one's input.)
                     Some(("point", xy)) => {
                         if let Some((x, y)) = xy.split_once(',') {
                             self.inject.push(egui::Event::PointerMoved(pos2(
@@ -1489,8 +1524,9 @@ impl eframe::App for Maser {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
                 }
             }
-            // Onto the thread panel: into the thread. No pointer positions arrive during an OS drag, so
-            // where it landed is known when the pointer next moves: wait for that (briefly).
+            // Onto the thread panel: into the thread. No pointer positions arrive during an OS
+            // drag, so where it landed is known when the pointer next moves: wait for
+            // that (briefly).
             if let Some((path, was, at)) = self.dropped.clone() {
                 let now = ctx.input(|i| i.pointer.latest_pos());
                 if now != was || t() - at > 0.3 {
@@ -1563,8 +1599,9 @@ impl eframe::App for Maser {
                     }
                 }
             }
-            // Where a dragged file can be dropped: the room, and (with one open) its thread, each outlined and named.
-            // ponytail: the OS sends no pointer positions during a drag, so the one under the pointer cannot be lit alone.
+            // Where a dragged file can be dropped: the room, and (with one open) its thread, each
+            // outlined and named. ponytail: the OS sends no pointer positions during a
+            // drag, so the one under the pointer cannot be lit alone.
             if hovering && self.selected.is_some() {
                 let (all, p) = (
                     ctx.content_rect(),

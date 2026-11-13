@@ -5,7 +5,8 @@ use super::*;
 /// Image packs' emoji: each pack's name and its (shortcode, mxc URI)s.
 pub(crate) type Packs = Vec<(String, Vec<(String, String)>)>;
 
-/// An MSC2545 pack event's content as its emoji (images that are only stickers left out); None if it has none.
+/// An MSC2545 pack event's content as its emoji (images that are only stickers left out); None if
+/// it has none.
 pub(crate) fn emote_pack(
     name: &str,
     content: &serde_json::Value,
@@ -46,12 +47,14 @@ pub(crate) fn emote_pack(
 
 /// A draft's `:shortcode:`s as the pack images they name: MSC2545's inline `<img data-mx-emoticon>`
 /// (Markdown passes HTML through; `pill_plain` gives the plain body its shortcodes back).
-// ponytail: also inside Markdown code, where the tag then shows as text; parse the Markdown first if that bites.
+// ponytail: also inside Markdown code, where the tag then shows as text; parse the Markdown first
+// if that bites.
 pub(crate) fn emote_expand(body: &str, packs: &Packs) -> String {
     let (mut out, mut rest) = (String::new(), body);
     while let Some(a) = rest.find(':') {
         let after = &rest[a + 1..];
-        // (A pack is other people's data: nothing that could break out of the attributes it goes in.)
+        // (A pack is other people's data: nothing that could break out of the attributes it goes
+        // in.)
         let hit = after.find(':').and_then(|b| {
             Some((
                 b,
@@ -209,7 +212,8 @@ fn pack_edits_keep_the_rest() {
 const COLS: usize = 9;
 const CELL: f32 = 34.0;
 
-/// `io.element.recent_emoji`'s content as the emoji used lately: `{"recent_emoji": [[emoji, times], …]}`, the last used first.
+/// `io.element.recent_emoji`'s content as the emoji used lately: `{"recent_emoji": [[emoji, times],
+/// …]}`, the last used first.
 pub(crate) fn recent_parse(v: &serde_json::Value) -> Vec<(String, u64)> {
     v["recent_emoji"]
         .as_array()
@@ -219,7 +223,8 @@ pub(crate) fn recent_parse(v: &serde_json::Value) -> Vec<(String, u64)> {
         .collect()
 }
 
-/// The `n` quick reactions: the emoji used last, then the others used by how often (of a tie, the later used), then the usual ones.
+/// The `n` quick reactions: the emoji used last, then the others used by how often (of a tie, the
+/// later used), then the usual ones.
 pub(crate) fn quick(recent: &[(String, u64)], n: usize) -> Vec<String> {
     let mut rest: Vec<&(String, u64)> = recent.iter().skip(1).collect();
     rest.sort_by_key(|e| std::cmp::Reverse(e.1));
@@ -257,7 +262,8 @@ impl Maser {
         if still.is_none() {
             self.send(Cmd::Emote(uri.into()));
         }
-        // (An animated one plays as animated images do: its frames are asked for when it is first to play.)
+        // (An animated one plays as animated images do: its frames are asked for when it is first
+        // to play.)
         let anim = anim_frame(
             ui,
             &key,
@@ -285,7 +291,8 @@ impl Maser {
             .map(|(code, _)| format!(":{code}:"))
     }
 
-    /// An emoji to pick, in a square `size` a side (a custom one as its image); hovering names it. True when clicked.
+    /// An emoji to pick, in a square `size` a side (a custom one as its image); hovering names it.
+    /// True when clicked.
     pub(crate) fn emoji_cell(&mut self, ui: &mut egui::Ui, key: &str, size: f32) -> bool {
         let (r, resp) = ui.allocate_exact_size(Vec2::splat(size), Sense::click());
         if resp.hovered() {
@@ -308,7 +315,8 @@ impl Maser {
             .clicked()
     }
 
-    /// An emoji was picked: it goes to the front of those used lately, counted once more, and the account is told.
+    /// An emoji was picked: it goes to the front of those used lately, counted once more, and the
+    /// account is told.
     pub(crate) fn used_emoji(&mut self, key: &str) {
         let n = self
             .recent
@@ -320,15 +328,17 @@ impl Maser {
         self.send(Cmd::Recent(self.recent.clone()));
     }
 
-    /// The emoji picker (`Maser::emoji`): the room's custom emoji by pack, then Unicode's by group, searched
-    /// by name. A pick reacts to the message it was opened on, or goes into the composer.
+    /// The emoji picker (`Maser::emoji`): the room's custom emoji by pack, then Unicode's by group,
+    /// searched by name. A pick reacts to the message it was opened on, or goes into the
+    /// composer.
     // ponytail: no skin tones; `emojis` has the tone variants when they are wanted.
     pub(crate) fn emoji_picker(&mut self, ctx: &egui::Context) {
         let Some((target, pos)) = self.emoji.clone() else {
             return;
         };
         let q = self.emoji_q.trim().to_lowercase();
-        // Rows of one height (only those in view are laid out): a heading, or a row of (what is sent, what it is called).
+        // Rows of one height (only those in view are laid out): a heading, or a row of (what is
+        // sent, what it is called).
         let mut rows: Vec<Result<Vec<(String, String)>, String>> = vec![];
         let mut section = |name: &str, cells: Vec<(String, String)>| {
             if cells.is_empty() {
@@ -451,7 +461,8 @@ impl Maser {
                         self.send(Cmd::React(room, item, key));
                     }
                 }
-                // Into the composer where its cursor is: a custom one as a pill of its shortcode (shown as the image; `emote_expand` sends it).
+                // Into the composer where its cursor is: a custom one as a pill of its shortcode
+                // (shown as the image; `emote_expand` sends it).
                 None => {
                     if let Some(put) = if key.starts_with("mxc://") {
                         self.emote_name(&key)
@@ -504,8 +515,10 @@ impl Maser {
         self.send(Cmd::Rooms(RoomCmd::Pack(room)));
     }
 
-    /// The image pack editor: the pack's name and its images, each with its shortcode; more are added from files.
-    // ponytail: everything in a pack is offered as emoji and sticker alike (no per-image usage), and a room has one pack here.
+    /// The image pack editor: the pack's name and its images, each with its shortcode; more are
+    /// added from files.
+    // ponytail: everything in a pack is offered as emoji and sticker alike (no per-image usage),
+    // and a room has one pack here.
     pub(crate) fn pack_modal(&mut self, ctx: &egui::Context) {
         let Some(mut p) = self.pack.take() else {
             return;

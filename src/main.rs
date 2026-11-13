@@ -95,7 +95,8 @@ struct RoomSummary {
     dm: Option<String>,
     unread: u64,
     preview: Option<String>,
-    /// The previewed message as formatted text, where it has that: what goes before it ("who: ") and its HTML.
+    /// The previewed message as formatted text, where it has that: what goes before it ("who: ")
+    /// and its HTML.
     rich: Option<(String, String)>,
     members: u64,
     /// Sort key: the latest activity.
@@ -133,8 +134,8 @@ struct Ring {
     seen: bool,
 }
 
-/// A thread, as the room list and the thread index show it: named by its first message, as a room is by its name.
-/// A message in brief: who sent it (user id, name, avatar), what it says and when.
+/// A thread, as the room list and the thread index show it: named by its first message, as a room
+/// is by its name. A message in brief: who sent it (user id, name, avatar), what it says and when.
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Said {
     id: String,
@@ -154,7 +155,8 @@ struct ThreadRow {
     name: String,
     /// Its newest reply, as a room's preview: "who: what".
     preview: Option<String>,
-    /// Either of those where it is formatted, as a room's (`RoomSummary::rich`): ("who: ", its HTML).
+    /// Either of those where it is formatted, as a room's (`RoomSummary::rich`): ("who: ", its
+    /// HTML).
     name_rich: Option<(String, String)>,
     rich: Option<(String, String)>,
     replies: u32,
@@ -224,8 +226,8 @@ struct Trust {
 }
 
 #[derive(Clone)]
-/// Image: its key and (where the event says) its size, which the thumbnail is shown at until the original is here.
-/// Pick: a map whose centre is the location to share, started at (lat, lon).
+/// Image: its key and (where the event says) its size, which the thumbnail is shown at until the
+/// original is here. Pick: a map whose centre is the location to share, started at (lat, lon).
 enum Lightbox {
     Image(String, u32, u32),
     Map(String),
@@ -238,7 +240,8 @@ enum Panel {
     None,
     Members,
     Member(Member),
-    /// The room itself (avatar, name, alias, topic) and the way to the other panels and its settings.
+    /// The room itself (avatar, name, alias, topic) and the way to the other panels and its
+    /// settings.
     Info,
     /// The room's attachments.
     Files,
@@ -288,9 +291,9 @@ struct Thread {
     view: View,
 }
 
-/// The room list's layout (app settings). `Resizable`: one scroll, each section as tall as dragged (its
-/// first ten rooms to start with). `Scrolling`: each section scrolls on its own, hairlines between them.
-/// `Whole`: one scroll with every section whole.
+/// The room list's layout (app settings). `Resizable`: one scroll, each section as tall as dragged
+/// (its first ten rooms to start with). `Scrolling`: each section scrolls on its own, hairlines
+/// between them. `Whole`: one scroll with every section whole.
 #[derive(Clone, Copy, PartialEq, Default, Debug, Serialize, Deserialize)]
 enum ListStyle {
     #[default]
@@ -465,7 +468,8 @@ impl Item {
     }
 }
 
-/// The message search dialog: what is asked, of this room or all, and what was found for search number `seq`.
+/// The message search dialog: what is asked, of this room or all, and what was found for search
+/// number `seq`.
 #[derive(Clone, Default)]
 struct Search {
     q: String,
@@ -492,7 +496,8 @@ struct SearchHit {
 enum Compose {
     #[default]
     New,
-    /// A reply to this event, quoted above the composer: (event id, sender, body, its image or video).
+    /// A reply to this event, quoted above the composer: (event id, sender, body, its image or
+    /// video).
     Reply(String, String, String, Option<Media>),
 }
 
@@ -587,7 +592,8 @@ const SECTIONS: [(Section, &str); 5] = [
     (Section::Low, "Low priority"),
 ];
 
-/// A joined space, what it lists as children (rooms and spaces) and which of our accounts are in it.
+/// A joined space, what it lists as children (rooms and spaces) and which of our accounts are in
+/// it.
 #[derive(Clone, PartialEq)]
 struct Space {
     id: OwnedRoomId,
@@ -654,7 +660,8 @@ enum Cmd {
     Edit(OwnedRoomId, String, String),
     /// Remove a message (timeline item id).
     Redact(OwnedRoomId, String),
-    /// The user, present, has the room's (or in a thread, the thread's) newest message before them: read receipt.
+    /// The user, present, has the room's (or in a thread, the thread's) newest message before them:
+    /// read receipt.
     Seen(OwnedRoomId),
     /// Take this release: download, verify, swap the bundle, restart.
     Update(update::Update),
@@ -664,7 +671,8 @@ enum Cmd {
     Sender(OwnedRoomId, String),
     /// Fetch an event's JSON for the source viewer.
     Source(OwnedRoomId, String),
-    /// Search messages for this, in the open room or (`true`) all of them; the number says which search it was.
+    /// Search messages for this, in the open room or (`true`) all of them; the number says which
+    /// search it was.
     Search(String, OwnedRoomId, bool, u64),
     /// Copy a `matrix:` permalink to the event to the clipboard.
     Link(OwnedRoomId, String),
@@ -677,11 +685,13 @@ enum Cmd {
     Paginate(OwnedRoomId),
     /// Toggle a reaction (key) on a timeline item (event or transaction id).
     React(OwnedRoomId, String, String),
-    /// Fetch an animated image's frames (`anim_frame` plays them): its key, where it is, and the most pixels a side to keep.
+    /// Fetch an animated image's frames (`anim_frame` plays them): its key, where it is, and the
+    /// most pixels a side to keep.
     Anim(String, MediaSource, u32),
     /// Fetch a custom emoji's image (keyed `e:<uri>`).
     Emote(OwnedMxcUri),
-    /// Save the emoji used lately (`Maser::recent`) to the account: `io.element.recent_emoji`, which Element keeps too.
+    /// Save the emoji used lately (`Maser::recent`) to the account: `io.element.recent_emoji`,
+    /// which Element keeps too.
     Recent(Vec<(String, u64)>),
     /// Load the joined member list for the right panel.
     Members(OwnedRoomId),
@@ -712,7 +722,8 @@ enum Cmd {
     RoomTrust(OwnedRoomId),
     /// Open the account's page at its account service (MAS).
     Manage(OwnedUserId),
-    /// Recovery key: restores the cross-signing secrets (so this device signs itself) and key backup.
+    /// Recovery key: restores the cross-signing secrets (so this device signs itself) and key
+    /// backup.
     Recover(String),
     /// Ask the user's other devices to verify this one (emoji SAS).
     Verify,
@@ -723,7 +734,8 @@ enum Cmd {
     /// Smoke hook: first device of an account sets up cross-signing (UIA password) and recovery,
     /// printing the recovery key on stderr.
     Bootstrap(String),
-    /// Join the room's call (needs an encrypted room), publishing on that SFU (settings; `MASER_SFU` overrides).
+    /// Join the room's call (needs an encrypted room), publishing on that SFU (settings;
+    /// `MASER_SFU` overrides).
     Call(OwnedRoomId, String),
     Hangup,
     /// The microphone and camera to capture from (this call and the next).
@@ -797,7 +809,8 @@ fn c(t: Tok) -> Color32 {
     Color32::from_rgba_unmultiplied(r, g, b, a)
 }
 
-/// A colour that is the same in both themes (account swatches, colours messages ask for), from 0xRRGGBB.
+/// A colour that is the same in both themes (account swatches, colours messages ask for), from
+/// 0xRRGGBB.
 fn rgb(x: u32) -> Color32 {
     Color32::from_rgb((x >> 16) as u8, (x >> 8) as u8, x as u8)
 }
@@ -812,7 +825,8 @@ fn dialog(id: egui::Id, ctx: &egui::Context) -> egui::Modal {
     egui::Modal::new(id).frame(egui::Frame::popup(&ctx.global_style()).inner_margin(SPACE_6X as i8))
 }
 
-/// What a dialog's button does: the thing the dialog is for, anything else, or something that cannot be undone.
+/// What a dialog's button does: the thing the dialog is for, anything else, or something that
+/// cannot be undone.
 #[derive(Clone, Copy, PartialEq)]
 enum Act {
     Primary,
@@ -820,9 +834,11 @@ enum Act {
     Destructive,
 }
 
-/// A Compound button (a 36 px pill, semibold) for a dialog's actions: `ui.add(action("Save", Act::Primary))`.
-/// Buttons inline in panels and menus are plain `ui.button`s, which the style keeps smaller.
-// ponytail: the solid kinds have no hover or pressed shade (egui paints an explicit fill as given); a widget of our own if that is missed.
+/// A Compound button (a 36 px pill, semibold) for a dialog's actions: `ui.add(action("Save",
+/// Act::Primary))`. Buttons inline in panels and menus are plain `ui.button`s, which the style
+/// keeps smaller.
+// ponytail: the solid kinds have no hover or pressed shade (egui paints an explicit fill as given);
+// a widget of our own if that is missed.
 fn action(text: impl Into<String>, kind: Act) -> egui::Button<'static> {
     let (fill, ink, edge) = match kind {
         Act::Primary => (
@@ -892,8 +908,8 @@ fn apply_theme(ctx: &egui::Context, on_light: bool) {
         v.widgets.active.bg_fill = c(BORDER);
         v.widgets.active.weak_bg_fill = c(BORDER);
         v.selection.bg_fill = c(ACCENT).linear_multiply(0.4);
-        // Compound's type scale: chrome in body-sm, captions in body-xs, titles in heading-sm semibold
-        // (message text is body-md: `BODY`).
+        // Compound's type scale: chrome in body-sm, captions in body-xs, titles in heading-sm
+        // semibold (message text is body-md: `BODY`).
         use egui::TextStyle as T;
         s.text_styles = [
             (T::Small, FontId::proportional(FONT_SIZE_BODY_XS)),
@@ -968,8 +984,9 @@ struct Maser {
     restoring: bool,
     /// Room to reopen once the room list arrives (`~/.maser/last_room`).
     restore_room: Option<OwnedRoomId>,
-    /// The open room and the group it was in when opened (2: mentions, 1: other missed notifications, 0: neither):
-    /// it stays in that group in the room list until another room is opened (reading it would sink it at once).
+    /// The open room and the group it was in when opened (2: mentions, 1: other missed
+    /// notifications, 0: neither): it stays in that group in the room list until another room
+    /// is opened (reading it would sink it at once).
     held: Option<(OwnedRoomId, u8)>,
     layout: Persisted,
     // last layout noticed by `persist` (panel widths are written into `layout` directly)
@@ -989,20 +1006,23 @@ struct Maser {
     /// Pills in the draft: (their marked label as it sits in the text, the link).
     draft_pills: Vec<(String, String)>,
     /// What was being written in the rooms we have left (text, pills), for when we are back.
-    // ponytail: in memory, and the room's composer only; persist (and keep threads' drafts) if losing them on quit bites.
+    // ponytail: in memory, and the room's composer only; persist (and keep threads' drafts) if
+    // losing them on quit bites.
     drafts: HashMap<OwnedRoomId, (String, Vec<(String, String)>)>,
     compose: Compose,
     /// A sent message being rewritten where it stands in the timeline: (its id, the new text,
     /// whether its box still wants the keyboard).
     edit: Option<(String, String, bool, Vec<(String, String)>)>,
-    /// Give the composer keyboard focus on the next frame (a reply was just started, an edit ended).
+    /// Give the composer keyboard focus on the next frame (a reply was just started, an edit
+    /// ended).
     focus_composer: bool,
     /// The message menu: (item id, where it was opened).
     menu: Option<(String, egui::Pos2)>,
     emoji: Option<(Option<String>, egui::Pos2)>,
     /// A message (item id) waiting for "Remove?" to be confirmed.
     removing: Option<String>,
-    /// The edit-history modal: the event and its versions (timestamp, body), oldest first; None while loading.
+    /// The edit-history modal: the event and its versions (timestamp, body), oldest first; None
+    /// while loading.
     history: Option<(String, Option<Vec<(u64, String)>>)>,
     /// Joined spaces, the one the room list is narrowed to, and the switcher's filter text
     /// (`space_open`: open the switcher this frame).
@@ -1037,7 +1057,8 @@ struct Maser {
     powers: (HashMap<String, i64>, i64),
     /// What the acting account's crypto knows of people, by user id (None: asked, not yet told).
     trust: HashMap<String, Option<Trust>>,
-    /// Decoded images (avatars, thumbnails, originals, blurhashes) by cache key; uploaded as textures on first use.
+    /// Decoded images (avatars, thumbnails, originals, blurhashes) by cache key; uploaded as
+    /// textures on first use.
     images: HashMap<String, Arc<Image>>,
     textures: HashMap<String, egui::TextureHandle>,
     /// Top padding that bottom-aligns a timeline shorter than the viewport.
@@ -1046,10 +1067,12 @@ struct Maser {
     inject_scroll: Option<f32>,
     /// The app settings dialog is open.
     settings: bool,
-    /// The newest message a read receipt was asked for (`mark_seen`), and when the user last did anything.
+    /// The newest message a read receipt was asked for (`mark_seen`), and when the user last did
+    /// anything.
     read_to: Option<String>,
     last_input: f64,
-    /// A newer release on offer (update.rs), the one that was declined, and the restart once one is in place.
+    /// A newer release on offer (update.rs), the one that was declined, and the restart once one
+    /// is in place.
     update: Option<update::Update>,
     update_skipped: Option<String>,
     /// What the last look for one found, for the settings.
@@ -1059,16 +1082,20 @@ struct Maser {
     list_filter: Option<usize>,
     /// Smoke hooks' pointer events, for the next frame's input.
     inject: Vec<egui::Event>,
-    /// The custom emoji the open room can use (MSC2545 image packs), and what is typed in the picker's search.
+    /// The custom emoji the open room can use (MSC2545 image packs), and what is typed in the
+    /// picker's search.
     emotes: Packs,
-    /// The emoji used lately, the last first, each with how often: the quick reactions (`emoji::quick`).
+    /// The emoji used lately, the last first, each with how often: the quick reactions
+    /// (`emoji::quick`).
     recent: Vec<(String, u64)>,
     emoji_q: String,
-    /// The actions floating over the hovered message: whose they are, where, and the frame they were last drawn in
-    /// (the pointer over them is over that message, not the one they overlap).
+    /// The actions floating over the hovered message: whose they are, where, and the frame they
+    /// were last drawn in (the pointer over them is over that message, not the one they
+    /// overlap).
     bar: Option<(String, Rect, u64)>,
     /// Media being downloaded, by `Media::key`: how much of it is here (0 to 1).
-    // ponytail: one figure per attachment; its thumbnail and original arriving together share (and end) it.
+    // ponytail: one figure per attachment; its thumbnail and original arriving together share (and
+    // end) it.
     downloads: HashMap<String, f32>,
     /// Full-screen media viewer: cache key of the original (thumbnail shows until it lands).
     lightbox: Option<Lightbox>,
@@ -1083,7 +1110,8 @@ struct Maser {
     /// draft) it was dismissed for, and the room whose members were asked for on its account.
     ac_sel: usize,
     ac_off: Option<usize>,
-    /// Tab was pressed on a bare word starting there: it is completed as a mention of someone (as if it began with @).
+    /// Tab was pressed on a bare word starting there: it is completed as a mention of someone (as
+    /// if it began with @).
     ac_bare: Option<usize>,
     ac_asked: Option<OwnedRoomId>,
     tiles: Option<walkers::HttpTiles>,
@@ -1116,14 +1144,16 @@ struct Maser {
     thread: Option<Thread>,
     in_thread: bool,
     threads: Option<Vec<ThreadRow>>,
-    /// The open room's attachments, oldest first (`None` while they are fetched): (it, who sent it, when).
+    /// The open room's attachments, oldest first (`None` while they are fetched): (it, who sent
+    /// it, when).
     files: Option<Vec<(Media, Member, u64, String)>>,
     pending_open: Option<OwnedRoomId>,
     /// While the thread's view is in place: the thread's root, and (asked for from there) the
     /// event to go to in the room once its view is back.
     thread_root: Option<String>,
     pending_goto: Option<String>,
-    /// The SDK side has sent all there is to show of the room just opened (`Maser::open` waits for it).
+    /// The SDK side has sent all there is to show of the room just opened (`Maser::open` waits for
+    /// it).
     opened: bool,
     /// Joined members of the open room, sorted by id; rows resolve profiles as they show.
     members: Vec<Member>,
@@ -1157,7 +1187,8 @@ struct Maser {
     logging_in: bool,
     /// Where the room list's rows were drawn this frame: a file dropped on one is for that room.
     row_rects: Vec<(Rect, OwnedRoomId)>,
-    /// Where the room (header, timeline, composer) is on screen: the search dialog hangs under its header.
+    /// Where the room (header, timeline, composer) is on screen: the search dialog hangs under its
+    /// header.
     centre: Rect,
     /// Calls being offered (the toasts).
     rings: Vec<Ring>,
@@ -1203,7 +1234,8 @@ fn main() {
             libc::setrlimit(libc::RLIMIT_NOFILE, &l);
         }
     }
-    // Launched as an app (stderr is /dev/null: a device, but no terminal; not a pipe or a file, which whoever ran us reads), what we print goes to ~/.maser/maser.log: sync trouble
+    // Launched as an app (stderr is /dev/null: a device, but no terminal; not a pipe or a file,
+    // which whoever ran us reads), what we print goes to ~/.maser/maser.log: sync trouble
     // (`note`), errors, a panic's message. Kept to about a megabyte, with the one before beside it.
     #[cfg(unix)]
     if !std::io::IsTerminal::is_terminal(&std::io::stderr())
@@ -1289,9 +1321,10 @@ fn main() {
             apply_theme(&cc.egui_ctx, saved.light);
             cc.egui_ctx.all_styles_mut(|s| {
                 s.scroll_animation = egui::style::ScrollAnimation::none();
-                // No kinetic coasting or rubber band: a programmatic offset past the previous frame's
-                // bounds (prepend shift, window shrink) would otherwise be treated as overscroll and
-                // spring back, leaving a velocity that coasts for half a second (the "drift").
+                // No kinetic coasting or rubber band: a programmatic offset past the previous
+                // frame's bounds (prepend shift, window shrink) would otherwise be
+                // treated as overscroll and spring back, leaving a velocity that
+                // coasts for half a second (the "drift").
                 s.spacing.scroll.kinetic = egui::style::KineticScrollStyle {
                     decay_time: 0.0,
                     rubber_band: false,

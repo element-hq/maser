@@ -92,8 +92,8 @@ pub(crate) enum RoomCmd {
     Pack(Option<OwnedRoomId>),
     /// Upload an image for the pack being edited.
     PackImage(PathBuf),
-    /// Write a pack: the room's (state `key`) or the user's own, and whether the room's is used everywhere.
-    /// `open`: the room on screen, whose emoji are then read again.
+    /// Write a pack: the room's (state `key`) or the user's own, and whether the room's is used
+    /// everywhere. `open`: the room on screen, whose emoji are then read again.
     PackSave {
         room: Option<OwnedRoomId>,
         key: String,
@@ -313,7 +313,8 @@ impl Maser {
             _ => true,
         };
         let (mut close, mut submit, mut join, mut pack) = (false, false, None, None);
-        // Hung from a fixed top (not centred): it grows downwards as results come in, and nothing in it moves.
+        // Hung from a fixed top (not centred): it grows downwards as results come in, and nothing
+        // in it moves.
         let id = egui::Id::unique("dialog");
         let top = (ctx.content_rect().height() * 0.15).max(24.0);
         let resp = dialog(id, ctx)
@@ -404,7 +405,8 @@ impl Maser {
                             );
                         }
                         ui.add_space(SPACE_1X);
-                        // As high searching or empty as with a screenful of rooms: the buttons under it stay put.
+                        // As high searching or empty as with a screenful of rooms: the buttons
+                        // under it stay put.
                         egui::ScrollArea::vertical()
                             .max_height(320.0)
                             .min_scrolled_height(320.0)
@@ -450,7 +452,8 @@ impl Maser {
                     ui.label(RichText::new(e).color(c(CRITICAL)));
                 }
                 ui.add_space(SPACE_3X);
-                // A row of its own height: `with_layout` would take all the height left and centre them in it.
+                // A row of its own height: `with_layout` would take all the height left and centre
+                // them in it.
                 ui.allocate_ui_with_layout(
                     Vec2::new(ui.available_width(), SPACE_9X),
                     Layout::right_to_left(Align::Center),
@@ -477,7 +480,8 @@ impl Maser {
                         if self.dialog_busy {
                             ui.spinner();
                         }
-                        // With several accounts: which of them starts the chat, makes the room or joins it.
+                        // With several accounts: which of them starts the chat, makes the room or
+                        // joins it.
                         if self.accounts.len() > 1
                             && matches!(
                                 d,
@@ -611,7 +615,8 @@ impl Maser {
         }
     }
 
-    /// A chosen person, as the pill a mention of them is in the timeline, with a cross: click to drop.
+    /// A chosen person, as the pill a mention of them is in the timeline, with a cross: click to
+    /// drop.
     fn chip(&mut self, ui: &mut egui::Ui, m: &Member) -> bool {
         let label = ui.painter().layout_no_wrap(
             format!("{} ×", m.name),
@@ -812,8 +817,10 @@ fn new_room(
 
 const PACK: &str = "im.ponies.room_emotes";
 
-/// A pack as it is now: the state key it is under (a room's), its event content and whether the room's is used everywhere.
-// ponytail: a room's first pack only; list them to pick from if rooms with several need editing here.
+/// A pack as it is now: the state key it is under (a room's), its event content and whether the
+/// room's is used everywhere.
+// ponytail: a room's first pack only; list them to pick from if rooms with several need editing
+// here.
 async fn load_pack(
     client: &Client,
     room: Option<&ruma::RoomId>,
@@ -891,7 +898,8 @@ async fn save_pack(
         .send_state_event_raw(PACK, key, content)
         .await
         .map_err(err)?;
-    // Used everywhere: the room and pack named in the account's im.ponies.emote_rooms (written only when that changes).
+    // Used everywhere: the room and pack named in the account's im.ponies.emote_rooms (written only
+    // when that changes).
     let mut all = client
         .account()
         .account_data_raw("im.ponies.emote_rooms".into())
@@ -1035,7 +1043,8 @@ pub(crate) fn run(client: Client, ui: UiSender, cmd: RoomCmd) {
                     eprintln!("maser: unread flag on {room}: {e}");
                 }
                 // Read: the flag off and a receipt on its newest message too.
-                // ponytail: the newest event the room list previews; a later one it does not show (a state change) can leave the count up until the room is opened.
+                // ponytail: the newest event the room list previews; a later one it does not show
+                // (a state change) can leave the count up until the room is opened.
                 if !on && let Some(ev) = matrix_sdk::BaseRoom::latest_event(&r).event_id() {
                     use ruma::{
                         api::client::receipt::create_receipt::v3::ReceiptType,
@@ -1122,8 +1131,9 @@ pub(crate) fn run(client: Client, ui: UiSender, cmd: RoomCmd) {
                         }
                     }
                 });
-                // The room on screen's emoji, once the change has come back down the sync (looked for each second:
-                // a busy server takes a while; given up on after 20, as when the save changed nothing they show).
+                // The room on screen's emoji, once the change has come back down the sync (looked
+                // for each second: a busy server takes a while; given up on after
+                // 20, as when the save changed nothing they show).
                 if ok && let Some(open) = open {
                     for _ in 0..20 {
                         tokio::time::sleep(Duration::from_secs(1)).await;
@@ -1267,9 +1277,10 @@ pub(crate) fn run(client: Client, ui: UiSender, cmd: RoomCmd) {
                         .update_power_levels(vec![(&user, level)])
                         .await
                         .map_err(err);
-                    // The panel shows the new level already: read it back (with what it lets us do, and the member
-                    // list's roles) once the change has synced, or at once if it was refused.
-                    // ponytail: two seconds for the sync, as packs; watch the room's state if that proves short.
+                    // The panel shows the new level already: read it back (with what it lets us do,
+                    // and the member list's roles) once the change has synced,
+                    // or at once if it was refused. ponytail: two seconds for
+                    // the sync, as packs; watch the room's state if that proves short.
                     let (ui, wait) = (ui.clone(), if sent.is_ok() { 2 } else { 0 });
                     tokio::spawn(async move {
                         tokio::time::sleep(Duration::from_secs(wait)).await;
