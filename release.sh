@@ -6,6 +6,7 @@ set -e
 cd "$(dirname "$0")"
 V=${1:?usage: release.sh <version>}
 [ -z "$(git status --porcelain -uno)" ] || { echo "uncommitted changes" >&2; exit 1; }
+cargo fmt --check || { echo "not rustfmt-clean: cargo fmt" >&2; exit 1; }
 : > deps.lock
 for d in matrix-rust-sdk ruma matrix-rust-rtc csfu; do
     [ -z "$(git -C "../$d" status --porcelain -uno)" ] || { echo "../$d has uncommitted changes" >&2; exit 1; }

@@ -57,6 +57,11 @@ arm64). `./cross.sh linux|windows` cross-compiles with cargo-zigbuild.
 
 Sessions, stores and settings live in `~/.maser`.
 
+The code is rustfmt-clean (the defaults: 100 columns), which a commit hook checks: set it up once
+per clone with `git config core.hooksPath .githooks` (and `git config blame.ignoreRevsFile
+.git-blame-ignore-revs`, so `git blame` skips the reformatting). rustfmt leaves alone what it
+cannot fit, and macro bodies: keep those to 100 columns by hand.
+
 ## Releases
 
 `./release.sh <version>` tags a release; GitHub Actions (`.github/workflows/release.yml`) builds

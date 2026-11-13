@@ -1,0 +1,5 @@
+# Formatting only: git blame skips these (git config blame.ignoreRevsFile .git-blame-ignore-revs).
+# cargo fmt
+e93c378ae623bb807105b73d44a1a649c4b5f374
+# comments wrapped
+578dc37e31292bd12599a8841c1e090eb36acf52
