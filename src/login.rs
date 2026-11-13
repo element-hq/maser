@@ -81,13 +81,31 @@ impl Maser {
             ui.set_width(NARROW);
             ui.label(bold("Log out?").size(FONT_SIZE_HEADING_SM));
             ui.add_space(SPACE_2X);
-            ui.label(format!("{user} will be logged out of maser on this device."));
-            ui.label(RichText::new("Its encryption keys here are deleted: without a verified session elsewhere or your recovery key, its encrypted messages cannot be read again.").color(c(TEXT_SECONDARY)));
+            ui.label(format!(
+                "{user} will be logged out of maser on this device."
+            ));
+            ui.label(
+                RichText::new(
+                    "Its encryption keys here are deleted: without a verified \
+                session elsewhere or your recovery key, its encrypted messages cannot be read \
+                again.",
+                )
+                .color(c(TEXT_SECONDARY)),
+            );
             ui.add_space(SPACE_3X);
-            ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), SPACE_9X), Layout::right_to_left(Align::Center), |ui| {
-                if ui.add(action("Log out", Act::Destructive)).clicked() { self.send(Cmd::Logout(user.clone())); self.logging_out = None; }
-                if ui.add(action("Cancel", Act::Secondary)).clicked() { self.logging_out = None; }
-            });
+            ui.allocate_ui_with_layout(
+                Vec2::new(ui.available_width(), SPACE_9X),
+                Layout::right_to_left(Align::Center),
+                |ui| {
+                    if ui.add(action("Log out", Act::Destructive)).clicked() {
+                        self.send(Cmd::Logout(user.clone()));
+                        self.logging_out = None;
+                    }
+                    if ui.add(action("Cancel", Act::Secondary)).clicked() {
+                        self.logging_out = None;
+                    }
+                },
+            );
         });
         if resp.should_close() {
             self.logging_out = None;

@@ -180,39 +180,77 @@ impl Maser {
             ui.label(bold("Settings").size(FONT_SIZE_HEADING_SM));
             section(ui, "Theme");
             let mut light = self.layout.light;
-            ui.horizontal(|ui| { ui.radio_value(&mut light, false, "Dark"); ui.radio_value(&mut light, true, "Light"); });
-            if light != self.layout.light { self.layout.light = light; apply_theme(ui.ctx(), light); }
+            ui.horizontal(|ui| {
+                ui.radio_value(&mut light, false, "Dark");
+                ui.radio_value(&mut light, true, "Light");
+            });
+            if light != self.layout.light {
+                self.layout.light = light;
+                apply_theme(ui.ctx(), light);
+            }
             ui.add_space(SPACE_1X);
-            ui.checkbox(&mut self.layout.autoplay, "Always play animated images (otherwise while pointed at)");
+            ui.checkbox(
+                &mut self.layout.autoplay,
+                "Always play animated images (otherwise while pointed at)",
+            );
             section(ui, "Room list");
-            for (style, label) in [(ListStyle::Resizable, "One list, with sections that resize"), (ListStyle::Scrolling, "Sections that each scroll, with lines between them"), (ListStyle::Whole, "One list, with whole sections")] {
+            for (style, label) in [
+                (ListStyle::Resizable, "One list, with sections that resize"),
+                (
+                    ListStyle::Scrolling,
+                    "Sections that each scroll, with lines between them",
+                ),
+                (ListStyle::Whole, "One list, with whole sections"),
+            ] {
                 ui.radio_value(&mut self.layout.list, style, label);
             }
             ui.add_space(SPACE_1X);
-            ui.checkbox(&mut self.layout.pills, "Filter pills (Unread, People, Rooms, Mentions)");
+            ui.checkbox(
+                &mut self.layout.pills,
+                "Filter pills (Unread, People, Rooms, Mentions)",
+            );
             ui.checkbox(&mut self.layout.combined, "People and rooms in one section");
             section(ui, "Calls");
             ui.horizontal(|ui| {
                 ui.label("SFU");
-                ui.add(egui::TextEdit::singleline(&mut self.layout.sfu).hint_text(crate::rtc::SFU).desired_width(f32::INFINITY))
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.layout.sfu)
+                        .hint_text(crate::rtc::SFU)
+                        .desired_width(f32::INFINITY),
+                )
+                .on_hover_text(
+                        Used from the next call.",
+                );
             });
             section(ui, "Custom emoji");
             ui.horizontal(|ui| {
-                if ui.button("Edit my emoji…").clicked() { pack = true; }
+                if ui.button("Edit my emoji…").clicked() {
+                    pack = true;
+                }
                 ui.label(RichText::new("A room's are in its settings").color(c(TEXT_SECONDARY)));
             });
             ui.add_space(SPACE_3X);
-            ui.label(RichText::new(format!("maser {}", crate::update::VERSION)).color(c(TEXT_SECONDARY)));
+            ui.label(
+                RichText::new(format!("maser {}", crate::update::VERSION)).color(c(TEXT_SECONDARY)),
+            );
             // (Builds that update themselves: releases, run from the app bundle.)
             if crate::update::source().is_some() {
                 ui.horizontal(|ui| {
                     // Asked for: one declined with "Later" is offered again.
-                    if ui.button("Check for updates").clicked() { self.update_skipped = None; self.update_status = "Checking…".into(); crate::update::check(); }
+                    if ui.button("Check for updates").clicked() {
+                        self.update_skipped = None;
+                        self.update_status = "Checking…".into();
+                        crate::update::check();
+                    }
                     ui.label(RichText::new(&self.update_status).color(c(TEXT_SECONDARY)));
                 });
             }
             ui.add_space(SPACE_3X);
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| if ui.add(action("Close", Act::Secondary)).clicked() { close = true; });
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ui.add(action("Close", Act::Secondary)).clicked() {
+                    close = true;
+                }
+            });
         });
         if pack {
             self.settings = false;

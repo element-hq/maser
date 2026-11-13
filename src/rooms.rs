@@ -2,6 +2,7 @@
 //! room settings. One modal (`Dialog`) at a time; the SDK side of each is `run`.
 
 use super::*;
+use matrix_sdk::ruma;
 use std::path::{Path, PathBuf};
 
 /// Choosing people: what is typed, what the user directory found for it, and who is chosen.
@@ -779,8 +780,8 @@ fn new_room(
     public: bool,
     direct: bool,
     invite: Vec<OwnedUserId>,
-) -> matrix_sdk::ruma::api::client::room::create_room::v3::Request {
-    use matrix_sdk::ruma::{
+) -> ruma::api::client::room::create_room::v3::Request {
+    use ruma::{
         api::client::room::{
             Visibility,
             create_room::v3::{Request, RoomPreset},
@@ -815,7 +816,7 @@ const PACK: &str = "im.ponies.room_emotes";
 // ponytail: a room's first pack only; list them to pick from if rooms with several need editing here.
 async fn load_pack(
     client: &Client,
-    room: Option<&matrix_sdk::ruma::RoomId>,
+    room: Option<&ruma::RoomId>,
 ) -> (String, serde_json::Value, bool) {
     use matrix_sdk::deserialized_responses::RawAnySyncOrStrippedState as S;
     let json = |raw: &str| serde_json::from_str::<serde_json::Value>(raw).ok();
@@ -865,7 +866,7 @@ async fn load_pack(
 
 async fn save_pack(
     client: &Client,
-    room: Option<&matrix_sdk::ruma::RoomId>,
+    room: Option<&ruma::RoomId>,
     key: &str,
     content: serde_json::Value,
     everywhere: bool,
@@ -873,7 +874,7 @@ async fn save_pack(
     let err = |e: matrix_sdk::Error| e.to_string();
     let raw = |v: &serde_json::Value| {
         serde_json::value::to_raw_value(v)
-            .map(matrix_sdk::ruma::serde::Raw::from_json)
+            .map(ruma::serde::Raw::from_json)
             .map_err(|e| e.to_string())
     };
     let Some(id) = room else {
@@ -973,7 +974,8 @@ pub(crate) fn run(client: Client, ui: UiSender, cmd: RoomCmd) {
                 });
             }
             RoomCmd::Directory(q) => {
-                let mut req = matrix_sdk::ruma::api::client::directory::get_public_rooms_filtered::v3::Request::new();
+                let mut req =
+                    ruma::api::client::directory::get_public_rooms_filtered::v3::Request::new();
                 req.limit = Some(30u32.into());
                 req.filter.generic_search_term = Some(q.clone()).filter(|q| !q.is_empty());
                 let (chunk, failed) = match client.public_rooms_filtered(req).await {
@@ -1035,7 +1037,7 @@ pub(crate) fn run(client: Client, ui: UiSender, cmd: RoomCmd) {
                 // Read: the flag off and a receipt on its newest message too.
                 // ponytail: the newest event the room list previews; a later one it does not show (a state change) can leave the count up until the room is opened.
                 if !on && let Some(ev) = matrix_sdk::BaseRoom::latest_event(&r).event_id() {
-                    use matrix_sdk::ruma::{
+                    use ruma::{
                         api::client::receipt::create_receipt::v3::ReceiptType,
                         events::receipt::ReceiptThread,
                     };
@@ -1154,7 +1156,7 @@ pub(crate) fn run(client: Client, ui: UiSender, cmd: RoomCmd) {
                 }
                 return;
             }
-            RoomCmd::Join(target) => match matrix_sdk::ruma::OwnedRoomOrAliasId::try_from(target) {
+            RoomCmd::Join(target) => match ruma::OwnedRoomOrAliasId::try_from(target) {
                 Ok(id) => client
                     .join_room_by_id_or_alias(&id, &[])
                     .await
@@ -1260,8 +1262,7 @@ pub(crate) fn run(client: Client, ui: UiSender, cmd: RoomCmd) {
             RoomCmd::Level(room, user, level) => {
                 async {
                     let r = client.get_room(&room).ok_or("Not in that room")?;
-                    let level =
-                        matrix_sdk::ruma::Int::try_from(level).map_err(|e| e.to_string())?;
+                    let level = ruma::Int::try_from(level).map_err(|e| e.to_string())?;
                     let sent = r
                         .update_power_levels(vec![(&user, level)])
                         .await

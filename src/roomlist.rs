@@ -864,7 +864,8 @@ impl Maser {
         at = at.saturating_add_signed(step).min(rows.saturating_sub(1));
         let moved = step != 0 || was != q;
         ui.data_mut(|d| d.insert_temp(at_id, (q.clone(), at)));
-        let enter = ui.input(|i| i.key_pressed(egui::Key::Enter)); // (the field is refocused every frame, so it never reports losing focus)
+        // (the field is refocused every frame, so it never reports losing focus)
+        let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
         let mut n = 0;
         ui.add_space(SPACE_1X);
         egui::ScrollArea::vertical()

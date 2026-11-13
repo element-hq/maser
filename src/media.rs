@@ -776,7 +776,8 @@ impl Maser {
                 if let Some((t, size)) = tex {
                     let s = (inner.width() / size.x)
                         .min(inner.height() / size.y)
-                        .min(1.0); // never beyond natural size (one image pixel per point, as browsers do)
+                        // never beyond natural size (one image pixel per point, as browsers do)
+                        .min(1.0);
                     // Zoom (times the fitted size) and pan, per image: a click on it zooms in to its pixels (twice, for a
                     // small one) and back, the wheel or a pinch zooms about the pointer, a drag pans.
                     let id = egui::Id::unique("lightbox zoom");
