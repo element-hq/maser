@@ -54,6 +54,15 @@ impl Doc {
     }
 }
 
+/// HTML's text as the text it is.
+fn unescaped(html: &str) -> String {
+    html.replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&nbsp;", "\u{a0}")
+        .replace("&amp;", "&")
+}
+
 /// The model's HTML as a `Doc`, whose text is what the model's indices count: a line break
 /// between blocks. `len` is how long the model says that is (in UTF-16).
 fn doc(html: &str, len: usize) -> Doc {
@@ -72,12 +81,7 @@ fn doc(html: &str, len: usize) -> Doc {
         let style = open.last().copied().unwrap_or_default();
         let Some(tag) = rest.strip_prefix('<') else {
             let end = rest.find('<').unwrap_or(rest.len());
-            let text = rest[..end]
-                .replace("&lt;", "<")
-                .replace("&gt;", ">")
-                .replace("&quot;", "\"")
-                .replace("&nbsp;", "\u{a0}")
-                .replace("&amp;", "&");
+            let text = unescaped(&rest[..end]);
             for ch in text.chars() {
                 chars.push((ch, style));
                 // (A code block's lines.)
@@ -367,17 +371,95 @@ pub(crate) fn marks(ui: &egui::Ui, doc: &Doc, out: &egui::text_edit::TextEditOut
     }
 }
 
+/// Text as Markdown that reads back as that text: a backslash before whatever in it would
+/// otherwise be read as a mark, and only that. `start`: it is the start of its line, where more
+/// things are marks (a list's, a heading's, a quote's).
+fn literal(text: &str, start: bool) -> String {
+    let c: Vec<char> = text.chars().collect();
+    let first = c.iter().position(|ch| !ch.is_whitespace());
+    let mut out = String::new();
+    for (i, &ch) in c.iter().enumerate() {
+        // (What is past either end is not known: it is taken for the worst.)
+        let (prev, next) = (i.checked_sub(1).map(|p| c[p]), c.get(i + 1).copied());
+        let spaced = |x: Option<char>| x.is_some_and(char::is_whitespace);
+        let word = |x: Option<char>| x.is_some_and(char::is_alphanumeric);
+        let rest = || c[i + 1..].iter().collect::<String>();
+        let leading = start && first == Some(i);
+        let numbered = start
+            && first.is_some_and(|f| f < i && c[f..i].iter().all(char::is_ascii_digit))
+            && (next.is_none() || spaced(next));
+        let mark = match ch {
+            // Emphasis: not a star with space both sides, nor an underscore inside a word.
+            '*' => !(spaced(prev) && spaced(next)),
+            '_' => !(word(prev) && word(next)),
+            '`' => true,
+            '~' => prev == Some('~') || next == Some('~'),
+            '\\' => next.is_none_or(|n| n.is_ascii_punctuation()),
+            // A link's text, an HTML tag, an entity.
+            ']' => matches!(next, Some('(' | '[')),
+            '<' => next.is_some_and(|n| n.is_alphabetic() || "/!?".contains(n)),
+            '&' => {
+                let name: String = rest().chars().take_while(|n| *n != ';').collect();
+                !name.is_empty() && name.len() < 10 && name != rest() && !name.contains(' ')
+            }
+            // A heading, a quote, a list's bullet or number, a rule or a heading's underline.
+            '#' | '>' => leading,
+            '-' | '+' | '=' => leading && (next.is_none() || spaced(next) || next == Some(ch)),
+            '.' | ')' => numbered,
+            _ => false,
+        };
+        if mark {
+            out.push('\\');
+        }
+        out.push(ch);
+    }
+    out
+}
+
+/// The model's HTML with its text made literal Markdown (but code, which is literal as it
+/// is): the model writes Markdown without escaping anything.
+fn escaped(html: &str) -> String {
+    let (mut out, mut rest, mut code, mut start) = (String::new(), html, 0, true);
+    while !rest.is_empty() {
+        if let Some(tag) = rest.strip_prefix('<') {
+            let end = tag.find('>').map_or(rest.len(), |e| e + 2);
+            let name = tag.trim_start_matches('/').split([' ', '/', '>']).next();
+            match name.unwrap_or_default() {
+                "code" | "pre" => code += if tag.starts_with('/') { -1 } else { 1 },
+                "p" | "li" | "blockquote" | "ul" | "ol" | "br" => start = true,
+                _ => {}
+            }
+            out += &rest[..end];
+            rest = &rest[end..];
+            continue;
+        }
+        let end = rest.find('<').unwrap_or(rest.len());
+        if code > 0 {
+            out += &rest[..end];
+        } else {
+            let text = literal(&unescaped(&rest[..end]), start);
+            let text = text.replace('&', "&amp;").replace('<', "&lt;");
+            out += text.replace('>', "&gt;").as_str();
+        }
+        (rest, start) = (&rest[end..], false);
+    }
+    out
+}
+
 /// `line` with the space a format ends on put after its closing mark: Markdown has no emphasis
 /// that ends on a space, and the model writes it so.
 fn tightened(line: &str, mark: &str) -> String {
     let (mut out, mut rest) = (String::new(), line);
-    while let Some(open) = rest.find(mark) {
+    // (A mark with a backslash before it is not one.)
+    let find = |s: &str| {
+        let mut marks = s.match_indices(mark).map(|m| m.0);
+        marks.find(|at| !s[..*at].ends_with('\\'))
+    };
+    while let Some(open) = find(rest) {
         let after = &rest[open + mark.len()..];
         out += &rest[..open + mark.len()];
         // (An opening mark is hard against what it marks: one that is not is just itself.)
-        let close = after
-            .find(mark)
-            .filter(|_| !after.starts_with(char::is_whitespace));
+        let close = find(after).filter(|_| !after.starts_with(char::is_whitespace));
         let Some(close) = close else {
             rest = after;
             continue;
@@ -394,8 +476,6 @@ fn tightened(line: &str, mark: &str) -> String {
 /// a blank line between a list or code block and what is beside it (without one, what follows
 /// a list is read as more of its last item, and the model will not take a list or code block
 /// straight after a paragraph at all), and no emphasis ending on a space.
-// ponytail: the model does not escape what is literally a mark (2 * 3, snake_case), which
-// reads back as one; escape them here if rich drafts are often toggled.
 fn fixed_markdown(markdown: &str) -> String {
     // (What the line before was: nothing or a blank, of a list, a fence closing, or other.)
     let (mut out, mut last, mut fenced) = (String::new(), ' ', false);
@@ -580,6 +660,9 @@ pub(crate) struct Rich {
     moved: bool,
     /// What was being written in other rooms (as HTML: a plain draft is kept by the app).
     stash: HashMap<OwnedRoomId, String>,
+    /// The draft is this document's text: the rich composer is the one in use here. (Each view,
+    /// the room's and a thread's, has its own document, and takes the setting up when shown.)
+    on: bool,
 }
 
 impl Rich {
@@ -686,21 +769,44 @@ impl Rich {
     }
 
     fn markdown(&self) -> String {
-        fixed_markdown(&self.model.get_content_as_markdown().to_string())
+        // (What in its text is literally a mark is escaped, in a copy the model writes out.)
+        let html = escaped(&self.model.get_content_as_html().to_string());
+        let mut copy = ComposerModel::<Utf16String>::new();
+        let model = match copy.set_content_from_html(&html.as_str().into()) {
+            Ok(_) => &copy,
+            Err(_) => &self.model,
+        };
+        // (The space a line of HTML ends on is a no-break one, which is not what was typed.)
+        fixed_markdown(
+            &model
+                .get_content_as_markdown()
+                .to_string()
+                .replace('\u{a0}', " "),
+        )
     }
 }
 
 impl Maser {
-    /// Whether the composer being shown is the rich one (the room's, with the setting on: a
-    /// thread's is plain).
+    /// Whether the composer being shown (the room's, or a thread's) is the rich one.
     pub(crate) fn rich_on(&self) -> bool {
-        self.layout.rich && !self.in_thread
+        self.rich.on
     }
 
-    /// Between the plain (Markdown) composer and the rich one, taking what is being written
-    /// along: the one's Markdown is the other's document. (Pills are their labels in both.)
+    /// Between the plain (Markdown) composer and the rich one, for every composer: each takes
+    /// what is being written in it along when it is next shown (`rich_adopt`).
     pub(crate) fn toggle_rich(&mut self) {
-        if self.layout.rich {
+        self.layout.rich = !self.layout.rich;
+        self.focus_composer = true;
+    }
+
+    /// The composer being shown takes up the setting, if it has changed: what is being written
+    /// goes along, the one composer's Markdown being the other's document. (Pills are their
+    /// labels in both.)
+    pub(crate) fn rich_adopt(&mut self) {
+        if self.rich.on == self.layout.rich {
+            return;
+        }
+        if self.rich.on {
             self.rich.reconcile(&self.draft.clone(), None);
             self.draft = self.rich.markdown();
             self.rich.model = ComposerModel::new();
@@ -708,13 +814,12 @@ impl Maser {
             self.rich.load(&self.draft.clone(), false);
             self.draft = self.rich.text();
         }
-        self.layout.rich = !self.layout.rich;
-        self.focus_composer = true;
+        (self.rich.on, self.rich.moved) = (self.layout.rich, true);
     }
 
     /// Leaving a room: what was being written in it is kept as it is formatted.
     pub(crate) fn rich_leave(&mut self) {
-        if !self.layout.rich {
+        if !self.rich.on {
             return;
         }
         self.rich.reconcile(&self.draft.clone(), None);
@@ -731,7 +836,7 @@ impl Maser {
     /// composer is now in use.
     pub(crate) fn rich_arrive(&mut self, id: &OwnedRoomId) {
         let html = self.rich.stash.remove(id);
-        if !self.layout.rich && html.is_none() {
+        if !self.rich.on && html.is_none() {
             return;
         }
         let mut rich = Rich::default();
@@ -739,7 +844,7 @@ impl Maser {
             Some(html) => rich.load(html, true),
             None => rich.load(&self.draft, false),
         }
-        if self.layout.rich {
+        if self.rich.on {
             (self.rich.model, self.rich.moved) = (rich.model, true);
             self.draft = self.rich.text();
         } else {
@@ -776,11 +881,21 @@ impl Maser {
     /// bodies start.
     pub(crate) fn rich_bar(&mut self, ui: &mut egui::Ui, left: f32) {
         let states = self.rich.model.action_states().clone();
+        // (The icons, which are inset in their buttons, start where the text does: on every row
+        // of them, where there is not the room for one, as in a thread.)
+        let margin = egui::Margin {
+            left: (left - SPACE_1X) as i8,
+            ..Default::default()
+        };
+        let frame = egui::Frame::new().inner_margin(margin);
+        let bar = |ui: &mut egui::Ui| ui.horizontal_wrapped(|ui| self.rich_tools(ui, &states));
+        frame.show(ui, bar);
+    }
+
+    fn rich_tools(&mut self, ui: &mut egui::Ui, states: &HashMap<A, ActionState>) {
         let on = |a: &A| states.get(a) == Some(&ActionState::Reversed);
-        ui.horizontal(|ui| {
-            // (The icons, which are inset in their buttons, start where the text does.)
-            ui.add_space(left - ui.spacing().item_spacing.x + SPACE_1X);
-            ui.spacing_mut().item_spacing.x = SPACE_1X;
+        {
+            ui.spacing_mut().item_spacing = Vec2::splat(SPACE_1X);
             for (icon, hint, format, _) in &FORMATS {
                 // (Depth is a list's.)
                 let listed = on(&A::OrderedList) || on(&A::UnorderedList);
@@ -789,12 +904,18 @@ impl Maser {
                 }
                 let icon = self.icon(ui.ctx(), icon);
                 let able = states.get(format) != Some(&ActionState::Disabled);
-                let button = ui.add_enabled_ui(able, |ui| tool(ui, icon, tr(hint), on(format)));
+                // (Sized, for the row to wrap at it.)
+                let button = ui.allocate_ui(Vec2::splat(SPACE_7X), |ui| {
+                    if !able {
+                        ui.disable();
+                    }
+                    tool(ui, icon, tr(hint), on(format))
+                });
                 if button.inner.clicked() {
                     self.rich.act = Some(format.clone());
                 }
             }
-        });
+        }
     }
 
     /// Before the rich composer's input is shown: what has been done to `draft` since it last
@@ -890,7 +1011,7 @@ impl Maser {
             return;
         };
         let (mut save, mut remove, mut cancel) = (false, false, false);
-        let resp = dialog(egui::Id::unique("rich link"), ctx).show(ctx, |ui| {
+        let resp = dialog(egui::Id::unique(("rich link", self.in_thread)), ctx).show(ctx, |ui| {
             ui.set_width(NARROW);
             ui.label(bold(tr("Link")).size(FONT_SIZE_HEADING_SM));
             ui.add_space(SPACE_2X);
@@ -942,7 +1063,12 @@ impl Maser {
                     let made = format!("[{}]({url})", s(&chars[from..to]));
                     let end = from + made.chars().count();
                     self.draft = [s(&chars[..from]), made, s(&chars[to..])].concat();
-                    place(ctx, egui::Id::unique(("composer input", false)), end, end);
+                    place(
+                        ctx,
+                        egui::Id::unique(("composer input", self.in_thread)),
+                        end,
+                        end,
+                    );
                 }
                 (_, true) => drop(model.set_link_with_text(
                     url.as_str().into(),
@@ -957,7 +1083,7 @@ impl Maser {
             self.rich.link = Some(link);
             return;
         }
-        if self.layout.rich {
+        if self.rich.on {
             (self.draft, self.rich.moved) = (self.rich.text(), true);
         }
         self.rich.refocus = 3;
@@ -974,7 +1100,7 @@ impl Maser {
         // The selection, where on screen it starts, and where the bar was: pressing a button of
         // the bar takes the keyboard from the input, whose selection is then this one.
         type At = (usize, usize, egui::Pos2, Rect);
-        let id = egui::Id::unique("format bar");
+        let id = egui::Id::unique(("format bar", self.in_thread));
         let was: Option<At> = ui.data(|d| d.get_temp(id));
         let over = |w: &At| {
             ui.ctx()
@@ -1168,6 +1294,27 @@ fn drafts_go_between_markdown_and_rich_text() {
     let html = again.model.get_content_as_html().to_string();
     assert!(
         html.contains("<strong>bold <em>both</em></strong>") && html.contains("<li>item</li>"),
+        "{html}"
+    );
+    // What is literally a mark stays the text it is, with no more backslashes than it needs.
+    let lines = [
+        "# not a heading, 2 * 3 is *not* _italic_ but snake_case is itself",
+        "1. not a list [nor](a link) <b>or</b> &amp; `code` ~~struck~~ C:\\dir \\* 3.14",
+        "- nor this",
+    ];
+    let mut rich = Rich::default();
+    rich.reconcile(&lines.join("\n"), None);
+    let back = rich.markdown();
+    assert!(
+        back.contains("2 * 3 is \\*not\\* \\_italic\\_ but snake_case"),
+        "{back}"
+    );
+    let mut again = Rich::default();
+    again.load(&back, false);
+    assert_eq!(again.text(), lines.join("\n"), "{back}");
+    let html = again.model.get_content_as_html().to_string();
+    assert!(
+        !html.contains("<em>") && !html.contains("<li>") && !html.contains("<a "),
         "{html}"
     );
     // What is done to the draft is done to the document.
