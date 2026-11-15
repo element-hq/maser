@@ -370,10 +370,10 @@ impl Maser {
     }
 
     /// The open room's (or thread's) messages. It scrolls itself, by item: where it is, is "this
-    /// item's block, this many px of it above the view's top" (`top`; none: at the bottom, where it
-    /// stays as messages come), so history arriving above moves nothing and nothing has to be laid
-    /// out twice to find that out. Only the blocks in view (and `OVER` past it) are laid out; the
-    /// rest are their remembered heights.
+    /// item's block, its bottom this many px under the view's bottom" (`top`; none: at the newest
+    /// message, where it stays as more come), so history arriving above moves nothing, a resize
+    /// keeps the bottom where it was, and nothing is laid out twice to find either out. Only the
+    /// blocks in view (and `OVER` past it) are laid out; the rest are their remembered heights.
     pub(crate) fn timeline(&mut self, ui: &mut egui::Ui) {
         let (indent, gap) = columns(self.in_thread);
         // Nothing yet of a room or thread that is open (each has something: its creation, its
@@ -400,17 +400,12 @@ impl Maser {
         ui.spacing_mut().item_spacing.y = 0.0;
         let blocks = blocks(&self.items, self.at_start);
         let n = blocks.len();
-        // (Heights are of rows this wide.)
-        if self.heights.0 != view.width() {
-            self.heights = (view.width(), HashMap::new());
-        }
         // ponytail: every block's height is looked up every frame (a hash each); keep running sums
         // if rooms with tens of thousands of loaded messages make that show.
         let hs: Vec<f32> = blocks
             .iter()
             .map(|b| {
                 self.heights
-                    .1
                     .get(&self.items[b.items.start].id)
                     .filter(|(sig, _)| *sig == b.sig())
                     .map_or(ROW_GUESS, |(_, h)| *h)
@@ -423,10 +418,13 @@ impl Maser {
         };
         let total = hs.iter().sum::<f32>() + tail;
         let block_of = |p: usize| blocks.partition_point(|b| b.items.end <= p);
-        let mut top: Option<(usize, f32)> = self.top.as_ref().and_then(|(id, off)| {
+        // Where we are: the block whose bottom is `below` px under the view's bottom edge (none:
+        // at the newest message, and staying there as more come). By its bottom, as that is the
+        // edge that holds still when the window is resized or the text rewraps.
+        let mut top: Option<(usize, f32)> = self.top.as_ref().and_then(|(id, below)| {
             Some((
                 block_of(self.items.iter().rposition(|i| i.id == *id)?),
-                *off,
+                *below,
             ))
         });
         // To the newest message (a room just opened, something sent, the button).
@@ -440,7 +438,7 @@ impl Maser {
             match self.items.iter().rposition(|i| i.id == g.id) {
                 Some(p) => {
                     let b = block_of(p);
-                    top = Some((b, -(view.height() - hs[b]) / 2.0));
+                    top = Some((b, (hs[b] - view.height()) / 2.0));
                     self.flash = Some((g.id.clone(), t() + 2.5));
                     self.goto = (g.settle > 1).then(|| Goto {
                         settle: g.settle - 1,
@@ -467,58 +465,38 @@ impl Maser {
             delta += ui.input_mut(|i| std::mem::take(&mut i.smooth_scroll_delta.y));
         }
         let scrolled = delta != 0.0;
-        // Up from the bottom: the block at the view's top is where we are from here on.
-        if delta > 0.0 && top.is_none() {
-            let (mut b, mut acc) = (n, tail);
-            while b > 0 && acc < view.height() {
-                b -= 1;
-                acc += hs[b];
-            }
-            if acc > view.height() {
-                top = Some((b, acc - view.height()));
-            }
+        // Up from the bottom: the newest block is where we are from here on.
+        if delta > 0.0 && top.is_none() && n > 0 && total > view.height() {
+            top = Some((n - 1, -tail));
         }
-        if let Some((b, off)) = &mut top {
-            *off -= delta;
-            while *off < 0.0 && *b > 0 {
+        if let Some((b, below)) = &mut top {
+            *below += delta;
+            // No further up than the top of what is loaded.
+            *below = below.min(hs[..=*b].iter().sum::<f32>() - view.height());
+            while *below >= hs[*b] && *b > 0 {
+                *below -= hs[*b];
                 *b -= 1;
-                *off += hs[*b];
             }
-            *off = off.max(0.0);
-            while *b + 1 < n && *off >= hs[*b] {
-                *off -= hs[*b];
+            while *below < 0.0 && *b + 1 < n {
                 *b += 1;
+                *below += hs[*b];
             }
-            // What is below does not fill the view: at the bottom.
-            if hs[*b..].iter().sum::<f32>() - *off + tail <= view.height() + 0.5 {
+            // The newest block's bottom (and the typing line's) is in view: at the bottom.
+            if *b + 1 == n && *below <= 0.5 - tail {
                 top = None;
             }
         }
-        // The blocks to lay out: from `next` at `y` downwards, each where the one before it ended;
-        // and (scrolled up) those just above the view, each where its remembered height puts it
-        // (out of sight, so a wrong guess there shows nowhere).
-        let mut above: Vec<(usize, f32)> = vec![];
-        let (mut next, mut y) = match top {
-            Some((b, off)) => {
-                let y0 = view.top() - off;
-                let (mut a, mut at) = (b, y0);
-                while a > 0 && y0 - at < OVER {
-                    a -= 1;
-                    at -= hs[a];
-                    above.push((a, at));
-                }
-                (b, y0)
-            }
-            None => {
-                let (mut b, mut acc) = (n, 0.0);
-                while b > 0 && acc < view.height() - tail + OVER {
-                    b -= 1;
-                    acc += hs[b];
-                }
-                (b, view.bottom() - tail - acc)
-            }
+        self.top = top.map(|(b, below)| (self.items[blocks[b].items.start].id.clone(), below));
+        // The blocks to lay out: `up` from the one whose bottom is at `bot`, each put where its
+        // remembered height says and (measured, and not that tall) moved so that its bottom is
+        // where it was to be; then those under it, from `next` at `y` downwards.
+        let (b0, bot0) = match top {
+            Some((b, below)) => (b, view.bottom() + below),
+            None => (n.saturating_sub(1), view.bottom() - tail),
         };
-        self.top = top.map(|(b, off)| (self.items[blocks[b].items.start].id.clone(), off));
+        let (mut up, mut bot) = ((n > 0).then_some(b0), bot0);
+        let (mut next, mut y) = (b0 + 1, bot0);
+        let (layer, clip) = (ui.layer_id(), ui.clip_rect());
         let mut pills: Vec<(Rect, String)> = Vec::new();
         // Where each block laid out starts, and the day it is in.
         let mut days: Vec<(f32, String)> = Vec::new();
@@ -609,16 +587,18 @@ impl Maser {
                 }};
             }
             loop {
-                let (bi, at, down) = if let Some((b, at)) = above.pop() {
-                    (b, at, false)
+                let (bi, at, down) = if let Some(b) = up.filter(|_| bot > view.top() - OVER) {
+                    (b, bot - hs[b], false)
                 } else if next < n && y < view.bottom() + OVER / 2.0 {
                     (next, y, true)
                 } else {
                     break;
                 };
+                let shapes = ui.ctx().graphics_mut(|g| g.entry(layer).next_idx());
                 laid += 1;
                 let b = &blocks[bi];
                 let items: Vec<Item> = self.items[b.items.clone()].to_vec();
+                let mut pill = None;
                 let mut row_ui = ui.new_child(
                     egui::UiBuilder::new()
                         .id_salt(("row", &items[0].id))
@@ -629,9 +609,8 @@ impl Maser {
                 );
                 {
                     let ui = &mut row_ui;
-                    days.push((at, b.day.clone()));
                     if let Some(label) = &b.pill {
-                        pills.push((day_pill(ui, label), label.clone()));
+                        pill = Some(day_pill(ui, label));
                     }
                     if b.run {
                         for i in &items {
@@ -1066,10 +1045,43 @@ impl Maser {
                     }
                 }
                 let h = row_ui.min_rect().bottom() - at;
-                self.heights.1.insert(items[0].id.clone(), (b.sig(), h));
+                self.heights.insert(items[0].id.clone(), (b.sig(), h));
+                // (Laid out upwards and not as tall as was remembered: what it painted moves, so
+                // its bottom is where the block under it starts. What it answers to with the
+                // pointer stays put until the next frame, which has its height.)
+                let moved = if down { 0.0 } else { hs[bi] - h };
+                if moved != 0.0 {
+                    ui.ctx().graphics_mut(|g| {
+                        let list = g.entry(layer);
+                        let end = list.next_idx();
+                        list.transform_range(
+                            shapes,
+                            end,
+                            egui::emath::TSTransform::from_translation(Vec2::new(0.0, moved)),
+                        );
+                        // (Its clips moved with it: still no further than the timeline's own.)
+                        for idx in shapes.0..end.0 {
+                            list.mutate_shape(egui::layers::ShapeIdx(idx), |s| {
+                                let was = s.clip_rect.translate(Vec2::new(0.0, -moved));
+                                s.clip_rect = if (was.min - clip.min).length() < 0.01 {
+                                    clip
+                                } else {
+                                    s.clip_rect.intersect(clip)
+                                };
+                            });
+                        }
+                    });
+                }
+                days.push((at + moved, b.day.clone()));
+                if let (Some(band), Some(label)) = (pill, &b.pill) {
+                    pills.push((band.translate(Vec2::new(0.0, moved)), label.clone()));
+                }
                 if down {
                     y += h;
                     next += 1;
+                } else {
+                    bot -= h;
+                    up = bi.checked_sub(1);
                 }
             }
         }
@@ -1104,25 +1116,18 @@ impl Maser {
                 ui.ctx().request_repaint_after(Duration::from_millis(80));
             }
         }
-        // Not where it was meant to end (rows at the bottom measured for the first time: a room
-        // just opened, a message come, the window resized; or scrolled down to the end): this
-        // pass is not shown, and the next has their heights.
-        if next == n {
-            let off_bottom = match top {
-                None => {
-                    (y - view.bottom()).abs() > 0.5 && (total > view.height() || y != view.bottom())
-                }
-                Some(_) => y < view.bottom() - 0.5,
-            };
-            if off_bottom {
-                self.top = None;
-                ui.ctx().request_discard("timeline bottom");
-            }
+        // Scrolled past the top of what is loaded (its rows were shorter than remembered): back,
+        // next frame.
+        if let (None, Some((_, below))) = (up, &mut self.top)
+            && bot > view.top() + 0.5
+        {
+            *below -= bot - view.top();
+            ui.ctx().request_repaint();
         }
         // How far down from the top of everything loaded the view is (by remembered heights).
         let range = (total - view.height()).max(0.0);
-        let at_px = top.map_or(range, |(b, off)| {
-            (hs[..b].iter().sum::<f32>() + off).min(range)
+        let at_px = top.map_or(range, |(b, below)| {
+            (hs[..=b].iter().sum::<f32>() - below - view.height()).clamp(0.0, range)
         });
         // The sticky day: while scrolling (and for a few seconds after) the day of whatever is at
         // the top shows a grid unit below the timeline's top edge, giving way as the next day's
