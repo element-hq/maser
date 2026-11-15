@@ -33,11 +33,13 @@ fn styled(html: &str) -> Styled {
         let style = open.last().copied().unwrap_or_default();
         let Some(tag) = rest.strip_prefix('<') else {
             let end = rest.find('<').unwrap_or(rest.len());
+            // (The model keeps a space at an edge as a no-break one, for HTML: a space here.)
             let text = rest[..end]
                 .replace("&lt;", "<")
                 .replace("&gt;", ">")
                 .replace("&quot;", "\"")
-                .replace("&nbsp;", "\u{a0}")
+                .replace("&nbsp;", " ")
+                .replace('\u{a0}', " ")
                 .replace("&amp;", "&");
             out.extend(text.chars().map(|c| (c, style)));
             rest = &rest[end..];
@@ -62,9 +64,14 @@ fn styled(html: &str) -> Styled {
             }
             _ => {}
         }
-        if inside != style && tag.starts_with('/') {
+        // (A format's own tag, which opens over the styles it is in, or closes back to them.)
+        let format = matches!(
+            name.unwrap_or_default(),
+            "strong" | "b" | "em" | "i" | "u" | "del" | "s" | "code"
+        );
+        if format && tag.starts_with('/') {
             open.pop();
-        } else if inside != style {
+        } else if format {
             open.push(inside);
         }
     }
@@ -305,5 +312,7 @@ fn edits_and_formats_reach_the_model() {
     // Taking out the emoji (two UTF-16 units) leaves the rest.
     rich.edit("plain bold\n🎉 & <done>", "plain bold\n & <done>");
     assert_eq!(text(&rich), "plain bold\n & <done>");
-    assert_eq!(text(&rich), rich.0.get_content_as_plain_text().to_string());
+    // (The model's own plain text ends each paragraph with a line break, and keeps its spaces.)
+    let plain = rich.0.get_content_as_plain_text().to_string();
+    assert_eq!(text(&rich), plain.trim_end().replace('\u{a0}', " "));
 }
