@@ -428,36 +428,6 @@ fn literal(text: &str, start: bool) -> String {
     out
 }
 
-/// The model's HTML with its text made literal Markdown (but code, which is literal as it
-/// is): the model writes Markdown without escaping anything.
-fn escaped(html: &str) -> String {
-    let (mut out, mut rest, mut code, mut start) = (String::new(), html, 0, true);
-    while !rest.is_empty() {
-        if let Some(tag) = rest.strip_prefix('<') {
-            let end = tag.find('>').map_or(rest.len(), |e| e + 2);
-            let name = tag.trim_start_matches('/').split([' ', '/', '>']).next();
-            match name.unwrap_or_default() {
-                "code" | "pre" => code += if tag.starts_with('/') { -1 } else { 1 },
-                "p" | "li" | "blockquote" | "ul" | "ol" | "br" => start = true,
-                _ => {}
-            }
-            out += &rest[..end];
-            rest = &rest[end..];
-            continue;
-        }
-        let end = rest.find('<').unwrap_or(rest.len());
-        if code > 0 {
-            out += &rest[..end];
-        } else {
-            let text = literal(&unescaped(&rest[..end]), start);
-            let text = text.replace('&', "&amp;").replace('<', "&lt;");
-            out += text.replace('>', "&gt;").as_str();
-        }
-        (rest, start) = (&rest[end..], false);
-    }
-    out
-}
-
 /// `line` with the space a format ends on put after its closing mark: Markdown has no emphasis
 /// that ends on a space, and the model writes it so.
 fn tightened(line: &str, mark: &str) -> String {
@@ -635,6 +605,12 @@ impl Written {
 // ponytail: tags only (a format that is a style, as Google Docs' are, is not seen), a table is
 // its cells' text, and a heading is a paragraph; teach it more if what is pasted shows the need.
 fn markdown_of(html: &str) -> String {
+    written(html, false)
+}
+
+/// `markdown_of`; `tight`: with paragraphs on lines one after the other, as a draft has them
+/// (a blank line between two is an empty paragraph to the model, when it reads it back).
+fn written(html: &str, tight: bool) -> String {
     let mut w = Written::default();
     // (Not read: what is inside this tag. And a code block's text, while in one.)
     let (mut rest, mut skipped, mut pre) = (html, None::<String>, None::<String>);
@@ -777,7 +753,8 @@ fn markdown_of(html: &str) -> String {
             }
             "p" | "div" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "tr" | "table" | "section"
             | "article" | "header" | "footer" | "dt" | "dd" | "figure" => {
-                w.blank |= w.flush() || closing;
+                let ended = w.flush() || closing;
+                w.blank |= ended && !tight;
             }
             _ => {}
         }
@@ -1208,21 +1185,10 @@ impl Rich {
         self.moved = true;
     }
 
+    /// The document as Markdown that reads back as it. (Ours, from its HTML: the model's own
+    /// escapes nothing that is literally a mark, and marks only the first line of a quote.)
     fn markdown(&self) -> String {
-        // (What in its text is literally a mark is escaped, in a copy the model writes out.)
-        let html = escaped(&self.model.get_content_as_html().to_string());
-        let mut copy = ComposerModel::<Utf16String>::new();
-        let model = match copy.set_content_from_html(&html.as_str().into()) {
-            Ok(_) => &copy,
-            Err(_) => &self.model,
-        };
-        // (The space a line of HTML ends on is a no-break one, which is not what was typed.)
-        fixed_markdown(
-            &model
-                .get_content_as_markdown()
-                .to_string()
-                .replace('\u{a0}', " "),
-        )
+        written(&self.model.get_content_as_html().to_string(), true)
     }
 }
 
@@ -1869,6 +1835,15 @@ fn drafts_go_between_markdown_and_rich_text() {
     let lines: Vec<_> = rich.doc().lines.iter().map(marks).collect();
     let (dot, one) = ("•".to_owned(), "1.".to_owned());
     assert_eq!(lines, [vec![(1, dot.clone()), (2, one)], vec![(1, dot)]]);
+    // Every line of a quote is marked as one, and code in it is as it is.
+    let mut rich = Rich::default();
+    let html = "<blockquote><p><code>moo</code></p><p>b * c</p></blockquote><p>after</p>";
+    rich.load(html, true);
+    let back = rich.markdown();
+    assert_eq!(back, "> `moo`\n> b * c\n\nafter");
+    let mut again = Rich::default();
+    again.load(&back, false);
+    assert_eq!(again.text(), "moo\nb * c\nafter", "{back}");
     // What is done to the draft is done to the document.
     let mut rich = Rich::default();
     rich.load(markdown, false);
@@ -1933,7 +1908,7 @@ fn formats_are_copied_and_pasted() {
     rich.model.select(3.into(), 10.into());
     let part = rich.selected().unwrap();
     assert_eq!(part.text(), "lo \na\nb");
-    assert_eq!(part.markdown(), "lo \n\n* a\n* *b*");
+    assert_eq!(part.markdown(), "lo\n\n- a\n- *b*");
 }
 #[test]
 fn lists_toggle_beside_an_empty_item() {
