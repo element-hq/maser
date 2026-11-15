@@ -944,7 +944,7 @@ impl Maser {
                             }
                         } else if self.compose == Compose::New {
                             let plus = self.icon_button(ui, "plus");
-                            egui::Popup::menu(&plus).show(|ui| {
+                            egui::Popup::menu(&plus).style(menu_style).show(|ui| {
                                 if ui.button(tr("Send attachment")).clicked()
                                     && let Some(id) = self.selected.clone()
                                     && let Some(path) = rfd::FileDialog::new().pick_file()

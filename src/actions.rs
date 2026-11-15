@@ -102,10 +102,15 @@ impl Maser {
         )
         .kind(egui::PopupKind::Menu)
         .layout(Layout::top_down_justified(Align::Min))
-        .style(egui::containers::menu::menu_style)
+        .style(menu_style)
         .open_bool(&mut open)
         .show(|ui| {
             ui.horizontal(|ui| {
+                // (Not rows of the menu: small rounded buttons, inset as the rows' text is.)
+                ui.add_space(SPACE_3X);
+                ui.spacing_mut().button_padding = Vec2::splat(SPACE_1X);
+                ui.visuals_mut().widgets.hovered.corner_radius = RADIUS.into();
+                ui.visuals_mut().widgets.active.corner_radius = RADIUS.into();
                 for key in crate::emoji::quick(&self.recent, QUICK_REACTIONS.len()) {
                     let picked = if key.starts_with("mxc://") {
                         self.emoji_cell(ui, &key, 26.0)
@@ -128,6 +133,7 @@ impl Maser {
                 {
                     self.emoji = Some((Some(id.clone()), pos));
                 }
+                ui.add_space(SPACE_3X);
             });
             ui.separator();
             menu_focus(ui);
@@ -330,14 +336,20 @@ impl Maser {
             Setting::Language => {
                 field_label(ui, tr("Language"));
                 let mut lang = self.layout.lang.clone();
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = SPACE_6X;
-                    let named = ["English", "Français", "Deutsch"];
-                    radio(ui, &mut lang, String::new(), tr("System"));
-                    for (code, name) in ["en", "fr", "de"].into_iter().zip(named) {
-                        radio(ui, &mut lang, code.to_owned(), name);
-                    }
-                });
+                let named = [
+                    ("", tr("System")),
+                    ("en", "English"),
+                    ("fr", "Français"),
+                    ("de", "Deutsch"),
+                ];
+                let current = named.iter().find(|(code, _)| *code == lang);
+                egui::ComboBox::from_id_salt("language")
+                    .selected_text(current.map_or("", |(_, name)| name))
+                    .show_ui(ui, |ui| {
+                        for (code, name) in named {
+                            ui.selectable_value(&mut lang, code.to_owned(), name);
+                        }
+                    });
                 if lang != self.layout.lang {
                     i18n::set_lang(&lang);
                     self.layout.lang = lang;

@@ -857,7 +857,7 @@ impl Maser {
                 let plus = self
                     .icon_button(ui, "plus")
                     .on_hover_text(tr("New chat or room"));
-                egui::Popup::menu(&plus).show(|ui| {
+                egui::Popup::menu(&plus).style(menu_style).show(|ui| {
                     if ui.button(tr("Start a chat")).clicked() {
                         self.show_dialog(Dialog::Dm(Picker::default()));
                     }
@@ -1474,7 +1474,7 @@ impl Maser {
         )
         .kind(egui::PopupKind::Menu)
         .layout(Layout::top_down_justified(Align::Min))
-        .style(egui::containers::menu::menu_style)
+        .style(menu_style)
         .open_bool(&mut open)
         .show(|ui| {
             // As the account whose room (or invitation) it is.
