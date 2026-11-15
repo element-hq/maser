@@ -130,6 +130,17 @@ codegen-units = 1
 panic = "abort"
 strip = true
 
+# For trying things between releases: `cargo build --profile quick` (target/quick/maser). As
+# release behaves (optimised, aborts on panic), built on every core: release itself is one
+# codegen unit under fat LTO, for size, which is minutes of a single rustc thread each time.
+[profile.quick]
+inherits = "release"
+opt-level = 3
+lto = false
+codegen-units = 256
+incremental = true
+strip = false
+
 # What a plain `--release` gives, for comparison.
 [profile.baseline]
 inherits = "release"
