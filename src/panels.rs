@@ -1502,7 +1502,8 @@ impl Maser {
                             ui.vertical(|ui| {
                                 // room for the five buttons and a gap before them, so the topic
                                 // truncates (or wraps) short of them
-                                ui.set_max_width(ui.available_width() - (5.0 * 40.0 + SPACE_4X));
+                                let room = ui.available_width() - (5.0 * 40.0 + SPACE_4X);
+                                ui.set_max_width(room.max(0.0));
                                 // The column fills the row's height, so without a topic centre the
                                 // name by hand.
                                 if topic.is_none() {
