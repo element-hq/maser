@@ -1520,7 +1520,7 @@ impl eframe::App for Maser {
                     // the plain one; the rest are rich.rs's.
                     None if k == "rich" => self.layout.rich = true,
                     None if k == "richtoggle" => self.toggle_rich(),
-                    Some((what @ ("richtype" | "richfmt" | "richkey"), arg)) => {
+                    Some((what @ ("richtype" | "richfmt" | "richkey" | "richpaste"), arg)) => {
                         self.rich_hook(what, arg)
                     }
                     // (And the same in the open thread's composer, with its draft.)

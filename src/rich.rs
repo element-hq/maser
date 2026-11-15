@@ -60,6 +60,8 @@ fn unescaped(html: &str) -> String {
         .replace("&gt;", ">")
         .replace("&quot;", "\"")
         .replace("&nbsp;", "\u{a0}")
+        .replace("&#39;", "'")
+        .replace("&apos;", "'")
         .replace("&amp;", "&")
 }
 
@@ -512,6 +514,332 @@ fn fixed_markdown(markdown: &str) -> String {
     out
 }
 
+/// A list or quote that Markdown being written is inside of.
+struct Level {
+    quote: bool,
+    ordered: bool,
+    /// How many items it has had, the mark of the one begun (until its first line is written),
+    /// and how far what is under that mark is moved in.
+    n: usize,
+    mark: Option<String>,
+    width: usize,
+}
+
+/// Markdown being written from HTML: its lines, the one being written (`fresh`: how much of
+/// its end is marks just opened, with nothing in them yet), and what it is inside of.
+#[derive(Default)]
+struct Written {
+    lines: Vec<String>,
+    line: String,
+    fresh: usize,
+    levels: Vec<Level>,
+    /// A blank line is owed before the next line.
+    blank: bool,
+    /// The formats open: the tag, the mark that opened it (none if it is inside its like), and
+    /// the one that closes it.
+    open: Vec<(String, String, String)>,
+}
+
+impl Written {
+    /// A format ends: its closing mark, hard against what it marks (or no marks at all, around
+    /// nothing).
+    fn shut(&mut self, mark: &str, end: &str) {
+        if mark.is_empty() {
+        } else if self.fresh >= mark.len() && self.line.ends_with(mark) {
+            self.line.truncate(self.line.len() - mark.len());
+            self.fresh -= mark.len();
+        } else {
+            let space = self.line.split_off(self.line.trim_end().len());
+            self.line = [self.line.as_str(), end, space.as_str()].concat();
+            self.fresh = 0;
+        }
+    }
+
+    /// The blank line owed, if one is (inside the quotes it is in).
+    fn gap(&mut self) {
+        if std::mem::take(&mut self.blank) && !self.lines.is_empty() {
+            let quotes = self.levels.iter().filter(|l| l.quote).count();
+            self.lines.push("> ".repeat(quotes).trim_end().to_owned());
+        }
+    }
+
+    /// One line, under what it is inside of.
+    fn put(&mut self, text: &str) {
+        self.gap();
+        let mut lead = String::new();
+        for level in &mut self.levels {
+            match (level.quote, level.mark.take()) {
+                (true, _) => lead += "> ",
+                (_, Some(mark)) => lead += mark.as_str(),
+                _ => lead += " ".repeat(level.width).as_str(),
+            };
+        }
+        self.lines.push(lead + text);
+    }
+
+    /// The line being written is done (a block ends, or begins): whether there was one. Formats
+    /// open across it end with it and begin again on the next, as Markdown's are a line's.
+    fn flush(&mut self) -> bool {
+        if self.line.len() == self.fresh {
+            return false;
+        }
+        for (_, mark, end) in self.open.clone().iter().rev() {
+            self.shut(mark, end);
+        }
+        let line = std::mem::take(&mut self.line);
+        self.line = self.open.iter().map(|o| o.1.as_str()).collect();
+        self.fresh = self.line.len();
+        let line = line.trim();
+        if !line.is_empty() {
+            self.put(line);
+        }
+        !line.is_empty()
+    }
+
+    /// Text, its white space as HTML has it (any run of it one space), and what is literally a
+    /// mark in it escaped (but in code).
+    fn text(&mut self, text: &str) {
+        if self.open.iter().any(|o| o.1 == "`") {
+            self.line += text.replace('\n', " ").as_str();
+            self.fresh = 0;
+            return;
+        }
+        let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        // (A space a format starts on goes before its mark, which is hard against its text.)
+        let before = self.line.len() - self.fresh;
+        let spaced = text.starts_with(char::is_whitespace);
+        if spaced && before > 0 && !self.line[..before].ends_with(' ') {
+            self.line.insert(before, ' ');
+        }
+        if words.is_empty() {
+            return;
+        }
+        self.line += literal(&words, before == 0).as_str();
+        self.fresh = 0;
+        if text.ends_with(char::is_whitespace) {
+            self.line.push(' ');
+        }
+    }
+}
+
+/// HTML from the clipboard (a browser's, a word processor's: any tags, in any order) as
+/// Markdown, which the model can read: of HTML it takes only its own.
+// ponytail: tags only (a format that is a style, as Google Docs' are, is not seen), a table is
+// its cells' text, and a heading is a paragraph; teach it more if what is pasted shows the need.
+fn markdown_of(html: &str) -> String {
+    let mut w = Written::default();
+    // (Not read: what is inside this tag. And a code block's text, while in one.)
+    let (mut rest, mut skipped, mut pre) = (html, None::<String>, None::<String>);
+    while !rest.is_empty() {
+        if let Some(comment) = rest.strip_prefix("<!--") {
+            rest = comment.split_once("-->").map_or("", |c| c.1);
+            continue;
+        }
+        let tagged = |c: char| c.is_ascii_alphabetic() || "/!?".contains(c);
+        if !(rest.starts_with('<') && rest[1..].starts_with(tagged)) {
+            let end = rest[1..].find('<').map_or(rest.len(), |e| e + 1);
+            let text = unescaped(&rest[..end]);
+            match (&skipped, &mut pre) {
+                (Some(_), _) => {}
+                (_, Some(code)) => *code += text.as_str(),
+                _ => w.text(&text),
+            }
+            rest = &rest[end..];
+            continue;
+        }
+        let end = rest.find('>').unwrap_or(rest.len());
+        let tag = &rest[1..end];
+        rest = rest.get(end + 1..).unwrap_or_default();
+        let (closing, tag) = (tag.starts_with('/'), tag.trim_start_matches('/'));
+        let name = tag.split(|c: char| c.is_whitespace() || c == '/').next();
+        let name = name.unwrap_or_default().to_ascii_lowercase();
+        let attrs = tag[name.len()..].replace(' ', "").to_ascii_lowercase();
+        if let Some(inside) = &skipped {
+            if closing && name == *inside {
+                skipped = None;
+            }
+            continue;
+        }
+        if let Some(code) = &mut pre {
+            match name.as_str() {
+                "br" => code.push('\n'),
+                "pre" if closing => {
+                    w.put("```");
+                    code.trim_matches('\n').split('\n').for_each(|l| w.put(l));
+                    w.put("```");
+                    (w.blank, pre) = (true, None);
+                }
+                _ => {}
+            }
+            continue;
+        }
+        // The formats: a mark where one starts and where it ends.
+        let mark = match name.as_str() {
+            "b" | "strong" if !attrs.contains("font-weight:normal") => ("**", "**"),
+            "i" | "em" => ("*", "*"),
+            "s" | "strike" | "del" => ("~~", "~~"),
+            "u" => ("<u>", "</u>"),
+            "code" => ("`", "`"),
+            "a" => ("[", ""),
+            _ => ("", ""),
+        };
+        let formats = [
+            "b", "strong", "i", "em", "s", "strike", "del", "u", "code", "a",
+        ];
+        if formats.contains(&name.as_str()) {
+            if closing {
+                if let Some(at) = w.open.iter().rposition(|o| o.0 == name) {
+                    let (_, mark, end) = w.open.remove(at);
+                    w.shut(&mark, &end);
+                }
+                continue;
+            }
+            // (A link is one to somewhere a message may link to: any other is its text.)
+            let href = tag
+                .split_once("href=")
+                .map(|h| h.1.trim_start_matches(['"', '\'']));
+            let href = href.map(|h| h.split(['"', '\'', '>']).next().unwrap_or_default());
+            let href = href.map(|h| unescaped(h).replace(' ', "%20").replace('(', "%28"));
+            let href = href.map(|h| h.replace(')', "%29")).filter(|h| {
+                let known = ["http://", "https://", "mailto:", "matrix:"];
+                known.iter().any(|k| h.starts_with(k))
+            });
+            let end = match (name.as_str(), href) {
+                ("a", Some(href)) => format!("]({href})"),
+                ("a", None) => String::new(),
+                _ => mark.1.to_owned(),
+            };
+            // (Not inside its like, nor anything inside code, which is literal.)
+            let inside = |o: &(String, String, String)| o.1 == mark.0 || o.1 == "`";
+            let mark = match w.open.iter().any(inside) || end.is_empty() {
+                true => "",
+                false => mark.0,
+            };
+            w.line += mark;
+            w.fresh += mark.len();
+            w.open.push((name, mark.to_owned(), end));
+            continue;
+        }
+        let list = |l: &Level| !l.quote;
+        match name.as_str() {
+            "head" | "style" | "script" | "title" if !closing => skipped = Some(name),
+            "pre" if !closing => {
+                w.flush();
+                pre = Some(String::new());
+            }
+            "br" => (w.flush(), w.blank = true).1,
+            "td" | "th" if closing => w.text(" "),
+            "ul" | "ol" | "blockquote" if !closing => {
+                w.blank |= w.flush() && name == "blockquote";
+                // (A list in an item is under it with no line between; the line before a
+                // quote is not one of the quote's.)
+                w.blank &= !w.levels.iter().any(list);
+                w.gap();
+                w.levels.push(Level {
+                    quote: name == "blockquote",
+                    ordered: name == "ol",
+                    n: 0,
+                    mark: None,
+                    width: 0,
+                });
+            }
+            "ul" | "ol" | "blockquote" => {
+                w.flush();
+                let quote = name == "blockquote";
+                if let Some(at) = w.levels.iter().rposition(|l| l.quote == quote) {
+                    w.levels.truncate(at);
+                }
+                w.blank = true;
+            }
+            "li" => {
+                w.flush();
+                if let Some(level) = w.levels.iter_mut().rfind(|l| list(l)) {
+                    level.mark = None;
+                    if !closing {
+                        level.n += 1;
+                        let mark = match level.ordered {
+                            true => format!("{}. ", level.n),
+                            false => "- ".to_owned(),
+                        };
+                        // (Items are one under the other, with no line between.)
+                        w.blank &= level.n == 1;
+                        (level.width, level.mark) = (mark.len(), Some(mark));
+                    }
+                }
+            }
+            "p" | "div" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "tr" | "table" | "section"
+            | "article" | "header" | "footer" | "dt" | "dd" | "figure" => {
+                w.blank |= w.flush() || closing;
+            }
+            _ => {}
+        }
+    }
+    w.flush();
+    fixed_markdown(&w.lines.join("\n"))
+}
+
+/// HTML from the clipboard as the model's own, if there is any formatting in it (what is only
+/// text is pasted as the text it is).
+fn pasted(html: &str) -> Option<String> {
+    let mut rich = Rich::default();
+    rich.load(&markdown_of(html), false);
+    // (The model makes an empty paragraph of the blank line between two: not ours.)
+    let html = rich.model.get_content_as_html().to_string();
+    let html = html.replace("<p>\u{a0}</p>", "");
+    // (One paragraph is what is in it: it goes into the line the cursor is in.)
+    let inner = html
+        .strip_prefix("<p>")
+        .and_then(|h| h.strip_suffix("</p>"));
+    let html = match inner.filter(|i| !BLOCKS.iter().any(|b| i.contains(b))) {
+        Some(inner) => inner.to_owned(),
+        None => html,
+    };
+    Some(html).filter(|h| h.contains('<'))
+}
+
+/// The model's HTML without the formats that are around nothing (as where one was cut at its
+/// edge).
+fn unhollowed(mut html: String) -> String {
+    for tag in ["strong", "em", "u", "del", "code"] {
+        html = html.replace(&format!("<{tag}></{tag}>"), "");
+    }
+    html
+}
+
+/// The tags of the model's HTML that are blocks (but a code block's).
+const BLOCKS: [&str; 10] = [
+    "<p>",
+    "</p>",
+    "<ul>",
+    "</ul>",
+    "<ol>",
+    "</ol>",
+    "<li>",
+    "</li>",
+    "<blockquote>",
+    "</blockquote>",
+];
+
+thread_local! {
+    /// The system's clipboard, kept: on X11 what is put on it is gone when this is.
+    static CLIPBOARD: std::cell::RefCell<Option<arboard::Clipboard>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Something done with the system's clipboard, where there is one. (Not under the smoke hooks:
+/// the real clipboard is not theirs.)
+fn clipboard<T>(f: impl FnOnce(&mut arboard::Clipboard) -> Option<T>) -> Option<T> {
+    if std::env::var_os("MASER_KEYS").is_some() {
+        return None;
+    }
+    CLIPBOARD.with_borrow_mut(|c| {
+        if c.is_none() {
+            *c = arboard::Clipboard::new().ok();
+        }
+        f(c.as_mut()?)
+    })
+}
+
 /// The formats: the toolbar's icon and hint for each, and the key that (with Cmd) toggles it.
 const FORMATS: [(&str, &str, A, Option<egui::Key>); 12] = [
     ("bold", "Bold", A::Bold, Some(egui::Key::B)),
@@ -676,6 +1004,93 @@ impl Rich {
     /// The model's text, as the draft has it.
     fn text(&self) -> String {
         self.doc().chars.iter().map(|c| c.0).collect()
+    }
+
+    /// What is selected, as a document of its own (formatted as it is): a line's worth is that
+    /// text, and more is its blocks.
+    fn selected(&self) -> Option<Rich> {
+        let (a, b) = self.model.get_selection();
+        let (a, b): (usize, usize) = (a.min(b).into(), a.max(b).into());
+        let mut model = self.model.clone();
+        let len = model.state.dom.text_len();
+        if a == b {
+            return None;
+        }
+        if b < len {
+            model.delete_in(b, len);
+        }
+        if a > 0 {
+            model.delete_in(0, a);
+        }
+        let mut part = Rich {
+            model,
+            ..Default::default()
+        };
+        // (Part of a list's item is not a list; and no formats left around nothing.)
+        let mut html = part.model.get_content_as_html().to_string();
+        if !part.text().contains('\n') {
+            BLOCKS.iter().for_each(|b| html = html.replace(b, ""));
+        }
+        part.load(&unhollowed(html), true);
+        Some(part)
+    }
+
+    /// `html` (the model's own: `pasted`) put in place of what is selected: inside the line
+    /// the cursor is in, or (blocks) as lines of their own there. Whether it could be.
+    // ponytail: the document is made again with it in, so what was done before cannot be
+    // undone; put it into the model's own tree if that is missed.
+    fn paste(&mut self, html: &str) -> bool {
+        const HOLE: char = '\u{e000}';
+        let blocks = BLOCKS.iter().any(|b| html.contains(b)) || html.contains("<pre>");
+        let mut model = self.model.clone();
+        model.replace_text(HOLE.to_string().into());
+        let mut at: usize = model.get_selection().1.into();
+        if blocks {
+            let part = Rich {
+                model,
+                ..Default::default()
+            };
+            let text: Vec<char> = part.text().chars().collect();
+            model = part.model;
+            let Some(hole) = text.iter().position(|c| *c == HOLE) else {
+                return false;
+            };
+            // (On a line of its own: what is before and after it in its line are lines too.)
+            if text.get(hole + 1).is_some_and(|c| *c != '\n') {
+                model.enter();
+            }
+            if hole > 0 && text[hole - 1] != '\n' {
+                model.select((at - 1).into(), (at - 1).into());
+                model.enter();
+                at += 1;
+            }
+        }
+        let after = model.state.dom.text_len().saturating_sub(at);
+        let whole = model.get_content_as_html().to_string();
+        // (Blocks take the place of the paragraph the hole is alone in, formats and all.)
+        let hole = whole.find(HOLE).unwrap_or_default();
+        let from = whole[..hole].rfind("<p>");
+        let to = whole[hole..].find("</p>").map(|t| hole + t + 4);
+        let alone = from.zip(to).filter(|(from, to)| {
+            let inner = whole[from + 3..to - 4].replace(HOLE, "");
+            blocks
+                && inner
+                    .split('<')
+                    .all(|tag| tag.is_empty() || tag.ends_with('>'))
+        });
+        let whole = match alone {
+            Some((from, to)) => [&whole[..from], html, &whole[to..]].concat(),
+            None => whole.replace(HOLE, html),
+        };
+        let mut model = ComposerModel::new();
+        let whole = unhollowed(whole);
+        if model.set_content_from_html(&whole.as_str().into()).is_err() {
+            return false;
+        }
+        let end = model.state.dom.text_len().saturating_sub(after);
+        model.select(end.into(), end.into());
+        (self.model, self.moved) = (model, true);
+        true
     }
 
     /// The draft is now `draft` (the cursor ending at `cursor`, if that is known): the same in
@@ -861,7 +1276,13 @@ impl Maser {
         // (Escaped as a draft is: what was typed as a literal is one to whoever reads the body.)
         let plain = self.rich.markdown();
         let model = std::mem::take(&mut self.rich.model);
-        let mut html = model.get_content_as_message_html().to_string();
+        let html = self.pill_links(model.get_content_as_message_html().to_string());
+        let plain = pill_expand(&plain, &self.draft_pills);
+        format!("{plain}\0{html}")
+    }
+
+    /// The model's HTML with the draft's pills the links they are.
+    fn pill_links(&self, mut html: String) -> String {
         let esc = |s: &str| {
             s.replace('&', "&amp;")
                 .replace('<', "&lt;")
@@ -876,8 +1297,19 @@ impl Maser {
             let link = format!("<a href=\"{}\">{name}</a>", esc(url));
             html = html.replace(&esc(label), &link);
         }
-        let plain = pill_expand(&plain, &self.draft_pills);
-        format!("{plain}\0{}", html.replace(PILL_MARK, ""))
+        html.replace(PILL_MARK, "")
+    }
+
+    /// What is selected goes to the clipboard, as it is formatted: HTML, for what takes that,
+    /// and Markdown for what takes only text. Whether anything was.
+    fn rich_copy(&self) -> bool {
+        let Some(part) = self.rich.selected() else {
+            return false;
+        };
+        let html = self.pill_links(part.model.get_content_as_html().to_string());
+        let plain = pill_expand(&part.markdown(), &self.draft_pills);
+        clipboard(|c| c.set_html(html, Some(plain)).ok());
+        true
     }
 
     /// The bar of formats over the rich composer's row. `left` is where the timeline's message
@@ -948,7 +1380,35 @@ impl Maser {
         let on = |a: &A| states.get(a) == Some(&ActionState::Reversed);
         let blocked = [A::OrderedList, A::UnorderedList, A::Quote, A::CodeBlock];
         let blocked = blocked.iter().any(on);
+        let code = on(&A::CodeBlock) || on(&A::InlineCode);
         let (mut act, mut keys) = (self.rich.act.take(), vec![]);
+        // Copying and cutting what is selected, and pasting, are the model's where there are
+        // formats to keep; the rest is left to the input (what is pasted there is text).
+        let (mut cut, mut paste) = (false, false);
+        if focused {
+            let mut copy = false;
+            ui.input_mut(|i| {
+                i.events.retain(|e| {
+                    let taken = matches!(e, egui::Event::Copy | egui::Event::Cut);
+                    (copy, cut) = (copy | taken, cut | matches!(e, egui::Event::Cut));
+                    paste |= matches!(e, egui::Event::Paste(_));
+                    !taken
+                });
+            });
+            cut &= copy && self.rich_copy();
+            if cut {
+                self.rich.model.delete();
+            }
+            // (Code is literal: so is what is pasted into it.)
+            let html = Some(()).filter(|_| paste && !code);
+            let html = html.and_then(|_| clipboard(|c| c.get().html().ok()));
+            paste = html
+                .and_then(|h| pasted(&h))
+                .is_some_and(|h| self.rich.paste(&h));
+            if paste {
+                ui.input_mut(|i| i.events.retain(|e| !matches!(e, egui::Event::Paste(_))));
+            }
+        }
         if focused {
             ui.input_mut(|i| {
                 use egui::{Key, Modifiers as M};
@@ -976,7 +1436,7 @@ impl Maser {
                 }
             });
         }
-        if act.is_some() || !keys.is_empty() {
+        if act.is_some() || !keys.is_empty() || cut || paste {
             moved = true;
             // (And for the frames after: the input gives the keyboard up on the click of a
             // button of the bar, which it sees after this.)
@@ -1180,6 +1640,7 @@ impl Maser {
         match what {
             "richtype" => drop(self.rich.model.replace_text(arg.replace('_', " ").into())),
             "richkey" => drop(self.rich.model.enter()),
+            "richpaste" => drop(pasted(&arg.replace('_', " ")).map(|h| self.rich.paste(&h))),
             _ => {
                 if let Some(format) = FORMATS.iter().find(|f| f.0 == arg) {
                     self.rich.toggle(&format.2);
@@ -1341,4 +1802,59 @@ fn drafts_go_between_markdown_and_rich_text() {
             .to_string()
             .contains("text!</p>")
     );
+}
+
+#[test]
+fn formats_are_copied_and_pasted() {
+    // Whatever HTML is on the clipboard, as the model's own.
+    let html = "<html><head><style>b{}</style></head><body><!--StartFragment--><meta \
+        charset='utf-8'><h1>Title</h1><div>some <b>bold </b>and <span style='x'><i>it</i>alic\
+        </span> 2 * 3 &amp; _x_</div><p>a <a href=\"https://x.y/z\" class=\"c\">link</a> and \
+        <a href=\"javascript:no\">none</a></p><ul><li>one</li><li><p>two</p><ol><li>deep</li>\
+        </ol></li></ul><blockquote>said<br>twice</blockquote><pre><code>let x = *y;\n</code>\
+        </pre><table><tr><td>c1</td><td>c2</td></tr></table><!--EndFragment--></body></html>";
+    let own = pasted(html).unwrap();
+    let mut rich = Rich::default();
+    rich.load(&own, true);
+    let text = "Title\nsome bold and italic 2 * 3 & _x_\na link and none\none\ntwo\ndeep\nsaid\n\
+        twice\nlet x = *y;\nc1 c2";
+    assert_eq!(rich.text(), text, "{}\n{own}", markdown_of(html));
+    for part in [
+        "<strong>bold</strong> and <em>it</em>alic",
+        "<a href=\"https://x.y/z\">link</a> and none",
+        "<ol><li>deep</li></ol>",
+        "<blockquote><p>said</p><p>twice</p></blockquote>",
+        "<pre><code>let x = *y;</code></pre>",
+    ] {
+        assert!(own.contains(part), "{part}: {own}");
+    }
+    // Text alone is not the model's to paste.
+    assert_eq!(
+        pasted("<meta charset='utf-8'><span style=\"x\">just text</span>"),
+        None
+    );
+    // Inline, into the line the cursor is in; blocks, as lines of their own there.
+    let mut rich = Rich::default();
+    rich.reconcile("hello  world", None);
+    rich.model.select(6.into(), 6.into());
+    assert!(rich.paste(&pasted("<b>big</b>").unwrap()));
+    assert_eq!(rich.text(), "hello big world");
+    assert_eq!(rich.model.get_selection().1, 9);
+    rich.model.select(6.into(), 9.into());
+    assert!(rich.paste(&pasted("<ul><li>a</li><li><i>b</i></li></ul>").unwrap()));
+    assert_eq!(rich.text(), "hello \na\nb\n world");
+    let html = rich.model.get_content_as_html().to_string();
+    assert!(
+        html.contains("<ul><li>a</li><li><em>b</em></li></ul>"),
+        "{html}"
+    );
+    // What is selected, as it is formatted: part of a line is not its block.
+    rich.model.select(9.into(), 10.into());
+    let part = rich.selected().unwrap();
+    assert_eq!(part.model.get_content_as_html().to_string(), "<em>b</em>");
+    assert_eq!(part.markdown(), "*b*");
+    rich.model.select(3.into(), 10.into());
+    let part = rich.selected().unwrap();
+    assert_eq!(part.text(), "lo \na\nb");
+    assert_eq!(part.markdown(), "lo \n\n* a\n* *b*");
 }
