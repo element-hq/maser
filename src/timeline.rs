@@ -851,20 +851,7 @@ impl Maser {
                                                 progress(ui, at, if m.file { 8.0 } else { 0.0 }, p);
                                                 // Cancelling drops the local echo, and with it the
                                                 // upload (or what is left to send).
-                                                let mut side =
-                                                    ui.new_child(egui::UiBuilder::new().max_rect(
-                                                        Rect::from_center_size(
-                                                            pos2(
-                                                                at.right() + SPACE_6X,
-                                                                at.center().y,
-                                                            ),
-                                                            Vec2::splat(SPACE_8X),
-                                                        ),
-                                                    ));
-                                                if self
-                                                    .icon_button(&mut side, "close")
-                                                    .on_hover_text(tr("Cancel upload"))
-                                                    .clicked()
+                                                if self.side_close(ui, at, tr("Cancel upload"))
                                                     && let Some(room) = self.selected.clone()
                                                 {
                                                     self.send(Cmd::Redact(room, i.id.clone()));
@@ -880,7 +867,15 @@ impl Maser {
                                             }
                                         }
                                         (None, Some(l)) => {
-                                            self.map_thumb(ui, l, &i.id);
+                                            let at = self.map_thumb(ui, l, &i.id);
+                                            // A live share of ours that is on: stopped from here.
+                                            if self.sharing(i)
+                                                && self.side_close(ui, at, tr("Stop sharing"))
+                                                && let Some(room) = self.selected.clone()
+                                                && let Ok(user) = i.sender_id.parse()
+                                            {
+                                                self.stop_share(room, user);
+                                            }
                                             if !body.is_empty() {
                                                 ui.add_space(SPACE_1X);
                                                 text.show(ui, false, Sense::hover());
@@ -893,16 +888,18 @@ impl Maser {
                                         }
                                         (None, None) => {
                                             text.show(ui, false, Sense::hover());
-                                        }
-                                    }
-                                    if self.sharing(i)
-                                        && let Some(room) = self.selected.clone()
-                                        && let Ok(user) = i.sender_id.parse()
-                                    {
-                                        ui.add_space(SPACE_1X);
-                                        let stop = action(tr("Stop sharing"), Act::Destructive);
-                                        if ui.add(stop).clicked() {
-                                            self.stop_share(room, user);
+                                            // (A live share of ours with no place yet, so no map
+                                            // to put its stop button beside.)
+                                            if self.sharing(i)
+                                                && self
+                                                    .icon_button(ui, "close")
+                                                    .on_hover_text(tr("Stop sharing"))
+                                                    .clicked()
+                                                && let Some(room) = self.selected.clone()
+                                                && let Ok(user) = i.sender_id.parse()
+                                            {
+                                                self.stop_share(room, user);
+                                            }
                                         }
                                     }
                                     ui.add_space(LINE_PAD.1);
@@ -1334,6 +1331,21 @@ impl Maser {
         if at_px < 400.0 && !self.page_hold {
             self.paginate();
         }
+    }
+}
+
+impl Maser {
+    /// Compound's close (X) button beside something in the timeline, to its right and level with
+    /// its middle: cancels an upload, stops a live share. True when clicked.
+    fn side_close(&mut self, ui: &mut egui::Ui, at: Rect, hint: &str) -> bool {
+        let place = Rect::from_center_size(
+            pos2(at.right() + SPACE_6X, at.center().y),
+            Vec2::splat(SPACE_8X),
+        );
+        let mut side = ui.new_child(egui::UiBuilder::new().max_rect(place));
+        self.icon_button(&mut side, "close")
+            .on_hover_text(hint)
+            .clicked()
     }
 }
 

@@ -683,14 +683,14 @@ impl Maser {
 
     /// A fixed, non-interactive map around the point with a marker and a live/ended badge; click
     /// opens the map lightbox on this item (which re-reads the item, so live updates show).
-    pub(crate) fn map_thumb(&mut self, ui: &mut egui::Ui, l: &Loc, id: &str) {
+    pub(crate) fn map_thumb(&mut self, ui: &mut egui::Ui, l: &Loc, id: &str) -> Rect {
         let size = Vec2::new(ui.available_width().min(320.0), 180.0);
         let pos = walkers::lat_lon(l.lat, l.lon);
         let tiles = self.tiles.get_or_insert_with(|| tiles(ui.ctx()));
         let mut mem = walkers::MapMemory::default();
         let _ = mem.set_zoom(15.0);
-        let clicked = ui
-            .allocate_ui(size, |ui| {
+        let shown = ui.allocate_ui(size, |ui| {
+            {
                 walkers::Map::new(Some(tiles), &mut mem, pos)
                     .zoom_gesture(false)
                     .panning(false)
@@ -728,13 +728,14 @@ impl Maser {
                         r.clicked()
                     })
                     .inner
-            })
-            .inner;
-        if clicked {
+            }
+        });
+        if shown.inner {
             self.map_mem = walkers::MapMemory::default();
             let _ = self.map_mem.set_zoom(15.0);
             self.lightbox = Some(Lightbox::Map(id.to_owned()));
         }
+        shown.response.rect
     }
 
     /// Full-window viewer: the original if loaded, else the thumbnail plus a spinner. Esc or a
