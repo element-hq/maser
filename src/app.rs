@@ -1517,7 +1517,7 @@ impl eframe::App for Maser {
                         }
                     }
                     // rich turns the rich text composer on, and richtoggle goes between it and
-                    // the plain one; the rest are rich.rs's.
+                    // the plain one; the rest are rte.rs's.
                     None if k == "rich" => self.layout.rich = true,
                     None if k == "richtoggle" => self.toggle_rich(),
                     Some((what @ ("richtype" | "richfmt" | "richkey" | "richpaste"), arg)) => {

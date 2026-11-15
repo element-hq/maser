@@ -124,8 +124,8 @@ impl Maser {
         let doc = rich.then(|| self.rich.doc());
         let mut layout = doc
             .as_ref()
-            .map(|d| crate::rich::layouter(d, pills.clone(), fmt.color));
-        let layout = layout.as_mut().map(|l| l as crate::rich::Layouter);
+            .map(|d| crate::rte::layouter(d, pills.clone(), fmt.color));
+        let layout = layout.as_mut().map(|l| l as crate::rte::Layouter);
         // (A text field is at least as tall as a control: not this one, which is as tall as its
         // lines, as the message was.)
         let control = std::mem::take(&mut ui.spacing_mut().interact_size.y);
@@ -150,7 +150,7 @@ impl Maser {
         ui.spacing_mut().interact_size.y = control;
         ui.add_space(PAD);
         match &doc {
-            Some(doc) => crate::rich::marks(ui, doc, &out),
+            Some(doc) => crate::rte::marks(ui, doc, &out),
             None => {
                 self.edit_swap(&mut text, &mut pills);
                 self.format_bar(ui, input, &out);
@@ -646,7 +646,7 @@ impl Maser {
         m: &Mentioning,
         fmt: TextFormat,
         esc: bool,
-        layout: Option<crate::rich::Layouter>,
+        layout: Option<crate::rte::Layouter>,
         build: impl FnOnce(TextEdit<'_>) -> TextEdit<'_>,
     ) -> egui::text_edit::TextEditOutput {
         // Pills (a mention picked, a Matrix link pasted) are their label in the text, with room
@@ -779,7 +779,7 @@ impl Maser {
             escape: esc || !m.cands.is_empty(),
         };
         // (The rich composer lays its text out itself, leaving the same room for pills.)
-        let layouter: crate::rich::Layouter = match layout {
+        let layouter: crate::rte::Layouter = match layout {
             Some(layout) => layout,
             None => &mut layouter,
         };
@@ -1195,7 +1195,7 @@ impl Maser {
                     };
                     let mut layout = doc
                         .as_ref()
-                        .map(|d| crate::rich::layouter(d, pills.clone(), fmt.color));
+                        .map(|d| crate::rte::layouter(d, pills.clone(), fmt.color));
                     let out = self.mention_field(
                         ui,
                         input,
@@ -1204,7 +1204,7 @@ impl Maser {
                         &m,
                         fmt,
                         false,
-                        layout.as_mut().map(|l| l as crate::rich::Layouter),
+                        layout.as_mut().map(|l| l as crate::rte::Layouter),
                         |t| {
                             // (No hint is none given: the field with an empty one is clipped
                             // to it, and shows nothing of an empty quote or list.)
@@ -1229,7 +1229,7 @@ impl Maser {
                         .is_none_or(|r| out.galley.layout_from_cursor(r.primary).row == 0);
                     ui.ctx().data_mut(|d| d.insert_temp(input, on_top));
                     match &doc {
-                        Some(doc) => crate::rich::marks(ui, doc, &out),
+                        Some(doc) => crate::rte::marks(ui, doc, &out),
                         None => self.format_bar(ui, input, &out),
                     }
                     let edit = out.response.response;

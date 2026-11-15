@@ -31,10 +31,10 @@ mod login;
 mod media;
 mod modals;
 mod panels;
-mod rich;
 mod roomlist;
 mod rooms;
 mod rtc;
+mod rte;
 mod sdk;
 mod text;
 mod timeline;
@@ -286,7 +286,7 @@ struct View {
     typing_hole: bool,
     draft: String,
     draft_pills: Vec<(String, String)>,
-    rich: rich::Rich,
+    rich: rte::Rich,
     compose: Compose,
     edit: Option<(String, String, bool, Vec<(String, String)>)>,
     focus_composer: bool,
@@ -1268,7 +1268,7 @@ struct Maser {
     share_ask: Option<live::ShareAsk>,
     shares: Vec<live::Share>,
     voice: voice::Voice,
-    rich: rich::Rich,
+    rich: rte::Rich,
 }
 
 /// A line for the log (stderr: ~/.maser/maser.log when launched as an app), with the time.
