@@ -139,7 +139,14 @@ pub(crate) use matrix_sdk_ui::timeline::thread_list_service::{
     ThreadListPaginationState, ThreadListService,
 };
 
-pub(crate) async fn build_client(hs: &str, dir: &std::path::Path) -> anyhow_lite::Result<Client> {
+/// `known`: `hs` is the homeserver's own address, as a saved session has it (found when it was
+/// logged in): it is not looked for again, which is two requests before anything shows, and a
+/// launch that fails with no network.
+pub(crate) async fn build_client(
+    hs: &str,
+    dir: &std::path::Path,
+    known: bool,
+) -> anyhow_lite::Result<Client> {
     use matrix_sdk::{config::StoreConfig, cross_process_lock::CrossProcessLockConfig};
     // Persist state, crypto, the event cache and media (avatars, thumbnails, originals).
     let dir = dir.to_owned();
@@ -152,8 +159,12 @@ pub(crate) async fn build_client(hs: &str, dir: &std::path::Path) -> anyhow_lite
         matrix_sdk_sqlite::SqliteEventCacheStore::open(&dir, None),
     )
     .map_err(|e| e.to_string())?;
-    let client = Client::builder()
-        .server_name_or_homeserver_url(hs)
+    let builder = Client::builder();
+    let builder = match known {
+        true => builder.homeserver_url(hs),
+        false => builder.server_name_or_homeserver_url(hs),
+    };
+    let client = builder
         .store_config(
             StoreConfig::new(CrossProcessLockConfig::SingleProcess)
                 .state_store(state)
