@@ -19,6 +19,8 @@ pub(crate) struct Text {
     indent: f32,
     bars: Vec<(f32, u32)>,
     markers: Vec<(String, TextFormat, f32)>,
+    /// A code block: its background goes right across, not only behind its text.
+    pre: bool,
     /// The blocks that follow this one (formatted messages are several: paragraphs, quotes, list
     /// items).
     then: Vec<Text>,
@@ -784,8 +786,14 @@ impl Text {
             self.job.wrap.max_rows = 1;
             self.job.wrap.break_anywhere = true;
         }
+        let across = self
+            .pre
+            .then(|| egui::Rangef::new(ui.cursor().left(), ui.max_rect().right()));
         let galley = ui.fonts_mut(|f| f.layout_job(self.job));
-        let pill_bg = ui.painter().add(egui::Shape::Noop);
+        let (code_bg, pill_bg) = (
+            ui.painter().add(egui::Shape::Noop),
+            ui.painter().add(egui::Shape::Noop),
+        );
         // (Clicks are taken only where there is a link to click: text without one leaves them to
         // what is under it.)
         let mut resp = ui.add(
@@ -797,6 +805,17 @@ impl Text {
                     sense | Sense::CLICK
                 }),
         );
+        if let Some(x) = across {
+            let block = Rect::from_x_y_ranges(x, resp.rect.y_range());
+            ui.painter().set(
+                code_bg,
+                egui::Shape::rect_filled(
+                    block.expand2(Vec2::new(SPACE_1X, 0.0)),
+                    4.0,
+                    c(BG_SUBTLE),
+                ),
+            );
+        }
         let at = |byte: usize| {
             galley.pos_from_cursor(egui::text::CCursor::new(
                 galley.text()[..byte].chars().count(),
@@ -1194,6 +1213,13 @@ pub(crate) fn rich(html: &str, lead: &str, size: f32, colour: Color32) -> Text {
             let mut b = std::mem::take(&mut self.cur);
             if b.job.text.trim().is_empty() {
                 return;
+            }
+            b.pre = self.pre;
+            // (A code block's background is the block's, right across: not its text's too.)
+            if b.pre {
+                for s in &mut b.job.sections {
+                    s.format.background = Color32::TRANSPARENT;
+                }
             }
             (b.gap, b.indent, b.bars, b.markers) = (
                 std::mem::take(&mut self.gap),
