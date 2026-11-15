@@ -417,5 +417,12 @@
   "Play": "Play",
   "Pause": "Pause",
   "Playback speed": "Playback speed",
-  "Position in the message": "Position in the message"
+  "Position in the message": "Position in the message",
+  "They have not set up verification.": "They have not set up verification.",
+  "Verify {who}": "Verify {who}",
+  "{who} wants to verify with you: you will each be shown some emoji to compare.": "{who} wants to verify with you: you will each be shown some emoji to compare.",
+  "Confirm that {who} sees the same emoji, in the same order.": "Confirm that {who} sees the same emoji, in the same order.",
+  "Waiting for {who}…": "Waiting for {who}…",
+  "Waiting for {who} to accept…": "Waiting for {who} to accept…",
+  "Verify": "Verify"
 }

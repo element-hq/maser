@@ -482,22 +482,52 @@ impl Sdk {
                     // Off the handler: looking the request up takes the crypto lock the sync loop
                     // holds while dispatching.
                     tokio::spawn(async move {
-                        if let Some(req) = client
+                        let Some(req) = client
                             .encryption()
                             .get_verification_request(&ev.sender, &ev.content.transaction_id)
                             .await
-                            && req.is_self_verification()
+                        else {
+                            return;
+                        };
+                        if !req.is_self_verification() {
+                            return verify_asked(req, &client, ui, sas);
+                        }
                         {
                             ui.send(|m| {
                                 m.verify =
                                     Verify::Busy(tr("Verifying from your other device…").into())
                             });
                             match req.accept().await {
-                                Ok(()) => verify_flow(req, ui, sas).await,
+                                Ok(()) => verify_flow(client.clone(), req, ui, sas).await,
                                 Err(e) => {
                                     ui.send(move |m| m.verify = Verify::Failed(e.to_string()))
                                 }
                             }
+                        }
+                    });
+                }
+            },
+        );
+        // Someone asks, in a room, to verify with us (the SDK drops requests gone stale).
+        let (ui2, sas2) = (ui.clone(), sas.clone());
+        client.add_event_handler(
+            move |ev: matrix_sdk::ruma::events::room::message::OriginalSyncRoomMessageEvent,
+                  client: Client| {
+                let (ui, sas) = (ui2.clone(), sas2.clone());
+                async move {
+                    use matrix_sdk::ruma::events::room::message::MessageType;
+                    if !matches!(ev.content.msgtype, MessageType::VerificationRequest(_))
+                        || Some(&*ev.sender) == client.user_id()
+                    {
+                        return;
+                    }
+                    // (Off the handler, as above.)
+                    tokio::spawn(async move {
+                        let e = client.encryption();
+                        if let Some(req) =
+                            e.get_verification_request(&ev.sender, &ev.event_id).await
+                        {
+                            verify_asked(req, &client, ui, sas);
                         }
                     });
                 }
@@ -1973,10 +2003,35 @@ pub(crate) fn open_external(target: &str) {
         .spawn();
 }
 
+/// Someone else's request to verify with us: kept for `Cmd::VerifyAccept`, and the modal asks
+/// (unless it is busy with another).
+fn verify_asked(req: VerificationRequest, client: &Client, ui: UiSender, slot: Flow) {
+    if req.we_started() || !matches!(req.state(), VerificationRequestState::Requested { .. }) {
+        return;
+    }
+    let (me, them) = (
+        client.user_id().map(ToOwned::to_owned),
+        req.other_user_id().to_string(),
+    );
+    ui.send(move |m| {
+        if m.verify == Verify::Idle {
+            *slot.lock().unwrap() = (Some(req), None);
+            let name = m.members.iter().find(|p| p.id == them);
+            let name = name.map_or_else(|| them.clone(), |p| p.name.clone());
+            (m.verify, m.verify_user) = (Verify::Asked, Some((me, them, name)));
+        }
+    });
+}
+
 /// Drive one verification request to its end, mirroring it into the modal. The side that did
 /// not send the request starts SAS once both are ready (what Element does too). Current state
 /// first: the change streams only carry later transitions, and accepting moves us to Ready at once.
-pub(crate) async fn verify_flow(req: VerificationRequest, ui: UiSender, slot: Flow) {
+pub(crate) async fn verify_flow(
+    client: Client,
+    req: VerificationRequest,
+    ui: UiSender,
+    slot: Flow,
+) {
     *slot.lock().unwrap() = (Some(req.clone()), None);
     let set = |v: Verify| {
         if std::env::var_os("MASER_TRACE").is_some() {
@@ -1985,6 +2040,7 @@ pub(crate) async fn verify_flow(req: VerificationRequest, ui: UiSender, slot: Fl
                 t(),
                 match &v {
                     Verify::Idle => "idle",
+                    Verify::Asked => "asked",
                     Verify::Busy(_) => "busy",
                     Verify::Emoji(_) => "emoji",
                     Verify::Done => "done",
@@ -2085,6 +2141,8 @@ pub(crate) async fn verify_flow(req: VerificationRequest, ui: UiSender, slot: Fl
                         }
                         _ => {}
                     }
+                    // (What a step queued in reply, in a room: sent now, not at the next e2ee sync.)
+                    let _ = client.encryption().send_queued_requests().await;
                     st = match states.next().await {
                         Some(s) => s,
                         None => return,

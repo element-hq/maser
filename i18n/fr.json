@@ -417,5 +417,12 @@
   "Play": "Lire",
   "Pause": "Pause",
   "Playback speed": "Vitesse de lecture",
-  "Position in the message": "Position dans le message"
+  "Position in the message": "Position dans le message",
+  "They have not set up verification.": "Cette personne n’a pas configuré la vérification.",
+  "Verify {who}": "Vérifier {who}",
+  "{who} wants to verify with you: you will each be shown some emoji to compare.": "{who} souhaite procéder à une vérification avec vous : des émojis à comparer s’afficheront chez chacun de vous.",
+  "Confirm that {who} sees the same emoji, in the same order.": "Confirmez que {who} voit les mêmes émojis, dans le même ordre.",
+  "Waiting for {who}…": "En attente de {who}…",
+  "Waiting for {who} to accept…": "En attente de l’acceptation de {who}…",
+  "Verify": "Vérifier"
 }

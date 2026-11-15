@@ -35,6 +35,7 @@ impl Maser {
             custom_level: None,
             moderate: None,
             verify_as: None,
+            verify_user: None,
             unverified: HashSet::new(),
             accounts: vec![],
             acting: None,
@@ -1323,6 +1324,17 @@ impl eframe::App for Maser {
                         {
                             self.panel = Panel::Member(m);
                         }
+                    }
+                    // verifyuser asks the member shown to verify with us; verifyaccept takes up
+                    // their request (sas:yes then confirms the emoji).
+                    None if k == "verifyuser" => {
+                        if let Panel::Member(m) = self.panel.clone() {
+                            self.verify_with(&m.id, &m.name);
+                        }
+                    }
+                    None if k == "verifyaccept" => {
+                        let via = self.verify_user.clone().and_then(|t| t.0);
+                        self.send_as(via, Cmd::VerifyAccept);
                     }
                     Some(("level", n)) => {
                         if let (Panel::Member(m), Some(room)) = (&self.panel, self.selected.clone())

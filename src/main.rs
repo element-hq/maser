@@ -776,6 +776,10 @@ enum Cmd {
     Recover(String),
     /// Ask the user's other devices to verify this one (emoji SAS).
     Verify,
+    /// Ask that user to verify with us (emoji SAS), in our direct chat with them.
+    VerifyUser(OwnedUserId),
+    /// Take up the request we were asked about.
+    VerifyAccept,
     /// The emoji matched (true) or not.
     Sas(bool),
     /// Give up on the request or SAS in progress (so it doesn't linger and block the next one).
@@ -808,6 +812,8 @@ type Flow = Arc<std::sync::Mutex<(Option<VerificationRequest>, Option<SasVerific
 #[derive(Clone, PartialEq)]
 enum Verify {
     Idle,
+    /// Someone else asks to verify with us: taken up or declined.
+    Asked,
     Busy(String),
     Emoji(Vec<(&'static str, &'static str)>),
     Done,
@@ -993,6 +999,9 @@ struct Maser {
     verify_later: bool,
     /// The account the verify modal is about.
     verify_as: Option<OwnedUserId>,
+    /// The verification in the modal is of someone else: the account of ours doing it (None: the
+    /// one in use), and their id and name.
+    verify_user: Option<(Option<OwnedUserId>, String, String)>,
     /// The accounts whose session here is not verified.
     unverified: HashSet<OwnedUserId>,
     /// Who we are logged in as, the one talking in the open room, and whether the

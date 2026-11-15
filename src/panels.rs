@@ -1333,6 +1333,11 @@ impl Maser {
             if t.verified {
                 ui.add_space(SPACE_2X);
                 line(self, ui, "verified", ACCENT, tr("Verified").into(), None);
+            } else if !self.accounts.iter().any(|a| a.user == m.id) {
+                ui.add_space(SPACE_2X);
+                if ui.add(action(tr("Verify"), Act::Secondary)).clicked() {
+                    self.verify_with(&m.id, &m.name);
+                }
             }
             // The devices: lines that start together, the block of them centred (as wide as its
             // widest line).
