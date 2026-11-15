@@ -10,6 +10,7 @@ use super::*;
 enum Setting {
     Theme,
     Autoplay,
+    Rich,
     Language,
     ListStyle,
     MentionsFirst,
@@ -27,12 +28,17 @@ const SETTINGS_TABS: [&str; 5] = ["Appearance", "Room list", "Calls", "Emoji", "
 /// The height of what is under them.
 const SETTINGS_HEIGHT: f32 = SPACE_64X;
 /// Every setting: the tab it is under, and the (lower case) words the search field finds it by.
-const SETTINGS: [(usize, Setting, &str); 12] = [
+const SETTINGS: [(usize, Setting, &str); 13] = [
     (0, Setting::Theme, "theme dark light colour color mode"),
     (
         0,
         Setting::Autoplay,
         "always play animated images gif autoplay animation",
+    ),
+    (
+        0,
+        Setting::Rich,
+        "rich text composer editor format bold italic wysiwyg",
     ),
     (
         0,
@@ -363,6 +369,14 @@ impl Maser {
                     &mut self.layout.autoplay,
                     tr("Always play animated images"),
                     tr("Otherwise they play while pointed at."),
+                );
+            }
+            Setting::Rich => {
+                toggle(
+                    ui,
+                    &mut self.layout.rich,
+                    tr("Rich text composer"),
+                    tr("Format messages as you type them (experimental)."),
                 );
             }
             Setting::ListStyle => {
