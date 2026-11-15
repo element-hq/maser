@@ -261,12 +261,10 @@ enum Panel {
 #[derive(Default)]
 struct View {
     items: Vec<Item>,
-    shown: usize,
-    pad: f32,
-    last: Option<(f32, Option<String>)>,
-    last_off: f32,
-    anchor: Option<f32>,
-    set_offset: Option<f32>,
+    top: Option<(String, f32)>,
+    heights: (f32, HashMap<String, (u64, f32)>),
+    /// The last page of history failed: none is asked for again until the timeline is scrolled.
+    page_hold: bool,
     paginating: bool,
     at_start: bool,
     rescroll: u8,
@@ -568,8 +566,7 @@ const DECORATIVE: [(Tok, Tok); 6] = [
 ];
 
 /// Compound's `useIdColorHash`: sum of UTF-16 code units mod 6.
-/// Timeline items rendered at first / added per scroll-up; member list row height.
-const WINDOW: usize = 100;
+/// Member list row height.
 const MEMBER_ROW: f32 = SPACE_11X;
 /// Room header and members-panel header share this height so their hairlines line up.
 const HEADER: f32 = SPACE_14X;
@@ -1131,9 +1128,7 @@ struct Maser {
     /// textures on first use.
     images: HashMap<String, Arc<Image>>,
     textures: HashMap<String, egui::TextureHandle>,
-    /// Top padding that bottom-aligns a timeline shorter than the viewport.
-    pad: f32,
-    /// Smoke hook: scroll the timeline by this many logical px this frame.
+    /// Scroll the timeline by this many logical px next frame (the smoke hook, its scrollbar).
     inject_scroll: Option<f32>,
     /// The app settings dialog is open.
     settings: bool,
@@ -1242,20 +1237,15 @@ struct Maser {
     /// the list was last found out of date: a change in either is one more way to find that out
     /// (after a gap in the sync, the SDK says the members are no longer all known).
     members_count: Option<(u64, bool)>,
-    /// How many of the newest timeline items are rendered; grows as the user scrolls up.
-    shown: usize,
     /// Scroll the timeline to its newest message on the next frame (room just opened / sent).
     rescroll: u8,
-    /// Content grew at the top (window widened / history paginated): `(height, offset)`
-    /// before, so the next frame keeps what was on screen in place.
-    /// Last frame's (content height, first rendered event id; the day divider above it keeps
-    /// its id across prepends): content that grew above the
-    /// viewport shifts the offset by the growth so what is on screen stays put.
-    last: Option<(f32, Option<String>)>,
-    last_off: f32,
-    /// Content height when a widen/paginate was requested; gates another until it grows.
-    anchor: Option<f32>,
-    set_offset: Option<f32>,
+    /// Where the timeline is scrolled to: the item whose block is at the view's top, and how many
+    /// px of that block are above it (none: at the bottom). And the height each block was when
+    /// last laid out, by its first item's id (with what it was then: `Block::sig`), at this width.
+    top: Option<(String, f32)>,
+    heights: (f32, HashMap<String, (u64, f32)>),
+    /// The last page of history failed: none is asked for again until the timeline is scrolled.
+    page_hold: bool,
     /// Back-pagination in flight / the room's start was reached.
     paginating: bool,
     at_start: bool,
