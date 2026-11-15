@@ -912,12 +912,9 @@ impl Maser {
                         let b = ui.put(
                             Rect::from_center_size(
                                 pos2(inner.center().x, inner.max.y + SPACE_7X),
-                                Vec2::new(180.0, SPACE_8X),
+                                Vec2::new(200.0, SPACE_9X),
                             ),
-                            egui::Button::new(
-                                RichText::new(tr("Share this location")).color(Color32::WHITE),
-                            )
-                            .fill(c(ACCENT)),
+                            action(tr("Share this location"), Act::Primary),
                         );
                         if b.clicked()
                             && let Some(id) = self.selected.clone()

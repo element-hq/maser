@@ -243,18 +243,13 @@ impl Maser {
                             });
                             ui.add_space(SPACE_2X);
                             ui.horizontal(|ui| {
-                                if ui
-                                    .add(
-                                        egui::Button::new(
-                                            RichText::new(tr("Accept")).color(Color32::WHITE),
-                                        )
-                                        .fill(c(ACCENT)),
-                                    )
-                                    .clicked()
-                                {
+                                if ui.add(action(tr("Accept"), Act::Primary).small()).clicked() {
                                     self.answer(&ring, true);
                                 }
-                                if ui.button(tr("Decline")).clicked() {
+                                if ui
+                                    .add(action(tr("Decline"), Act::Secondary).small())
+                                    .clicked()
+                                {
                                     self.answer(&ring, false);
                                 }
                             });
@@ -300,7 +295,10 @@ impl Maser {
                                 (self.call, self.call_room) = (None, None);
                             }
                         } else {
-                            if ui.button(tr("Hang up")).clicked() {
+                            if ui
+                                .add(action(tr("Hang up"), Act::Destructive).small())
+                                .clicked()
+                            {
                                 self.send(Cmd::Hangup);
                                 (self.call, self.call_room) = (None, None);
                             }
@@ -1237,12 +1235,15 @@ impl Maser {
                     });
                 if let Some(mut l) = self.custom_level {
                     ui.allocate_ui_with_layout(
-                        Vec2::new(140.0, SPACE_6X),
+                        Vec2::new(200.0, SPACE_8X),
                         Layout::left_to_right(Align::Center),
                         |ui| {
                             ui.add(egui::DragValue::new(&mut l).range(-1000..=p.mine.min(1000)));
                             self.custom_level = Some(l);
-                            if ui.button(tr("Set level")).clicked() {
+                            if ui
+                                .add(action(tr("Set level"), Act::Secondary).small())
+                                .clicked()
+                            {
                                 self.dialog_err = None;
                                 if let Some(x) = &mut self.power {
                                     x.level = l;
@@ -1429,9 +1430,10 @@ impl Maser {
             }
         }
         ui.add_space(SPACE_3X);
+        ui.spacing_mut().item_spacing.y = SPACE_2X;
         if self.acting.as_ref() != Some(&user)
             && ui
-                .button(tr("Message"))
+                .add(action(tr("Message"), Act::Secondary))
                 .on_hover_text(tr("Open a chat with them"))
                 .clicked()
         {
@@ -1439,11 +1441,11 @@ impl Maser {
             self.send(Cmd::Rooms(RoomCmd::StartDm(vec![user.clone()])));
         }
         if let Some(p) = &power {
-            let danger = |t: &str| RichText::new(t).color(c(CRITICAL));
-            if p.kick && ui.button(danger(tr("Remove from room"))).clicked() {
+            let danger = |t: &str| action(t, Act::DestructiveSecondary);
+            if p.kick && ui.add(danger(tr("Remove from room"))).clicked() {
                 self.moderate = Some((false, user.clone(), String::new()));
             }
-            if p.ban && ui.button(danger(tr("Ban from room"))).clicked() {
+            if p.ban && ui.add(danger(tr("Ban from room"))).clicked() {
                 self.moderate = Some((true, user.clone(), String::new()));
             }
         }

@@ -574,7 +574,8 @@ impl Maser {
                             );
                             ui.label(RichText::new(":").color(c(TEXT_SECONDARY)));
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                if ui.small_button(tr("Remove")).clicked() {
+                                let remove = action(tr("Remove"), Act::DestructiveSecondary);
+                                if ui.add(remove.small()).clicked() {
                                     gone = Some(n);
                                 }
                             });
@@ -589,7 +590,7 @@ impl Maser {
             }
             ui.add_space(SPACE_2X);
             ui.horizontal(|ui| {
-                if ui.button(tr("Add images…")).clicked()
+                if ui.add(action(tr("Add images…"), Act::Secondary)).clicked()
                     && let Some(paths) = rfd::FileDialog::new()
                         .add_filter(tr("Images"), &["png", "jpg", "jpeg", "gif", "webp"])
                         .pick_files()

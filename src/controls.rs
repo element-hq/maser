@@ -202,24 +202,35 @@ pub(crate) enum Act {
     Primary,
     Secondary,
     Destructive,
+    /// Cannot be undone, but is not what its place is for: red on the canvas, not filled.
+    DestructiveSecondary,
 }
 
 /// A Compound button (Button.module.css at its `md` size: a 36 px pill, semibold):
 /// `ui.add(action("Save", Act::Primary))`. Buttons inline in panels and menus are plain
 /// `ui.button`s, which the style keeps smaller.
-pub(crate) struct Action(String, Act);
+pub(crate) struct Action(String, Act, bool);
 
 pub(crate) fn action(text: impl Into<String>, kind: Act) -> Action {
-    Action(text.into(), kind)
+    Action(text.into(), kind, false)
+}
+
+impl Action {
+    /// At Compound's `sm` size (32 px), for a button in a row of other things.
+    pub(crate) fn small(mut self) -> Self {
+        self.2 = true;
+        self
+    }
 }
 
 impl egui::Widget for Action {
     fn ui(self, ui: &mut Ui) -> egui::Response {
-        let Action(text, kind) = self;
+        let Action(text, kind, small) = self;
         let on = ui.is_enabled();
         let ink = match (on, kind) {
             (false, _) => TEXT_DISABLED,
             (_, Act::Secondary) => TEXT_PRIMARY,
+            (_, Act::DestructiveSecondary) => TEXT_CRITICAL_PRIMARY,
             _ => TEXT_ON_SOLID_PRIMARY,
         };
         let galley = egui::WidgetText::from(bold(&text).size(FONT_SIZE_BODY_MD).color(c(ink)))
@@ -229,12 +240,21 @@ impl egui::Widget for Action {
                 f32::INFINITY,
                 egui::TextStyle::Button,
             );
-        let size = Vec2::new(galley.size().x + 2.0 * SPACE_5X, SPACE_9X);
+        let size = match small {
+            true => Vec2::new(galley.size().x + 2.0 * SPACE_4X, SPACE_8X),
+            false => Vec2::new(galley.size().x + 2.0 * SPACE_5X, SPACE_9X),
+        };
         let (rect, r) = ui.allocate_exact_size(size, Sense::click());
         r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, on, &text));
         let (over, down) = (r.hovered(), r.is_pointer_button_down_on());
         let (fill, edge) = match (kind, on) {
-            (Act::Secondary, false) => (BG_SUBTLE_SECONDARY, Some(BORDER_INTERACTIVE_SECONDARY)),
+            (Act::Secondary | Act::DestructiveSecondary, false) => {
+                (BG_SUBTLE_SECONDARY, Some(BORDER_INTERACTIVE_SECONDARY))
+            }
+            (Act::DestructiveSecondary, _) if over || down => {
+                (BG_CRITICAL_SUBTLE_HOVERED, Some(BORDER_CRITICAL_HOVERED))
+            }
+            (Act::DestructiveSecondary, _) => (BG_CANVAS_DEFAULT, Some(BORDER_CRITICAL_SUBTLE)),
             (Act::Secondary, _) if down => (BG_SUBTLE_PRIMARY, Some(BORDER_INTERACTIVE_HOVERED)),
             (Act::Secondary, _) if over => (BG_SUBTLE_SECONDARY, Some(BORDER_INTERACTIVE_HOVERED)),
             (Act::Secondary, _) => (BG_CANVAS_DEFAULT, Some(BORDER_INTERACTIVE_SECONDARY)),

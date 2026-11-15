@@ -699,6 +699,7 @@ impl Maser {
             }
             egui::Popup::menu(&resp)
                 .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                .style(menu_style)
                 .show(|ui| self.account_menu(ui, &a, on));
             ui.add_space(gap);
         }
@@ -743,44 +744,50 @@ impl Maser {
     /// or adding another.
     fn account_menu(&mut self, ui: &mut egui::Ui, a: &Account, on: bool) {
         ui.set_min_width(240.0);
-        ui.horizontal(|ui| {
-            self.avatar(ui, a.avatar.as_ref(), a.user.as_str(), &a.name, 40.0);
-            ui.vertical(|ui| {
-                ui.add(Label::new(bold(&a.name)).selectable(false));
-                ui.add(Label::new(
-                    RichText::new(a.user.as_str())
-                        .size(FONT_SIZE_BODY_SM)
-                        .color(c(TEXT_SECONDARY)),
-                ));
+        // (What is not a row of the menu: in from its edges, as the rows' text is.)
+        let inset = egui::Margin::symmetric(SPACE_4X as i8, SPACE_1X as i8);
+        egui::Frame::new().inner_margin(inset).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                self.avatar(ui, a.avatar.as_ref(), a.user.as_str(), &a.name, 40.0);
+                ui.vertical(|ui| {
+                    ui.add(Label::new(bold(&a.name)).selectable(false));
+                    ui.add(Label::new(
+                        RichText::new(a.user.as_str())
+                            .size(FONT_SIZE_BODY_SM)
+                            .color(c(TEXT_SECONDARY)),
+                    ));
+                });
             });
-        });
-        ui.add_space(SPACE_1X);
-        let mut show = on;
-        if ui
-            .add_enabled(
-                !self.only_on(&a.user),
-                egui::Checkbox::new(&mut show, tr("Show this account's rooms")),
-            )
-            .changed()
-        {
-            self.set_account(&a.user, None, Some(show));
-        }
-        let mine = self.account_colour(&a.user);
-        ui.horizontal(|ui| {
-            for s in SWATCHES {
-                let (r, resp) = ui.allocate_exact_size(Vec2::splat(SPACE_5X), Sense::click());
-                ui.painter().circle_filled(r.center(), 7.0, rgb(s));
-                if rgb(s) == mine {
-                    ui.painter()
-                        .circle_stroke(r.center(), 9.5, Stroke::new(1.5, c(TEXT_PRIMARY)));
-                }
-                if resp
-                    .on_hover_cursor(egui::CursorIcon::PointingHand)
-                    .clicked()
-                {
-                    self.set_account(&a.user, Some(s), None);
-                }
+            ui.add_space(SPACE_1X);
+            let mut show = on;
+            let only = self.only_on(&a.user);
+            let shown = ui.add_enabled_ui(!only, |ui| {
+                checkbox(ui, &mut show, tr("Show this account's rooms"))
+            });
+            if shown.inner.changed() || show != on {
+                self.set_account(&a.user, None, Some(show));
             }
+            ui.add_space(SPACE_1X);
+            let mine = self.account_colour(&a.user);
+            ui.horizontal(|ui| {
+                for s in SWATCHES {
+                    let (r, resp) = ui.allocate_exact_size(Vec2::splat(SPACE_5X), Sense::click());
+                    ui.painter().circle_filled(r.center(), 7.0, rgb(s));
+                    if rgb(s) == mine {
+                        ui.painter().circle_stroke(
+                            r.center(),
+                            9.5,
+                            Stroke::new(1.5, c(TEXT_PRIMARY)),
+                        );
+                    }
+                    if resp
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                        .clicked()
+                    {
+                        self.set_account(&a.user, Some(s), None);
+                    }
+                }
+            });
         });
         ui.separator();
         if a.oidc && ui.button(tr("Manage account")).clicked() {
@@ -853,6 +860,7 @@ impl Maser {
             }
             egui::Popup::menu(&title)
                 .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                .style(menu_style)
                 .show(|ui| self.space_menu(ui));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let plus = self
