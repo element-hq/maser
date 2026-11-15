@@ -68,8 +68,21 @@ impl Maser {
             return;
         };
         let input = egui::Id::unique(("edit input", self.in_thread));
+        // It is the composer's input, rich or plain as that is: with a document of its own, which
+        // is the composer's for as long as this takes (as its text is the draft, where the
+        // composer's ways work on that).
+        let mut own = self.rich.edit.take().filter(|_| !focus).unwrap_or_default();
+        std::mem::swap(&mut self.rich, &mut *own);
+        self.edit_swap(&mut text, &mut pills);
+        self.rich_adopt();
+        self.link_modal(ui.ctx(), input);
+        self.edit_swap(&mut text, &mut pills);
+        let rich = self.rich_on();
         // (First: with its list up, the arrows, Enter and Esc are the list's.)
         let m = self.mention_keys(ui, input, &mut text, &mut pills, true);
+        if rich {
+            self.rich_keys(ui, input, m.focused, &mut text);
+        }
         let (first, last): (bool, bool) =
             ui.ctx().data(|d| d.get_temp(input)).unwrap_or((true, true));
         let none = egui::Modifiers::NONE;
@@ -97,16 +110,46 @@ impl Maser {
             ..Default::default()
         };
         let width = ui.available_width();
+        // (Rich text's formats are over it, in its box.)
+        let top = ui.cursor().top();
+        if rich {
+            self.rich_bar(ui, SPACE_1X);
+        }
+        let doc = rich.then(|| self.rich.doc());
+        let mut layout = doc
+            .as_ref()
+            .map(|d| crate::rich::layouter(d, pills.clone(), fmt.color));
+        let layout = layout.as_mut().map(|l| l as crate::rich::Layouter);
         // (A text field is at least as tall as a control: not this one, which is as tall as its
         // lines, as the message was.)
         let control = std::mem::take(&mut ui.spacing_mut().interact_size.y);
-        let out = self.mention_field(ui, input, &mut text, &mut pills, &m, fmt, true, None, |t| {
-            t.frame(egui::Frame::NONE)
-                .margin(egui::Margin::ZERO)
-                .desired_width(width)
-        });
+        let out = self.mention_field(
+            ui,
+            input,
+            &mut text,
+            &mut pills,
+            &m,
+            fmt,
+            true,
+            layout,
+            |t| {
+                t.frame(egui::Frame::NONE)
+                    .margin(egui::Margin::ZERO)
+                    .desired_width(width)
+            },
+        );
         ui.spacing_mut().interact_size.y = control;
-        let around = out.response.rect.expand2(Vec2::new(SPACE_2X, 3.0));
+        match &doc {
+            Some(doc) => crate::rich::marks(ui, doc, &out),
+            None => {
+                self.edit_swap(&mut text, &mut pills);
+                self.format_bar(ui, input, &out);
+                self.edit_swap(&mut text, &mut pills);
+            }
+        }
+        let mut around = out.response.rect;
+        around.min.y = around.min.y.min(top);
+        let around = around.expand2(Vec2::new(SPACE_2X, 3.0));
         ui.painter().set(
             bg,
             egui::Shape::Vec(vec![
@@ -148,11 +191,13 @@ impl Maser {
                 && !text.trim().is_empty()
                 && let Some(room) = self.selected.clone()
             {
-                self.send(Cmd::Edit(
-                    room,
-                    id,
-                    emote_expand(&pill_expand(&text, &pills), &self.emotes),
-                ));
+                self.edit_swap(&mut text, &mut pills);
+                let body = match rich {
+                    true => self.rich_body(),
+                    false => pill_expand(&self.draft, &self.draft_pills),
+                };
+                self.edit_swap(&mut text, &mut pills);
+                self.send(Cmd::Edit(room, id, emote_expand(&body, &self.emotes)));
             }
             self.edit = None;
             self.focus_composer = true;
@@ -164,6 +209,14 @@ impl Maser {
                 .data_mut(|d| d.insert_temp(egui::Id::unique("edit step"), step));
             ui.ctx().request_repaint();
         }
+        std::mem::swap(&mut self.rich, &mut *own);
+        self.rich.edit = Some(own);
+    }
+
+    /// The draft and its pills for an edit's text and its, and back.
+    fn edit_swap(&mut self, text: &mut String, pills: &mut Vec<(String, String)>) {
+        std::mem::swap(&mut self.draft, text);
+        std::mem::swap(&mut self.draft_pills, pills);
     }
 
     /// The edit goes to the message before or after, where an arrow key asked last frame.
@@ -450,6 +503,8 @@ impl Maser {
                     && cursor == Some(at + put.len())
             });
         // (Tab is the input's while either is on offer, not the key that moves focus on.)
+        // (Not offered in a rich list, where Tab moves the item in.)
+        let offer = offer && !(self.rich_on() && self.rich.listed());
         let tabbing = focused && (!cands.is_empty() || cycle.is_some() || offer);
         let (back, tab) = if tabbing {
             ui.input_mut(|i| {
@@ -681,7 +736,8 @@ impl Maser {
         let keys = egui::EventFilter {
             horizontal_arrows: true,
             vertical_arrows: true,
-            tab: m.tabbing,
+            // (And Tab in a rich list, which moves its item in.)
+            tab: m.tabbing || (self.rich_on() && self.rich.listed()),
             escape: esc || !m.cands.is_empty(),
         };
         // (The rich composer lays its text out itself, leaving the same room for pills.)
@@ -898,8 +954,16 @@ impl Maser {
     }
 
     pub(crate) fn composer(&mut self, ui: &mut egui::Ui) {
-        self.rich_adopt();
-        self.link_modal(ui.ctx());
+        // (The frame it changes in is laid out again unseen: its bar comes or goes, and the panel
+        // is for a frame the height it was.)
+        if self.rich_adopt() {
+            ui.ctx()
+                .request_discard("the composer changed between rich and plain");
+        }
+        self.link_modal(
+            ui.ctx(),
+            egui::Id::unique(("composer input", self.in_thread)),
+        );
         let (indent, gap) = columns(self.in_thread);
         // The input's box starts its own margin left of the body column (where the gap allows), so
         // what is typed, in the timeline's font, starts where the timeline's text does.
