@@ -314,6 +314,7 @@
   "Remove {user}?": "{user} entfernen?",
   "Restore failed: {e}": "Wiederherstellung fehlgeschlagen: {e}",
   "Decrypted:\n\n{0}\n\nAs sent (encrypted):\n\n": "Entschlüsselt:\n\n{0}\n\nWie gesendet (verschlüsselt):\n\n",
+  "Latest edit:\n\n{0}\n\nOriginal:\n\n": "Letzte Bearbeitung:\n\n{0}\n\nOriginal:\n\n",
   "Could not load it: {e}": "Laden fehlgeschlagen: {e}",
   "Could not load the event: {e}": "Das Ereignis konnte nicht geladen werden: {e}",
   "Recovery failed: {e}": "Wiederherstellung fehlgeschlagen: {e}",
