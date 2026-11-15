@@ -1,16 +1,13 @@
-//! A spike: the composer as a rich text editor, on Element's (matrix-rich-text-editor's Rust
-//! model, which holds the document and does the editing; this draws it and feeds it).
+//! The composer as a rich text editor, on Element's (matrix-rich-text-editor's Rust model,
+//! which holds the document and does the editing; this draws it and feeds it).
 //!
-//! egui's text field still does the typing, selection, clipboard and IME, over the model's plain
-//! text: each frame what it changed is found (as one replaced stretch) and given to the model,
-//! and the field is drawn in the styles and blocks of the model's HTML. What the model has a
-//! mind of its own about (Enter, Backspace, Delete, undo) goes to it and not to the field, whose
-//! cursor is then put where the model's is.
-//!
-//! ponytail: a wrapped line of a list or quote is not indented under its first (egui indents a
-//! section, not a paragraph), and the caret of an empty item is left of its marker; mentions and
-//! emoji completion are the plain composer's and are not here. A text layout of our own would end the first, the model's
-//! mention API the second.
+//! The composer's draft is still a string that egui's text field edits (so typing, selection,
+//! the clipboard, IME, mentions, pills and the emoji picker are the plain composer's own): in
+//! rich mode it is the model's plain text. Each frame what has been done to it is found (as one
+//! replaced stretch) and given to the model, and the field is drawn in the styles and blocks of
+//! the model's HTML. What the model has a mind of its own about (Enter in a list, Backspace,
+//! Delete, undo) goes to it and not to the field, whose text and cursor are then the model's.
+//! So: whatever changes the model sets `Maser::draft` to its text.
 
 use super::*;
 use egui::text::{CCursor, CCursorRange};
@@ -30,7 +27,7 @@ struct Style {
 /// What a line of the text is in: how deep in lists, its bullet or number (on an item's first
 /// line), and whether it is quoted.
 #[derive(Clone, PartialEq, Default)]
-struct Block {
+pub(crate) struct Block {
     depth: usize,
     marker: Option<String>,
     quote: bool,
@@ -45,9 +42,16 @@ impl Block {
 
 /// The model's document as the field has it: its text, each character with its style, and the
 /// block each line is in.
-struct Doc {
+pub(crate) struct Doc {
     chars: Vec<(char, Style)>,
     lines: Vec<Block>,
+}
+
+impl Doc {
+    /// Whether there is nothing but paragraphs in it.
+    pub(crate) fn plain(&self) -> bool {
+        self.lines.iter().all(|l| *l == Block::default())
+    }
 }
 
 /// The model's HTML as a `Doc`, whose text is what the model's indices count: a line break
@@ -207,9 +211,15 @@ fn chars_at(text: &[char], units: usize) -> usize {
         .count()
 }
 
-fn job(doc: &Doc, wrap: f32, colour: Color32) -> LayoutJob {
-    let mut job = LayoutJob::default();
-    job.wrap.max_width = wrap;
+/// The field's text laid out: each line by itself, as wide as its block leaves it and set in
+/// by that much (so one that wraps stays under its start), with room for its pills.
+fn laid(
+    ui: &egui::Ui,
+    doc: &Doc,
+    pills: &[(String, String)],
+    wrap: f32,
+    colour: Color32,
+) -> Arc<egui::Galley> {
     let format = |style: Style| {
         let line = Stroke::new(1.0, colour);
         let mut f = TextFormat {
@@ -237,22 +247,146 @@ fn job(doc: &Doc, wrap: f32, colour: Color32) -> LayoutJob {
         }
         f
     };
-    let mut lines = doc.chars.split(|c| c.0 == '\n').enumerate().peekable();
-    while let Some((n, line)) = lines.next() {
-        let mut lead = doc.lines.get(n).map_or(0.0, Block::lead);
+    let plain = format(Style::default());
+    let (mut parts, mut leads) = (vec![], vec![]);
+    for (n, line) in doc.chars.split(|c| c.0 == '\n').enumerate() {
+        let lead = doc.lines.get(n).map_or(0.0, Block::lead);
+        let mut job = LayoutJob::default();
+        job.wrap.max_width = (wrap - lead).max(SPACE_16X);
+        // Which pill (counted from 1) each character is of, and whether that is a custom emoji.
+        let words: String = line.iter().map(|c| c.0).collect();
+        let (mut pill, mut count) = (vec![(0, false); line.len()], 0);
+        for (label, url) in pills {
+            for (at, _) in words.match_indices(label.as_str()) {
+                count += 1;
+                let from = words[..at].chars().count();
+                pill[from..from + label.chars().count()].fill((count, url.starts_with("mxc://")));
+            }
+        }
         if line.is_empty() {
-            job.append("", lead, format(Style::default()));
+            job.append("", 0.0, plain.clone());
         }
-        for run in line.chunk_by(|a, b| a.1 == b.1) {
-            let text: String = run.iter().map(|c| c.0).collect();
-            job.append(&text, lead, format(run[0].1));
-            lead = 0.0;
+        let chars: Vec<_> = line
+            .iter()
+            .zip(&pill)
+            .map(|(c, p)| (c.0, c.1, *p))
+            .collect();
+        let mut last = (0, false);
+        // (A pill has room before it for its avatar and after it for its rounded end; a custom
+        // emoji is its image, over its shortcode too small to see: as composer.rs has them.)
+        let tail = |job: &mut LayoutJob, last: (usize, bool)| {
+            if last.0 != 0 && !last.1 {
+                job.append("", PILL_TAIL, plain.clone());
+            }
+        };
+        for run in chars.chunk_by(|a, b| (a.1, a.2) == (b.1, b.2)) {
+            let (_, style, (id, emote)) = run[0];
+            let mut f = format(style);
+            if id != last.0 {
+                tail(&mut job, last);
+            }
+            if id != 0 && id != last.0 {
+                job.append("", if emote { EMOTE } else { PILL_LEAD }, plain.clone());
+            }
+            if id != 0 && emote {
+                f.font_id = FontId::proportional(HIDDEN);
+                (f.color, f.background) = (Color32::TRANSPARENT, Color32::TRANSPARENT);
+            }
+            job.append(&run.iter().map(|c| c.0).collect::<String>(), 0.0, f);
+            last = (id, emote);
         }
-        if lines.peek().is_some() {
-            job.append("\n", 0.0, format(Style::default()));
+        tail(&mut job, last);
+        leads.push(lead);
+        parts.push(ui.fonts_mut(|f| f.layout_job(job)));
+    }
+    // (The whole is its lines one under the other, each then moved in.)
+    let mut whole = LayoutJob::default();
+    whole.wrap.max_width = wrap;
+    let text: String = doc.chars.iter().map(|c| c.0).collect();
+    whole.append(&text, 0.0, plain);
+    let mut galley = egui::Galley::concat(Arc::new(whole), &parts, ui.ctx().pixels_per_point());
+    let (mut row, mut max) = (0, egui::Pos2::ZERO);
+    galley.mesh_bounds = Rect::NOTHING;
+    for (part, lead) in parts.iter().zip(leads) {
+        for placed in &mut galley.rows[row..row + part.rows.len()] {
+            placed.pos.x += lead;
+            max = max.max(placed.pos + placed.size);
+            let bounds = placed.visuals.mesh_bounds.translate(placed.pos.to_vec2());
+            galley.mesh_bounds |= bounds;
+        }
+        row += part.rows.len();
+    }
+    galley.rect = Rect::from_min_max(egui::Pos2::ZERO, max);
+    Arc::new(galley)
+}
+
+/// What lays a text field out, as `TextEdit::layouter` takes it.
+pub(crate) type Layouter<'a> =
+    &'a mut dyn FnMut(&egui::Ui, &dyn egui::TextBuffer, f32) -> Arc<egui::Galley>;
+
+/// The rich composer's layouter, over the document as it was when the frame began.
+pub(crate) fn layouter<'a>(
+    doc: &'a Doc,
+    pills: Vec<(String, String)>,
+    colour: Color32,
+) -> impl FnMut(&egui::Ui, &dyn egui::TextBuffer, f32) -> Arc<egui::Galley> + 'a {
+    let before: String = doc.chars.iter().map(|c| c.0).collect();
+    move |ui, now, wrap| match now.as_str() == before {
+        true => laid(ui, doc, &pills, wrap, colour),
+        false => laid(ui, &patched(doc, now.as_str()), &pills, wrap, colour),
+    }
+}
+
+/// Bullets, numbers and the line beside a quote: beside the lines of the input they are of.
+pub(crate) fn marks(ui: &egui::Ui, doc: &Doc, out: &egui::text_edit::TextEditOutput) {
+    let (galley, origin) = (&out.galley, out.galley_pos.to_vec2());
+    let painter = ui.painter().with_clip_rect(out.text_clip_rect);
+    let starts = galley.text().chars().enumerate().filter(|c| c.1 == '\n');
+    let starts: Vec<usize> = [0].into_iter().chain(starts.map(|c| c.0 + 1)).collect();
+    let row = |n: usize| {
+        starts
+            .get(n)
+            .map(|s| galley.pos_from_cursor(CCursor::new(*s)))
+    };
+    for (n, block) in doc.lines.iter().enumerate() {
+        let Some(at) = row(n) else { break };
+        if let Some(marker) = &block.marker {
+            painter.text(
+                pos2(block.lead() - SPACE_2X, at.center().y) + origin,
+                egui::Align2::RIGHT_CENTER,
+                marker,
+                FontId::proportional(crate::timeline::BODY),
+                c(TEXT_SECONDARY),
+            );
+        }
+        if block.quote {
+            let bottom = row(n + 1).map_or(galley.size().y, |next| next.top());
+            let bar = Rect::from_min_max(pos2(0.0, at.top()), pos2(2.0, bottom));
+            painter.rect_filled(bar.translate(origin), 1.0, c(TEXT_SECONDARY));
         }
     }
-    job
+}
+
+/// The model's Markdown, with a blank line after a list that something else follows (without
+/// one, what follows is read back as more of the list's last item).
+fn fixed_markdown(markdown: &str) -> String {
+    let (mut out, mut listed) = (String::new(), false);
+    for line in markdown.split('\n') {
+        let text = line.trim_start();
+        let numbered = text
+            .split_once(". ")
+            .is_some_and(|(n, _)| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()));
+        let item = text.starts_with("* ") || text.starts_with("- ") || numbered;
+        let inside = line.starts_with(' ') && !text.is_empty();
+        if listed && !item && !inside && !text.is_empty() {
+            out.push('\n');
+        }
+        listed = item || (listed && inside);
+        out += line;
+        out.push('\n');
+    }
+    out.pop();
+    out
 }
 
 /// The formats: the toolbar's icon and hint for each, and the key that (with Cmd) toggles it.
@@ -286,7 +420,7 @@ const BAR: [(&str, &str); 6] = [
     ("link", "Link"),
 ];
 
-/// `text` with the Markdown for `what` (one of `BAR`'s) put around its characters `a..b`, or
+/// `text` with the Markdown for `what` (one of `BAR`'s, but a link) put around its characters `a..b`, or
 /// taken off if it is there: the text, and where those characters now are.
 fn marked_up(text: &str, a: usize, b: usize, what: &str) -> (String, usize, usize) {
     let chars: Vec<char> = text.chars().collect();
@@ -299,14 +433,6 @@ fn marked_up(text: &str, a: usize, b: usize, what: &str) -> (String, usize, usiz
         "bold" => "**",
         "italic" => "_",
         "strikethrough" => "~~",
-        // (The cursor is left where the address goes.)
-        "link" => {
-            return (
-                format!("{}[{}](){}", s(head), s(sel), s(tail)),
-                b + 3,
-                b + 3,
-            );
-        }
         // Every line the selection touches.
         "quote" => {
             let from = head.iter().rposition(|c| *c == '\n').map_or(0, |n| n + 1);
@@ -388,21 +514,54 @@ fn place(ctx: &egui::Context, input: egui::Id, from: usize, to: usize) {
     state.store(ctx, input);
 }
 
-/// The rich composer's document, and the link being asked for (its address, its text, whether
-/// the text is asked for too, and whether it is one there already).
+/// A link being asked for: its address, its text, whether the text is asked for too, whether it
+/// is one there already, and (for the plain composer) the characters of the draft it is to be.
+#[derive(Default)]
+struct Link {
+    url: String,
+    text: String,
+    with_text: bool,
+    editing: bool,
+    at: Option<(usize, usize)>,
+}
+
+/// The rich composer's document.
 #[derive(Default)]
 pub(crate) struct Rich {
     model: ComposerModel<Utf16String>,
-    link: Option<(String, String, bool, bool)>,
+    link: Option<Link>,
     /// For how many more frames the input is to be given the keyboard back: the dialog that
     /// had it keeps it from what is under it until a frame or two after it has gone.
     refocus: u8,
+    /// A toolbar button pressed, for when the keys are seen to.
+    act: Option<A>,
+    /// The model was changed from outside the input: the input's cursor is to be the model's.
+    moved: bool,
+    /// What was being written in other rooms (as HTML: a plain draft is kept by the app).
+    stash: HashMap<OwnedRoomId, String>,
 }
 
 impl Rich {
-    fn doc(&self) -> Doc {
+    pub(crate) fn doc(&self) -> Doc {
         let html = self.model.get_content_as_html().to_string();
         doc(&html, self.model.state.dom.text_len())
+    }
+
+    /// The model's text, as the draft has it.
+    fn text(&self) -> String {
+        self.doc().chars.iter().map(|c| c.0).collect()
+    }
+
+    /// The draft is now `draft` (the cursor ending at `cursor`, if that is known): the same in
+    /// the model. Whether the model made something else of it (Enter out of a list, say).
+    fn reconcile(&mut self, draft: &str, cursor: Option<usize>) -> bool {
+        let (old, new): (Vec<char>, Vec<char>) =
+            (self.text().chars().collect(), draft.chars().collect());
+        if old == new {
+            return false;
+        }
+        self.edit(&old, &new, cursor.unwrap_or(0));
+        self.text() != draft
     }
 
     /// The field's text went from `old` to `new`, the cursor ending at `cursor`: the same in the
@@ -443,10 +602,16 @@ impl Rich {
             A::Undo => self.model.undo(),
             A::Redo => self.model.redo(),
             A::Link => {
+                let link = |url: String, with_text, editing| Link {
+                    url,
+                    with_text,
+                    editing,
+                    ..Default::default()
+                };
                 self.link = match self.model.get_link_action() {
-                    LinkAction::Edit(url) => Some((url.to_string(), String::new(), false, true)),
-                    LinkAction::Create => Some(Default::default()),
-                    LinkAction::CreateWithText => Some((String::new(), String::new(), true, false)),
+                    LinkAction::Edit(url) => Some(link(url.to_string(), false, true)),
+                    LinkAction::Create => Some(link(String::new(), false, false)),
+                    LinkAction::CreateWithText => Some(link(String::new(), true, false)),
                     LinkAction::Disabled => None,
                 };
                 return;
@@ -456,49 +621,164 @@ impl Rich {
 
     /// Put the field's cursor where the model's is.
     fn place(&self, ctx: &egui::Context, input: egui::Id) {
-        let text: Vec<char> = self.doc().chars.iter().map(|c| c.0).collect();
+        let text: Vec<char> = self.text().chars().collect();
         let (from, to) = self.model.get_selection();
         let at = |l: wysiwyg::Location| chars_at(&text, usize::from(l));
         place(ctx, input, at(from), at(to));
     }
+
+    /// A document of this Markdown (or HTML), the cursor at its end.
+    fn load(&mut self, source: &str, html: bool) {
+        self.model = ComposerModel::new();
+        let _ = match html {
+            true => self.model.set_content_from_html(&source.into()),
+            false => self.model.set_content_from_markdown(&source.into()),
+        };
+        let end = self.model.state.dom.text_len();
+        self.model.select(end.into(), end.into());
+        self.moved = true;
+    }
+
+    fn markdown(&self) -> String {
+        fixed_markdown(&self.model.get_content_as_markdown().to_string())
+    }
 }
 
 impl Maser {
+    /// Whether the composer being shown is the rich one (the room's, with the setting on: a
+    /// thread's is plain).
+    pub(crate) fn rich_on(&self) -> bool {
+        self.layout.rich && !self.in_thread
+    }
+
     /// Between the plain (Markdown) composer and the rich one, taking what is being written
-    /// along: the one's Markdown is the other's document.
-    // ponytail: pills in the plain draft become their labels, and the model's Markdown is not
-    // always what it parses back the same (a paragraph straight after a list joins it).
+    /// along: the one's Markdown is the other's document. (Pills are their labels in both.)
     pub(crate) fn toggle_rich(&mut self) {
         if self.layout.rich {
-            self.draft = self.rich.model.get_content_as_markdown().to_string();
-            self.rich = Rich::default();
+            self.rich.reconcile(&self.draft.clone(), None);
+            self.draft = self.rich.markdown();
+            self.rich.model = ComposerModel::new();
         } else {
-            let draft = std::mem::take(&mut self.draft);
-            self.draft_pills.clear();
-            let _ = self
-                .rich
-                .model
-                .set_content_from_markdown(&draft.as_str().into());
-            let end = self.rich.model.get_content_as_plain_text().len();
-            self.rich.model.select(end.into(), end.into());
+            self.rich.load(&self.draft.clone(), false);
+            self.draft = self.rich.text();
         }
         self.layout.rich = !self.layout.rich;
         self.focus_composer = true;
     }
 
-    /// The composer's row as a rich text editor, where that is what is wanted (false where not):
-    /// a bar of formats over the input. `left` is where the timeline's message bodies start.
-    pub(crate) fn rich_row(&mut self, ui: &mut egui::Ui, left: f32) -> bool {
+    /// Leaving a room: what was being written in it is kept as it is formatted.
+    pub(crate) fn rich_leave(&mut self) {
         if !self.layout.rich {
-            return false;
+            return;
         }
-        let input = egui::Id::unique("rich input");
-        let focused = ui.memory(|m| m.has_focus(input));
+        self.rich.reconcile(&self.draft.clone(), None);
+        if let Some(old) = self.selected.clone()
+            && !self.draft.trim().is_empty()
+        {
+            let html = self.rich.model.get_content_as_html().to_string();
+            self.rich.stash.insert(old, html);
+        }
+        self.rich.model = ComposerModel::new();
+    }
+
+    /// Arriving in one, its draft (if any) taken up by the app: as it was formatted, in whichever
+    /// composer is now in use.
+    pub(crate) fn rich_arrive(&mut self, id: &OwnedRoomId) {
+        let html = self.rich.stash.remove(id);
+        if !self.layout.rich && html.is_none() {
+            return;
+        }
+        let mut rich = Rich::default();
+        match &html {
+            Some(html) => rich.load(html, true),
+            None => rich.load(&self.draft, false),
+        }
+        if self.layout.rich {
+            (self.rich.model, self.rich.moved) = (rich.model, true);
+            self.draft = self.rich.text();
+        } else {
+            self.draft = rich.markdown();
+        }
+    }
+
+    /// The rich composer's message, taken from it: its plain body (Markdown), a NUL, and its
+    /// HTML, which backend.rs's `text_content` parts. Pills are links in both.
+    pub(crate) fn rich_body(&mut self) -> String {
+        self.rich.reconcile(&self.draft.clone(), None);
+        let model = std::mem::take(&mut self.rich.model);
+        let plain = fixed_markdown(&model.get_content_as_message_markdown().to_string());
+        let mut html = model.get_content_as_message_html().to_string();
+        let esc = |s: &str| {
+            s.replace('&', "&amp;")
+                .replace('<', "&lt;")
+                .replace('>', "&gt;")
+        };
+        for (label, url) in self
+            .draft_pills
+            .iter()
+            .filter(|p| !p.1.starts_with("mxc://"))
+        {
+            let name = esc(label.trim_matches(PILL_MARK));
+            let link = format!("<a href=\"{}\">{name}</a>", esc(url));
+            html = html.replace(&esc(label), &link);
+        }
+        let plain = pill_expand(&plain, &self.draft_pills);
+        format!("{plain}\0{}", html.replace(PILL_MARK, ""))
+    }
+
+    /// The bar of formats over the rich composer's row. `left` is where the timeline's message
+    /// bodies start.
+    pub(crate) fn rich_bar(&mut self, ui: &mut egui::Ui, left: f32) {
         let states = self.rich.model.action_states().clone();
         let on = |a: &A| states.get(a) == Some(&ActionState::Reversed);
-        let listed = on(&A::OrderedList) || on(&A::UnorderedList);
-        // What the model is to do: a format's key or button, and the keys that are its own.
-        let (mut act, mut keys, mut send) = (None, vec![], false);
+        ui.horizontal(|ui| {
+            // (The icons, which are inset in their buttons, start where the text does.)
+            ui.add_space(left - ui.spacing().item_spacing.x + SPACE_1X);
+            ui.spacing_mut().item_spacing.x = SPACE_1X;
+            for (icon, hint, format, _) in &FORMATS {
+                // (Depth is a list's.)
+                let listed = on(&A::OrderedList) || on(&A::UnorderedList);
+                if matches!(format, A::Indent | A::Unindent) && !listed {
+                    continue;
+                }
+                let icon = self.icon(ui.ctx(), icon);
+                let able = states.get(format) != Some(&ActionState::Disabled);
+                let button = ui.add_enabled_ui(able, |ui| tool(ui, icon, tr(hint), on(format)));
+                if button.inner.clicked() {
+                    self.rich.act = Some(format.clone());
+                }
+            }
+        });
+    }
+
+    /// Before the rich composer's input is shown: what has been done to `draft` since it last
+    /// was (typing, a mention picked, an emoji put in) goes to the model, as do the keys that
+    /// are the model's and any toolbar button pressed; `draft` is then the model's text.
+    pub(crate) fn rich_keys(
+        &mut self,
+        ui: &egui::Ui,
+        input: egui::Id,
+        focused: bool,
+        draft: &mut String,
+    ) {
+        let state = TextEdit::load_state(ui.ctx(), input);
+        let caret = state
+            .and_then(|s| s.cursor.char_range())
+            .map(|r| (r.secondary.index.0, r.primary.index.0));
+        let mut moved = std::mem::take(&mut self.rich.moved);
+        moved |= self.rich.reconcile(draft, caret.map(|c| c.0.max(c.1)));
+        // Where the cursor (or selection) is, for the model's next edit or format. (Not where
+        // the model has just gone its own way: the cursor is then put where the model's is.)
+        if let Some((from, to)) = caret.filter(|_| !moved) {
+            let now: Vec<char> = draft.chars().collect();
+            let (from, to) = (units(&now, from), units(&now, to));
+            self.rich.model.select(from.into(), to.into());
+        }
+        let states = self.rich.model.action_states();
+        let on = |a: &A| states.get(a) == Some(&ActionState::Reversed);
+        let blocked = [A::OrderedList, A::UnorderedList, A::Quote, A::CodeBlock];
+        let blocked = blocked.iter().any(on);
+        let (mut act, mut keys) = (self.rich.act.take(), vec![]);
         if focused {
             ui.input_mut(|i| {
                 use egui::{Key, Modifiers as M};
@@ -517,45 +797,21 @@ impl Maser {
                         keys.push(key);
                     }
                 }
-                // Enter sends, but in a list, quote or code block is its next line (twice ends
-                // it); Shift-Enter is always a new line.
-                if i.consume_key(M::SHIFT, Key::Enter) {
+                // Enter in a list, quote or code block is its next line (twice ends it), and
+                // otherwise the composer's, which sends; Shift-Enter is always a new line.
+                if i.consume_key(M::SHIFT, Key::Enter)
+                    || (blocked && i.consume_key(M::NONE, Key::Enter))
+                {
                     keys.push(Key::Enter);
-                } else if i.consume_key(M::NONE, Key::Enter) {
-                    match listed || on(&A::Quote) || on(&A::CodeBlock) {
-                        true => keys.push(Key::Enter),
-                        false => send = true,
-                    }
                 }
             });
         }
-        let pad = left - ui.spacing().item_spacing.x;
-        ui.horizontal(|ui| {
-            // (The icons, which are inset in their buttons, start where the text does.)
-            ui.add_space(pad + SPACE_1X);
-            ui.spacing_mut().item_spacing.x = SPACE_1X;
-            for (icon, hint, format, _) in &FORMATS {
-                // (Depth is a list's.)
-                if matches!(format, A::Indent | A::Unindent) && !listed {
-                    continue;
-                }
-                let icon = self.icon(ui.ctx(), icon);
-                let able = states.get(format) != Some(&ActionState::Disabled);
-                let button = ui.add_enabled_ui(able, |ui| tool(ui, icon, tr(hint), on(format)));
-                if button.inner.clicked() {
-                    act = Some(format.clone());
-                }
-            }
-        });
-        // (After any of these the field's cursor is put where the model's has gone.)
-        let mut moved = !keys.is_empty() || self.rich.refocus > 0;
-        self.rich.refocus = match self.link_modal(ui.ctx()) {
-            true => 3,
-            false => self.rich.refocus.saturating_sub(1),
-        };
+        if act.is_some() || !keys.is_empty() {
+            moved = true;
+            ui.memory_mut(|m| m.request_focus(input));
+        }
         if let Some(format) = &act {
             self.rich.toggle(format);
-            moved |= self.rich.link.is_none();
         }
         for key in keys {
             let _ = match key {
@@ -565,104 +821,9 @@ impl Maser {
             };
         }
         if moved {
+            *draft = self.rich.text();
             self.rich.place(ui.ctx(), input);
-            ui.memory_mut(|m| m.request_focus(input));
         }
-        let doc = self.rich.doc();
-        let old: Vec<char> = doc.chars.iter().map(|c| c.0).collect();
-        let before: String = old.iter().collect();
-        let mut text = before.clone();
-        let colour = ui.visuals().text_color();
-        let mut layouter = |ui: &egui::Ui, now: &dyn egui::TextBuffer, wrap: f32| {
-            let job = match now.as_str() == before {
-                true => job(&doc, wrap, colour),
-                false => job(&patched(&doc, now.as_str()), wrap, colour),
-            };
-            ui.fonts_mut(|f| f.layout_job(job))
-        };
-        let mut toggle = false;
-        let out = ui
-            .horizontal(|ui| {
-                ui.add_space(pad);
-                let buttons = SPACE_7X + SPACE_8X + 3.0 * ui.spacing().item_spacing.x;
-                let out = TextEdit::multiline(&mut text)
-                    .id(input)
-                    .desired_rows(1)
-                    .desired_width(ui.available_width() - buttons)
-                    .hint_text(tr("Message…"))
-                    .frame(egui::Frame::NONE.inner_margin(FIELD))
-                    .min_size(Vec2::new(0.0, SPACE_8X))
-                    .vertical_align(Align::Center)
-                    .interactive(self.selected.is_some())
-                    .layouter(&mut layouter)
-                    .show(ui);
-                if std::mem::take(&mut self.focus_composer) {
-                    out.response.request_focus();
-                }
-                toggle = self.rich_button(ui);
-                ui.add_enabled_ui(!before.trim().is_empty(), |ui| {
-                    send |= self.icon_button(ui, "send").clicked();
-                });
-                out
-            })
-            .inner;
-        let now: Vec<char> = text.chars().collect();
-        // Bullets, numbers and the line beside a quote: beside the lines they are of.
-        let (galley, origin) = (&out.galley, out.galley_pos.to_vec2());
-        let starts = now.iter().enumerate().filter(|c| *c.1 == '\n');
-        let starts: Vec<usize> = [0].into_iter().chain(starts.map(|c| c.0 + 1)).collect();
-        let row = |n: usize| {
-            starts
-                .get(n)
-                .map(|s| galley.pos_from_cursor(CCursor::new(*s)))
-        };
-        for (n, block) in doc.lines.iter().enumerate() {
-            let Some(at) = row(n) else { break };
-            if let Some(marker) = &block.marker {
-                ui.painter().text(
-                    pos2(block.lead() - SPACE_2X, at.center().y) + origin,
-                    egui::Align2::RIGHT_CENTER,
-                    marker,
-                    FontId::proportional(crate::timeline::BODY),
-                    c(TEXT_SECONDARY),
-                );
-            }
-            if block.quote {
-                let bottom = row(n + 1).map_or(galley.size().y, |next| next.top());
-                let bar = Rect::from_min_max(pos2(0.0, at.top()), pos2(2.0, bottom));
-                ui.painter()
-                    .rect_filled(bar.translate(origin), 1.0, c(TEXT_SECONDARY));
-            }
-        }
-        let caret = out
-            .cursor_range
-            .map(|r| (r.secondary.index.0, r.primary.index.0));
-        if text != before {
-            let at = caret.map_or(now.len(), |c| c.0.max(c.1));
-            self.rich.edit(&old, &now, at);
-            // (The model may have made something else of it: Enter out of a list.)
-            self.rich.place(ui.ctx(), input);
-            ui.ctx().request_repaint();
-        } else if let Some((from, to)) = caret {
-            // Where the cursor (or selection) is, for the model's next edit or format.
-            let (from, to) = (units(&now, from), units(&now, to));
-            self.rich.model.select(from.into(), to.into());
-        }
-        if toggle {
-            self.toggle_rich();
-        } else if send && !text.trim().is_empty() {
-            // (Its HTML is what is sent, after the Markdown that is its plain body: backend.rs's
-            // `text_content` parts them.)
-            let model = &self.rich.model;
-            let (plain, html) = (
-                model.get_content_as_message_markdown(),
-                model.get_content_as_message_html(),
-            );
-            self.draft = format!("{plain}\0{html}");
-            self.rich = Rich::default();
-            self.send_draft();
-        }
-        true
     }
 
     /// The button beside the composer's input that turns rich text on and off: whether it was
@@ -672,11 +833,15 @@ impl Maser {
         tool(ui, icon, tr("Rich text composer"), self.layout.rich).clicked()
     }
 
-    /// Asking for a link's address (and its text, with nothing selected to be it): true once
-    /// the model has been changed.
-    fn link_modal(&mut self, ctx: &egui::Context) -> bool {
-        let Some((mut url, mut text, with_text, editing)) = self.rich.link.take() else {
-            return false;
+    /// Asking for a link's address (and its text, with nothing selected to be it), for either
+    /// composer; the input has the keyboard back once it is answered.
+    pub(crate) fn link_modal(&mut self, ctx: &egui::Context) {
+        self.rich.refocus = self.rich.refocus.saturating_sub(1);
+        if self.rich.refocus > 0 {
+            self.focus_composer = true;
+        }
+        let Some(mut link) = self.rich.link.take() else {
+            return;
         };
         let (mut save, mut remove, mut cancel) = (false, false, false);
         let resp = dialog(egui::Id::unique("rich link"), ctx).show(ctx, |ui| {
@@ -690,37 +855,59 @@ impl Maser {
                 save |= r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                 r
             };
-            let first = match with_text {
-                true => Some(field(ui, tr("Text"), &mut text, "")),
+            let first = match link.with_text {
+                true => Some(field(ui, tr("Text"), &mut link.text, "")),
                 false => None,
             };
-            let address = field(ui, tr("Address"), &mut url, "https://");
+            let address = field(ui, tr("Address"), &mut link.url, "https://");
             if unclaimed(ctx) {
                 first.unwrap_or(address).request_focus();
             }
             buttons(ui, |ui| {
                 save |= ui.add(action(tr("Save"), Act::Primary)).clicked();
                 cancel = ui.add(action(tr("Cancel"), Act::Secondary)).clicked();
-                remove = editing
+                remove = link.editing
                     && ui
                         .add(action(tr("Remove"), Act::DestructiveSecondary))
                         .clicked();
             });
         });
+        let url = link.url.trim().to_owned();
         let model = &mut self.rich.model;
-        if save && !url.trim().is_empty() {
-            let (url, label) = (url.trim(), if text.is_empty() { &url } else { &text });
-            let _ = match with_text {
-                true => model.set_link_with_text(url.into(), label.as_str().into(), vec![]),
-                false => model.set_link(url.into(), vec![]),
+        if save && !url.is_empty() {
+            let label = if link.text.is_empty() {
+                &url
+            } else {
+                &link.text
             };
+            match (link.at, link.with_text) {
+                // The plain composer's: Markdown, around what was selected.
+                (Some((from, to)), _) => {
+                    let chars: Vec<char> = self.draft.chars().collect();
+                    let s = |c: &[char]| c.iter().collect::<String>();
+                    let (to, from) = (to.min(chars.len()), from.min(to).min(chars.len()));
+                    let made = format!("[{}]({url})", s(&chars[from..to]));
+                    let end = from + made.chars().count();
+                    self.draft = [s(&chars[..from]), made, s(&chars[to..])].concat();
+                    place(ctx, egui::Id::unique(("composer input", false)), end, end);
+                }
+                (_, true) => drop(model.set_link_with_text(
+                    url.as_str().into(),
+                    label.as_str().into(),
+                    vec![],
+                )),
+                _ => drop(model.set_link(url.as_str().into(), vec![])),
+            }
         } else if remove {
             model.remove_links();
         } else if !cancel && !resp.should_close() {
-            self.rich.link = Some((url, text, with_text, editing));
-            return false;
+            self.rich.link = Some(link);
+            return;
         }
-        true
+        if self.layout.rich {
+            (self.draft, self.rich.moved) = (self.rich.text(), true);
+        }
+        self.rich.refocus = 3;
     }
 
     /// Over a selection in the plain composer: a bar of the formats Markdown has, each putting
@@ -754,7 +941,7 @@ impl Maser {
             Some(_) => None,
             None => was.filter(over).map(|w| (w.0, w.1, w.2)),
         };
-        let Some((from, to, at)) = now else {
+        let Some((from, to, at)) = now.filter(|_| self.rich.link.is_none()) else {
             ui.data_mut(|d| d.remove::<At>(id));
             return;
         };
@@ -779,10 +966,20 @@ impl Maser {
                     });
             });
         let (mut from, mut to) = (from, to);
-        if let Some(what) = picked {
-            (self.draft, from, to) = marked_up(&self.draft, from, to, what);
-            place(ui.ctx(), input, from, to);
-            self.focus_composer = true;
+        match picked {
+            // (Its address is asked for.)
+            Some("link") => {
+                self.rich.link = Some(Link {
+                    at: Some((from, to)),
+                    ..Default::default()
+                });
+            }
+            Some(what) => {
+                (self.draft, from, to) = marked_up(&self.draft, from, to, what);
+                place(ui.ctx(), input, from, to);
+                self.focus_composer = true;
+            }
+            None => {}
         }
         ui.data_mut(|d| d.insert_temp::<At>(id, (from, to, at, bar.response.rect)));
     }
@@ -790,6 +987,7 @@ impl Maser {
     /// The smoke hooks: `richtype:<text>` types at the cursor (_ a space), `richfmt:<icon>` is
     /// that toolbar button, `richkey:enter` a new line.
     pub(crate) fn rich_hook(&mut self, what: &str, arg: &str) {
+        self.rich.reconcile(&self.draft.clone(), None);
         match what {
             "richtype" => drop(self.rich.model.replace_text(arg.replace('_', " ").into())),
             "richkey" => drop(self.rich.model.enter()),
@@ -799,13 +997,14 @@ impl Maser {
                 }
             }
         }
+        (self.draft, self.rich.moved) = (self.rich.text(), true);
     }
 }
 
 #[test]
 fn edits_and_formats_reach_the_model() {
     let mut rich = Rich::default();
-    let text = |r: &Rich| r.doc().chars.iter().map(|c| c.0).collect::<String>();
+    let text = |r: &Rich| r.text();
     let mut edit = |r: &mut Rich, new: &str, cursor: usize| {
         let old: Vec<char> = text(r).chars().collect();
         r.edit(&old, &new.chars().collect::<Vec<_>>(), cursor);
@@ -868,11 +1067,36 @@ fn markdown_marks_toggle() {
     assert_eq!(marked_up("a b c", 2, 3, "bold"), ("a **b** c".into(), 4, 5));
     assert_eq!(marked_up("a **b** c", 4, 5, "bold"), ("a b c".into(), 2, 3));
     assert_eq!(marked_up("a **b** c", 2, 7, "bold"), ("a b c".into(), 2, 3));
-    assert_eq!(marked_up("a b", 2, 3, "link"), ("a [b]()".into(), 6, 6));
     let quoted = ("x\n> one\n> two\ny".to_owned(), 2, 13);
     assert_eq!(marked_up("x\none\ntwo\ny", 3, 7, "quote"), quoted);
     assert_eq!(
         marked_up(&quoted.0, 5, 9, "quote"),
         ("x\none\ntwo\ny".into(), 2, 9)
+    );
+}
+
+#[test]
+fn drafts_go_between_markdown_and_rich_text() {
+    let mut rich = Rich::default();
+    let markdown = "some **bold** text\n\n* one\n  * two\n\nafter\n\n> said";
+    rich.load(markdown, false);
+    assert_eq!(rich.text(), "some bold text\none\ntwo\nafter\nsaid");
+    // (A paragraph after a list stays after it.)
+    let back = rich.markdown();
+    let mut again = Rich::default();
+    again.load(&back, false);
+    let html = again.model.get_content_as_html().to_string();
+    assert_eq!(html, rich.model.get_content_as_html().to_string(), "{back}");
+    assert!(
+        html.ends_with("</ul><p>after</p><blockquote><p>said</p></blockquote>"),
+        "{html}"
+    );
+    // What is done to the draft is done to the document.
+    assert!(!rich.reconcile("some bold text!\none\ntwo\nafter\nsaid", Some(15)));
+    assert!(
+        rich.model
+            .get_content_as_html()
+            .to_string()
+            .contains("text!</p>")
     );
 }
