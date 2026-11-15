@@ -223,7 +223,7 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                 let restored: anyhow_lite::Result<Sdk> = async {
                     let (hs, saved): (String, Saved) =
                         serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
-                    let client = build_client(&hs, &dir).await?;
+                    let client = build_client(&hs, &dir, true).await?;
                     t1 = t();
                     match saved {
                         Saved::Matrix(s) => client.restore_session(s).await,
@@ -517,7 +517,7 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                     Cmd::Login { hs, user, pass } => {
                         let dir = free_slot(&accounts);
                         let r = cancellable(async {
-                            let client = build_client(&hs, &dir).await?;
+                            let client = build_client(&hs, &dir, false).await?;
                             client
                                 .matrix_auth()
                                 .login_username(&user, &pass)
@@ -556,7 +556,7 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                     Cmd::Oidc { hs } => {
                         let dir = free_slot(&accounts);
                         let r = cancellable(async {
-                            let client = build_client(&hs, &dir).await?;
+                            let client = build_client(&hs, &dir, false).await?;
                             oidc_login(&client).await?;
                             let s = client
                                 .oauth()
