@@ -465,6 +465,55 @@ impl Maser {
                     ui.add_space(SPACE_1X);
                     ui.label(RichText::new(e).color(c(CRITICAL)));
                 }
+                // With several accounts: which of them starts the chat, makes the room or
+                // joins it.
+                if self.accounts.len() > 1
+                    && matches!(
+                        d,
+                        Dialog::Dm(_) | Dialog::Create(..) | Dialog::Directory(..)
+                    )
+                    && let Some(me) = self.dialog_as.clone()
+                {
+                    ui.add_space(SPACE_4X);
+                    ui.horizontal(|ui| {
+                        let mut face = |m: &mut Maser, ui: &mut egui::Ui, u: &OwnedUserId| {
+                            if let Some(a) = m.accounts.iter().find(|a| a.user == *u).cloned() {
+                                let (line, _) = ui
+                                    .allocate_exact_size(Vec2::new(3.0, SPACE_6X), Sense::hover());
+                                m.account_line(ui, line, std::slice::from_ref(u));
+                                m.avatar(ui, a.avatar.as_ref(), u.as_str(), &a.name, 24.0);
+                            }
+                        };
+                        face(self, ui, &me);
+                        egui::ComboBox::from_id_salt("dialog as")
+                            .selected_text(me.as_str())
+                            .show_ui(ui, |ui| {
+                                for u in self
+                                    .accounts
+                                    .iter()
+                                    .map(|a| a.user.clone())
+                                    .collect::<Vec<_>>()
+                                {
+                                    ui.horizontal(|ui| {
+                                        face(self, ui, &u);
+                                        if ui.selectable_label(u == me, u.as_str()).clicked() {
+                                            self.dialog_as = Some(u.clone());
+                                            // Each account has its own server's directory.
+                                            if let Dialog::Directory(q, found) = &mut d {
+                                                *found = None;
+                                                self.send_as(
+                                                    Some(u.clone()),
+                                                    Cmd::Rooms(RoomCmd::Directory(
+                                                        q.trim().to_owned(),
+                                                    )),
+                                                );
+                                            }
+                                        }
+                                    });
+                                }
+                            });
+                    });
+                }
                 buttons(ui, |ui| {
                     if !action.is_empty()
                         && confirmed(ui.add_enabled(
@@ -489,56 +538,6 @@ impl Maser {
                     }
                     if self.dialog_busy {
                         ui.spinner();
-                    }
-                    // With several accounts: which of them starts the chat, makes the room or
-                    // joins it.
-                    if self.accounts.len() > 1
-                        && matches!(
-                            d,
-                            Dialog::Dm(_) | Dialog::Create(..) | Dialog::Directory(..)
-                        )
-                        && let Some(me) = self.dialog_as.clone()
-                    {
-                        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                            let mut face = |m: &mut Maser, ui: &mut egui::Ui, u: &OwnedUserId| {
-                                if let Some(a) = m.accounts.iter().find(|a| a.user == *u).cloned() {
-                                    let (line, _) = ui.allocate_exact_size(
-                                        Vec2::new(3.0, SPACE_6X),
-                                        Sense::hover(),
-                                    );
-                                    m.account_line(ui, line, std::slice::from_ref(u));
-                                    m.avatar(ui, a.avatar.as_ref(), u.as_str(), &a.name, 24.0);
-                                }
-                            };
-                            face(self, ui, &me);
-                            egui::ComboBox::from_id_salt("dialog as")
-                                .selected_text(me.as_str())
-                                .show_ui(ui, |ui| {
-                                    for u in self
-                                        .accounts
-                                        .iter()
-                                        .map(|a| a.user.clone())
-                                        .collect::<Vec<_>>()
-                                    {
-                                        ui.horizontal(|ui| {
-                                            face(self, ui, &u);
-                                            if ui.selectable_label(u == me, u.as_str()).clicked() {
-                                                self.dialog_as = Some(u.clone());
-                                                // Each account has its own server's directory.
-                                                if let Dialog::Directory(q, found) = &mut d {
-                                                    *found = None;
-                                                    self.send_as(
-                                                        Some(u.clone()),
-                                                        Cmd::Rooms(RoomCmd::Directory(
-                                                            q.trim().to_owned(),
-                                                        )),
-                                                    );
-                                                }
-                                            }
-                                        });
-                                    }
-                                });
-                        });
                     }
                 });
             });
