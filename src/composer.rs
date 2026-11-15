@@ -893,7 +893,7 @@ impl Maser {
             let context = match &self.compose {
                 Compose::New => None,
                 Compose::Reply(_, who, what, media) => {
-                    Some((format!("Replying to {who}"), what.clone(), media.clone()))
+                    Some((tf!("Replying to {who}", who), what.clone(), media.clone()))
                 }
             };
             if let Some((title, quote, media)) = context {
@@ -945,13 +945,13 @@ impl Maser {
                         } else if self.compose == Compose::New {
                             let plus = self.icon_button(ui, "plus");
                             egui::Popup::menu(&plus).show(|ui| {
-                                if ui.button("Send attachment").clicked()
+                                if ui.button(tr("Send attachment")).clicked()
                                     && let Some(id) = self.selected.clone()
                                     && let Some(path) = rfd::FileDialog::new().pick_file()
                                 {
                                     self.upload(id, path);
                                 }
-                                if ui.button("Share location").clicked() {
+                                if ui.button(tr("Share location")).clicked() {
                                     // Start from the newest location in the room, else a default.
                                     let (lat, lon) = self
                                         .items
@@ -971,7 +971,7 @@ impl Maser {
                         }
                     });
                     if enabled {
-                        let b = self.icon_button(ui, "react").on_hover_text("Emoji");
+                        let b = self.icon_button(ui, "react").on_hover_text(tr("Emoji"));
                         if b.clicked() {
                             self.emoji = Some((None, b.rect.left_top()));
                         }
@@ -994,7 +994,7 @@ impl Maser {
                     if self.compose != Compose::New
                         && (self
                             .icon_button(ui, "close")
-                            .on_hover_text("Cancel")
+                            .on_hover_text(tr("Cancel"))
                             .clicked()
                             || esc)
                     {
@@ -1003,9 +1003,9 @@ impl Maser {
                     // (Short in a thread: a hint that wraps in the narrow panel makes its composer
                     // taller than the room's.)
                     let hint = if matches!(self.compose, Compose::Reply(..)) || self.in_thread {
-                        "Reply…"
+                        tr("Reply…")
                     } else {
-                        "Message…"
+                        tr("Message…")
                     };
                     // The input starts where the timeline's message bodies do, leaving the avatar
                     // column: with several accounts, who we are talking as here
@@ -1083,7 +1083,7 @@ impl Maser {
                         ui.add_space(gap - ui.spacing().item_spacing.x - inset);
                         let resp = self
                             .avatar(ui, a.avatar.as_ref(), a.user.as_str(), &a.name, AVATAR)
-                            .on_hover_text(format!("Talking as {}", a.user));
+                            .on_hover_text(tf!("Talking as {0}", 0 = a.user));
                         // The line and avatar are who is talking; with more of our accounts in the
                         // room, the avatar picks another.
                         self.account_line(
@@ -1111,7 +1111,7 @@ impl Maser {
                             .show(|ui| {
                                 for u in &who {
                                     if ui
-                                        .selectable_label(*u == a.user, format!("Talk as {u}"))
+                                        .selectable_label(*u == a.user, tf!("Talk as {u}", u))
                                         .clicked()
                                     {
                                         self.act_as(u.clone());

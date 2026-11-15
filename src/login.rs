@@ -12,7 +12,7 @@ impl Maser {
     }
 
     pub(crate) fn password_login(&mut self) {
-        (self.status, self.logging_in) = ("Logging in…".into(), true);
+        (self.status, self.logging_in) = (tr("Logging in…").into(), true);
         self.send(Cmd::Login {
             hs: self.hs(),
             user: self.user.clone(),
@@ -60,10 +60,10 @@ impl Maser {
         let resp = dialog(egui::Id::unique("add account"), ctx).show(ctx, |ui| {
             ui.set_width(NARROW);
             ui.vertical_centered(|ui| {
-                ui.label(bold("Add another account").size(FONT_SIZE_HEADING_SM));
+                ui.label(bold(tr("Add another account")).size(FONT_SIZE_HEADING_SM));
                 ui.add_space(SPACE_3X);
                 self.login_form(ui);
-                if ui.add(action("Cancel", Act::Secondary)).clicked() {
+                if ui.add(action(tr("Cancel"), Act::Secondary)).clicked() {
                     self.adding = false;
                 }
             });
@@ -80,25 +80,26 @@ impl Maser {
         };
         let resp = dialog(egui::Id::unique("log out"), ctx).show(ctx, |ui| {
             ui.set_width(NARROW);
-            ui.label(bold("Log out?").size(FONT_SIZE_HEADING_SM));
+            ui.label(bold(tr("Log out?")).size(FONT_SIZE_HEADING_SM));
             ui.add_space(SPACE_2X);
-            ui.label(format!(
-                "{user} will be logged out of maser on this device."
+            ui.label(tf!(
+                "{user} will be logged out of maser on this device.",
+                user
             ));
             ui.label(
-                RichText::new(
+                RichText::new(tr(
                     "Its encryption keys here are deleted: without a verified \
                 session elsewhere or your recovery key, its encrypted messages cannot be read \
                 again.",
-                )
+                ))
                 .color(c(TEXT_SECONDARY)),
             );
             buttons(ui, |ui| {
-                if confirmed(ui.add(action("Log out", Act::Destructive))) {
+                if confirmed(ui.add(action(tr("Log out"), Act::Destructive))) {
                     self.send(Cmd::Logout(user.clone()));
                     self.logging_out = None;
                 }
-                if ui.add(action("Cancel", Act::Secondary)).clicked() {
+                if ui.add(action(tr("Cancel"), Act::Secondary)).clicked() {
                     self.logging_out = None;
                 }
             });
@@ -116,12 +117,12 @@ impl Maser {
         let (mut make, mut keep) = (false, true);
         let resp = dialog(egui::Id::unique("new section"), ctx).show(ctx, |ui| {
             ui.set_width(NARROW);
-            ui.label(bold("New section").size(FONT_SIZE_HEADING_SM));
+            ui.label(bold(tr("New section")).size(FONT_SIZE_HEADING_SM));
             ui.add_space(SPACE_3X);
             let field = ui.add(
                 TextEdit::singleline(&mut name)
                     .margin(INPUT)
-                    .hint_text("Name")
+                    .hint_text(tr("Name"))
                     .desired_width(f32::INFINITY),
             );
             make = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
@@ -129,8 +130,8 @@ impl Maser {
                 field.request_focus();
             }
             buttons(ui, |ui| {
-                make |= ui.add(action("Create", Act::Primary)).clicked();
-                keep = !ui.add(action("Cancel", Act::Secondary)).clicked();
+                make |= ui.add(action(tr("Create"), Act::Primary)).clicked();
+                keep = !ui.add(action(tr("Cancel"), Act::Secondary)).clicked();
             });
         });
         if make && !name.trim().is_empty() {
@@ -147,7 +148,7 @@ impl Maser {
             let hs = ui.add(
                 TextEdit::singleline(&mut self.hs)
                     .margin(FIELD)
-                    .hint_text("Homeserver (matrix.org)")
+                    .hint_text(tr("Homeserver (matrix.org)"))
                     .desired_width(f32::INFINITY),
             );
             // Ask the server about OIDC once the homeserver has been typed (or at first paint for
@@ -161,28 +162,30 @@ impl Maser {
                 ui.add(
                     TextEdit::singleline(&mut self.user)
                         .margin(FIELD)
-                        .hint_text("Username")
+                        .hint_text(tr("Username"))
                         .desired_width(f32::INFINITY),
                 );
                 let pw = ui.add(
                     TextEdit::singleline(&mut self.pass)
                         .margin(FIELD)
-                        .hint_text("Password")
+                        .hint_text(tr("Password"))
                         .password(true)
                         .desired_width(f32::INFINITY),
                 );
                 let enter = pw.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                if !self.logging_in && (enter || ui.add(action("Log in", Act::Primary)).clicked()) {
+                if !self.logging_in
+                    && (enter || ui.add(action(tr("Log in"), Act::Primary)).clicked())
+                {
                     self.password_login();
                 }
             }
             // Browser (OAuth) login only where the server reported it: elsewhere it can only fail.
-            if oidc && !self.logging_in && ui.add(action("Log in", Act::Primary)).clicked() {
-                (self.status, self.logging_in) = ("Continue in your browser…".into(), true);
+            if oidc && !self.logging_in && ui.add(action(tr("Log in"), Act::Primary)).clicked() {
+                (self.status, self.logging_in) = (tr("Continue in your browser…").into(), true);
                 self.send(Cmd::Oidc { hs: self.hs() });
             }
             // A server that does not answer (or a browser tab closed) need not be waited out.
-            if self.logging_in && ui.add(action("Cancel", Act::Secondary)).clicked() {
+            if self.logging_in && ui.add(action(tr("Cancel"), Act::Secondary)).clicked() {
                 LOGIN_CANCEL.notify_waiters();
             }
             ui.add_space(SPACE_2X);

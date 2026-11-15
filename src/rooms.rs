@@ -305,11 +305,11 @@ impl Maser {
             return;
         };
         let (title, action) = match &d {
-            Dialog::Dm(_) => ("Start a chat", "Start chat"),
-            Dialog::Create(..) => ("Create a room", "Create room"),
-            Dialog::Invite(..) => ("Invite people", "Invite"),
-            Dialog::Settings(..) => ("Room settings", "Save"),
-            Dialog::Directory(..) => ("Explore rooms", ""),
+            Dialog::Dm(_) => (tr("Start a chat"), tr("Start chat")),
+            Dialog::Create(..) => (tr("Create a room"), tr("Create room")),
+            Dialog::Invite(..) => (tr("Invite people"), tr("Invite")),
+            Dialog::Settings(..) => (tr("Room settings"), tr("Save")),
+            Dialog::Directory(..) => (tr("Explore rooms"), ""),
         };
         let ready = match &d {
             Dialog::Dm(p) | Dialog::Invite(_, p) => !p.users().is_empty(),
@@ -338,17 +338,17 @@ impl Maser {
                             ui,
                             &mut f.public,
                             false,
-                            "Private: by invitation only, encrypted",
+                            tr("Private: by invitation only, encrypted"),
                         );
                         radio(
                             ui,
                             &mut f.public,
                             true,
-                            "Public: anyone can find and join it",
+                            tr("Public: anyone can find and join it"),
                         );
                         ui.add_space(SPACE_2X);
                         ui.label(
-                            RichText::new("Invite people")
+                            RichText::new(tr("Invite people"))
                                 .size(FONT_SIZE_BODY_SM)
                                 .color(c(TEXT_SECONDARY)),
                         );
@@ -361,27 +361,29 @@ impl Maser {
                         ui.add(
                             TextEdit::multiline(&mut f.topic)
                                 .margin(INPUT)
-                                .hint_text("Topic")
+                                .hint_text(tr("Topic"))
                                 .desired_rows(3)
                                 .desired_width(f32::INFINITY),
                         );
                         ui.add_space(SPACE_2X);
                         if f.encrypted {
                             ui.label(
-                                RichText::new("Messages in this room are end-to-end encrypted.")
-                                    .color(c(TEXT_SECONDARY)),
+                                RichText::new(tr(
+                                    "Messages in this room are end-to-end encrypted.",
+                                ))
+                                .color(c(TEXT_SECONDARY)),
                             );
                         } else {
                             checkbox(
                                 ui,
                                 &mut f.encrypt,
-                                "Turn on end-to-end encryption (it cannot be turned off again)",
+                                tr("Turn on end-to-end encryption (it cannot be turned off again)"),
                             );
                         }
                         ui.add_space(SPACE_2X);
                         if ui
-                            .button("Custom emoji…")
-                            .on_hover_text("This room's image pack")
+                            .button(tr("Custom emoji…"))
+                            .on_hover_text(tr("This room's image pack"))
                             .clicked()
                         {
                             pack = Some(room.clone());
@@ -402,7 +404,7 @@ impl Maser {
                         let edit = ui.add(
                             TextEdit::singleline(q)
                                 .margin(INPUT)
-                                .hint_text("Search public rooms")
+                                .hint_text(tr("Search public rooms"))
                                 .desired_width(f32::INFINITY),
                         );
                         if unclaimed(ui.ctx()) {
@@ -428,7 +430,8 @@ impl Maser {
                                 }
                                 Some(f) if f.is_empty() => {
                                     ui.label(
-                                        RichText::new("No rooms found").color(c(TEXT_SECONDARY)),
+                                        RichText::new(tr("No rooms found"))
+                                            .color(c(TEXT_SECONDARY)),
                                     );
                                 }
                                 Some(f) => {
@@ -473,7 +476,11 @@ impl Maser {
                     }
                     if ui
                         .add(crate::action(
-                            if action.is_empty() { "Close" } else { "Cancel" },
+                            if action.is_empty() {
+                                tr("Close")
+                            } else {
+                                tr("Cancel")
+                            },
                             Act::Secondary,
                         ))
                         .clicked()
@@ -570,7 +577,7 @@ impl Maser {
         let edit = ui.add(
             TextEdit::singleline(&mut p.query)
                 .margin(INPUT)
-                .hint_text("Name or @user:server")
+                .hint_text(tr("Name or @user:server"))
                 .desired_width(f32::INFINITY),
         );
         if focus && unclaimed(ui.ctx()) {
@@ -672,10 +679,10 @@ impl Maser {
             );
             if resp
                 .on_hover_cursor(egui::CursorIcon::PointingHand)
-                .on_hover_text("Choose a picture")
+                .on_hover_text(tr("Choose a picture"))
                 .clicked()
                 && let Some(path) = rfd::FileDialog::new()
-                    .add_filter("Images", &["png", "jpg", "jpeg", "gif", "webp"])
+                    .add_filter(tr("Images"), &["png", "jpg", "jpeg", "gif", "webp"])
                     .pick_file()
             {
                 self.form_avatar(f, path);
@@ -683,7 +690,7 @@ impl Maser {
             let name = ui.add(
                 TextEdit::singleline(&mut f.name)
                     .margin(INPUT)
-                    .hint_text("Room name")
+                    .hint_text(tr("Room name"))
                     .desired_width(f32::INFINITY),
             );
             // (The name has the keyboard as the dialog opens.)
@@ -696,7 +703,7 @@ impl Maser {
     /// Take a picked image as the form's avatar, with a round preview of it.
     pub(crate) fn form_avatar(&mut self, f: &mut RoomForm, path: PathBuf) {
         let Some(img) = load_image(&path) else {
-            self.dialog_err = Some("That file is not an image.".into());
+            self.dialog_err = Some(tr("That file is not an image.").into());
             return;
         };
         let s = img.width().min(img.height());
@@ -888,7 +895,7 @@ async fn save_pack(
     };
     client
         .get_room(id)
-        .ok_or("Not in that room")?
+        .ok_or(tr("Not in that room"))?
         .send_state_event_raw(PACK, key, content)
         .await
         .map_err(err)?;
@@ -1124,7 +1131,8 @@ pub(crate) fn run(client: Client, ui: UiSender, cmd: RoomCmd) {
                                 .rows
                                 .push((code, serde_json::json!({ "url": r.content_uri }))),
                             Err(e) => {
-                                p.err = Some(format!("Could not upload {}: {e}", path.display()))
+                                p.err =
+                                    Some(tf!("Could not upload {0}: {e}", 0 = path.display(), e))
                             }
                         }
                     }
@@ -1226,7 +1234,7 @@ pub(crate) fn run(client: Client, ui: UiSender, cmd: RoomCmd) {
             },
             RoomCmd::Invite(room, users) => {
                 async {
-                    let r = client.get_room(&room).ok_or("Not in that room")?;
+                    let r = client.get_room(&room).ok_or(tr("Not in that room"))?;
                     for u in &users {
                         r.invite_user_by_id(u)
                             .await
@@ -1244,7 +1252,7 @@ pub(crate) fn run(client: Client, ui: UiSender, cmd: RoomCmd) {
                 encrypt,
             } => {
                 async {
-                    let r = client.get_room(&room).ok_or("Not in that room")?;
+                    let r = client.get_room(&room).ok_or(tr("Not in that room"))?;
                     if let Some(n) = name {
                         r.set_name(n).await.map_err(err)?;
                     }
@@ -1270,7 +1278,7 @@ pub(crate) fn run(client: Client, ui: UiSender, cmd: RoomCmd) {
             }
             RoomCmd::Remove(room, user, ban, reason) => {
                 async {
-                    let r = client.get_room(&room).ok_or("Not in that room")?;
+                    let r = client.get_room(&room).ok_or(tr("Not in that room"))?;
                     let reason = Some(reason.trim()).filter(|r| !r.is_empty());
                     if ban {
                         r.ban_user(&user, reason).await
@@ -1291,7 +1299,7 @@ pub(crate) fn run(client: Client, ui: UiSender, cmd: RoomCmd) {
             }
             RoomCmd::Level(room, user, level) => {
                 async {
-                    let r = client.get_room(&room).ok_or("Not in that room")?;
+                    let r = client.get_room(&room).ok_or(tr("Not in that room"))?;
                     let level = ruma::Int::try_from(level).map_err(|e| e.to_string())?;
                     let sent = r
                         .update_power_levels(vec![(&user, level)])

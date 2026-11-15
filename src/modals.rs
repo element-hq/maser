@@ -52,7 +52,7 @@ impl Maser {
                     (
                         s.id.clone(),
                         s.name.clone(),
-                        Some("Space".to_owned()),
+                        Some(tr("Space").to_owned()),
                         s.avatar.clone(),
                     )
                 }),
@@ -94,7 +94,7 @@ impl Maser {
                 let edit = ui.add(
                     egui::TextEdit::singleline(&mut q)
                         .margin(FIELD)
-                        .hint_text("Switch to room…")
+                        .hint_text(tr("Switch to room…"))
                         .desired_width(f32::INFINITY),
                 );
                 if edit.changed() {
@@ -102,7 +102,7 @@ impl Maser {
                 }
                 edit.request_focus();
                 if hits.is_empty() {
-                    ui.label(RichText::new("No rooms").color(c(TEXT_SECONDARY)));
+                    ui.label(RichText::new(tr("No rooms")).color(c(TEXT_SECONDARY)));
                 }
                 egui::ScrollArea::vertical()
                     .max_height(8.0 * 40.0)
@@ -223,7 +223,7 @@ impl Maser {
                                 let edit = ui.add(
                                     TextEdit::singleline(&mut s.q)
                                         .margin(FIELD)
-                                        .hint_text("Search messages…")
+                                        .hint_text(tr("Search messages…"))
                                         .desired_width(f32::INFINITY),
                                 );
                                 if !std::mem::replace(&mut s.focused, true) {
@@ -233,8 +233,8 @@ impl Maser {
                         });
                         ui.add_space(SPACE_1X);
                         ui.horizontal(|ui| {
-                            ui.radio_value(&mut s.all, false, "This room");
-                            ui.radio_value(&mut s.all, true, "All rooms");
+                            ui.radio_value(&mut s.all, false, tr("This room"));
+                            ui.radio_value(&mut s.all, true, tr("All rooms"));
                             if s.busy {
                                 ui.spinner();
                             }
@@ -246,7 +246,7 @@ impl Maser {
                             .show(ui, |ui| {
                                 if s.hits.is_empty() && !s.busy && !s.q.trim().is_empty() {
                                     ui.label(
-                                        RichText::new("Nothing found").color(c(TEXT_SECONDARY)),
+                                        RichText::new(tr("Nothing found")).color(c(TEXT_SECONDARY)),
                                     );
                                 }
                                 for (n, h) in s.hits.iter().enumerate() {
@@ -378,7 +378,7 @@ impl Maser {
             ui.set_width(MEDIUM);
             ui.vertical_centered(|ui| {
                 ui.add_space(SPACE_2X);
-                ui.label(bold("Verify this session").size(FONT_SIZE_HEADING_SM));
+                ui.label(bold(tr("Verify this session")).size(FONT_SIZE_HEADING_SM));
                 if self.accounts.len() > 1
                     && let Some(u) = &self.verify_as
                 {
@@ -392,38 +392,36 @@ impl Maser {
                 match self.verify.clone() {
                     Verify::Idle => {
                         ui.label(
-                            RichText::new(
-                                "Prove it's you to read your encrypted messages: \
+                            RichText::new(tr("Prove it's you to read your encrypted messages: \
                             enter your recovery key, or confirm from another \
-                            device.",
-                            )
+                            device."))
                             .color(c(TEXT_SECONDARY)),
                         );
                         ui.add_space(SPACE_3X);
                         ui.add(
                             TextEdit::singleline(&mut self.recovery_key)
                                 .margin(INPUT)
-                                .hint_text("Recovery key")
+                                .hint_text(tr("Recovery key"))
                                 .desired_width(f32::INFINITY),
                         );
                         ui.add_space(SPACE_1X);
                         let ready = !self.recovery_key.trim().is_empty();
-                        if confirmed(ui.add_enabled(ready, action("Recover", Act::Primary))) {
-                            self.verify = Verify::Busy("Recovering…".into());
+                        if confirmed(ui.add_enabled(ready, action(tr("Recover"), Act::Primary))) {
+                            self.verify = Verify::Busy(tr("Recovering…").into());
                             send = Some(Cmd::Recover(self.recovery_key.trim().to_owned()));
                         }
                         ui.add_space(SPACE_3X);
                         if ui
-                            .add(action("Verify with another device", Act::Secondary))
+                            .add(action(tr("Verify with another device"), Act::Secondary))
                             .clicked()
                         {
                             self.verify =
-                                Verify::Busy("Accept the request on your other device…".into());
+                                Verify::Busy(tr("Accept the request on your other device…").into());
                             send = Some(Cmd::Verify);
                         }
                         ui.add_space(SPACE_3X);
                         if ui
-                            .button(RichText::new("Log out").color(c(CRITICAL)))
+                            .button(RichText::new(tr("Log out")).color(c(CRITICAL)))
                             .clicked()
                         {
                             self.logging_out = self.verify_as.clone();
@@ -434,17 +432,15 @@ impl Maser {
                         ui.add_space(SPACE_2X);
                         ui.label(what);
                         ui.add_space(SPACE_3X);
-                        if ui.add(action("Cancel", Act::Secondary)).clicked() {
+                        if ui.add(action(tr("Cancel"), Act::Secondary)).clicked() {
                             self.verify = Verify::Idle;
                             send = Some(Cmd::VerifyCancel);
                         }
                     }
                     Verify::Emoji(emoji) => {
                         ui.label(
-                            RichText::new(
-                                "Confirm that the same emoji show on your other \
-                            device, in the same order.",
-                            )
+                            RichText::new(tr("Confirm that the same emoji show on your other \
+                            device, in the same order."))
                             .color(c(TEXT_SECONDARY)),
                         );
                         ui.add_space(SPACE_3X);
@@ -475,20 +471,24 @@ impl Maser {
                         ui.add_space(SPACE_3X);
                         ui.horizontal(|ui| {
                             ui.add_space((ui.available_width() - 280.0).max(0.0) / 2.0);
-                            if confirmed(ui.add(action("They match", Act::Primary))) {
-                                self.verify = Verify::Busy("Waiting for your other device…".into());
+                            if confirmed(ui.add(action(tr("They match"), Act::Primary))) {
+                                self.verify =
+                                    Verify::Busy(tr("Waiting for your other device…").into());
                                 send = Some(Cmd::Sas(true));
                             }
-                            if ui.add(action("They don't match", Act::Secondary)).clicked() {
+                            if ui
+                                .add(action(tr("They don't match"), Act::Secondary))
+                                .clicked()
+                            {
                                 self.verify = Verify::Idle;
                                 send = Some(Cmd::Sas(false));
                             }
                         });
                     }
                     Verify::Done => {
-                        ui.label("Verified.");
+                        ui.label(tr("Verified."));
                         ui.add_space(SPACE_3X);
-                        if ui.add(action("Close", Act::Secondary)).clicked() {
+                        if ui.add(action(tr("Close"), Act::Secondary)).clicked() {
                             self.verify = Verify::Idle;
                         }
                     }
@@ -498,7 +498,7 @@ impl Maser {
                         let again = self.verified != Some(true);
                         if ui
                             .add(action(
-                                if again { "Try again" } else { "Close" },
+                                if again { tr("Try again") } else { tr("Close") },
                                 Act::Secondary,
                             ))
                             .clicked()

@@ -642,7 +642,7 @@ pub(crate) fn gallery(ctx: &egui::Context) {
         }
         buttons(ui, |ui| {
             ui.add(action("Submit", Act::Primary));
-            ui.add(action("Cancel", Act::Secondary));
+            ui.add(action(tr("Cancel"), Act::Secondary));
             ui.add(action("Delete", Act::Destructive));
             ui.add_enabled(false, action("Disabled", Act::Primary));
         });
@@ -757,19 +757,21 @@ pub(crate) fn shortcuts(ctx: &egui::Context) {
     };
     let resp = dialog(id, ctx).show(ctx, |ui| {
         ui.set_width(WIDE);
-        ui.label(bold("Keyboard shortcuts").size(FONT_SIZE_HEADING_SM));
+        ui.label(bold(tr("Keyboard shortcuts")).size(FONT_SIZE_HEADING_SM));
         ui.add_space(SPACE_4X);
         egui::Grid::new("shortcuts")
             .num_columns(2)
             .spacing(Vec2::new(SPACE_6X, SPACE_2X))
             .show(ui, |ui| {
                 for (keys, what) in SHORTCUTS {
-                    ui.label(bold(keys.replace("Cmd+", cmd)));
-                    ui.label(RichText::new(what).color(c(TEXT_SECONDARY)));
+                    ui.label(bold(tr(keys).replace("Cmd+", cmd)));
+                    ui.label(RichText::new(tr(what)).color(c(TEXT_SECONDARY)));
                     ui.end_row();
                 }
             });
-        buttons(ui, |ui| confirmed(ui.add(action("Close", Act::Secondary))))
+        buttons(ui, |ui| {
+            confirmed(ui.add(action(tr("Close"), Act::Secondary)))
+        })
     });
     if resp.inner || resp.should_close() {
         ctx.data_mut(|d| d.insert_temp(id, false));

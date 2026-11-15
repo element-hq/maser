@@ -258,7 +258,7 @@ impl Maser {
             for (n, label) in Self::PILLS.into_iter().enumerate() {
                 let on = self.list_filter[n];
                 let text = ui.painter().layout_no_wrap(
-                    label.to_owned(),
+                    tr(label).to_owned(),
                     FontId::proportional(FONT_SIZE_BODY_SM),
                     c(if on { BG_CANVAS } else { TEXT_PRIMARY }),
                 );
@@ -341,7 +341,7 @@ impl Maser {
         ui.painter().text(
             pos2(rect.left() + SPACE_5X, rect.center().y),
             egui::Align2::LEFT_CENTER,
-            label,
+            tr(label),
             FontId::proportional(FONT_SIZE_BODY_SM),
             c(TEXT_SECONDARY),
         );
@@ -493,7 +493,7 @@ impl Maser {
         };
         let mut entries = vec![];
         if !self.spaces.is_empty() {
-            entries.push((None, "All chats".to_owned(), None, missed(self, None)));
+            entries.push((None, tr("All chats").to_owned(), None, missed(self, None)));
         }
         if self.rail_cache.is_none() {
             self.rail_cache = Some(
@@ -639,7 +639,7 @@ impl Maser {
                         self.icon_button(ui, "settings")
                     })
                     .inner
-                    .on_hover_text("Settings")
+                    .on_hover_text(tr("Settings"))
                     .clicked()
                 {
                     self.settings = true;
@@ -758,7 +758,7 @@ impl Maser {
         if ui
             .add_enabled(
                 !self.only_on(&a.user),
-                egui::Checkbox::new(&mut show, "Show this account's rooms"),
+                egui::Checkbox::new(&mut show, tr("Show this account's rooms")),
             )
             .changed()
         {
@@ -782,20 +782,20 @@ impl Maser {
             }
         });
         ui.separator();
-        if a.oidc && ui.button("Manage account").clicked() {
+        if a.oidc && ui.button(tr("Manage account")).clicked() {
             self.send(Cmd::Manage(a.user.clone()));
             ui.close();
         }
         // (Asked about first, in a modal: it loses this device's keys.)
         if ui
-            .button(RichText::new("Log out").color(c(CRITICAL)))
+            .button(RichText::new(tr("Log out")).color(c(CRITICAL)))
             .clicked()
         {
             self.logging_out = Some(a.user.clone());
             ui.close();
         }
         ui.separator();
-        if ui.button("Add another account").clicked() {
+        if ui.button(tr("Add another account")).clicked() {
             self.add_account();
             ui.close();
         }
@@ -833,7 +833,7 @@ impl Maser {
                     }
                     ui.add(
                         Label::new(
-                            bold(space.as_ref().map_or("All chats", |s| &s.name))
+                            bold(space.as_ref().map_or(tr("All chats"), |s| &s.name))
                                 .size(FONT_SIZE_BODY_LG),
                         )
                         .truncate()
@@ -856,18 +856,18 @@ impl Maser {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let plus = self
                     .icon_button(ui, "plus")
-                    .on_hover_text("New chat or room");
+                    .on_hover_text(tr("New chat or room"));
                 egui::Popup::menu(&plus).show(|ui| {
-                    if ui.button("Start a chat").clicked() {
+                    if ui.button(tr("Start a chat")).clicked() {
                         self.show_dialog(Dialog::Dm(Picker::default()));
                     }
-                    if ui.button("Create a room").clicked() {
+                    if ui.button(tr("Create a room")).clicked() {
                         self.show_dialog(Dialog::Create(RoomForm::default(), Picker::default()));
                     }
                 });
                 if self
                     .icon_button(ui, "explore")
-                    .on_hover_text("Explore rooms")
+                    .on_hover_text(tr("Explore rooms"))
                     .clicked()
                 {
                     self.show_dialog(Dialog::Directory(String::new(), None));
@@ -883,7 +883,7 @@ impl Maser {
         let edit = ui.add(
             TextEdit::singleline(&mut self.space_filter)
                 .margin(FIELD)
-                .hint_text("Filter spaces")
+                .hint_text(tr("Filter spaces"))
                 .desired_width(f32::INFINITY),
         );
         edit.request_focus(); // the only thing to type into while the switcher is open
@@ -951,7 +951,7 @@ impl Maser {
                         0,
                         None,
                         None,
-                        "All chats",
+                        tr("All chats"),
                         self.space.is_none(),
                         (at == n).then_some(moved),
                     ) || (enter && at == n)
@@ -1001,9 +1001,9 @@ impl Maser {
                 if groups.is_empty() {
                     ui.label(
                         RichText::new(if q.is_empty() {
-                            "You are not in any spaces"
+                            tr("You are not in any spaces")
                         } else {
-                            "No spaces match"
+                            tr("No spaces match")
                         })
                         .color(c(TEXT_SECONDARY)),
                     );
@@ -1486,11 +1486,11 @@ impl Maser {
             let mut ask = |m: &mut Maser, cmd: RoomCmd| m.send_as(whose.clone(), Cmd::Rooms(cmd));
             menu_focus(ui);
             if r.section == Section::Invite {
-                if ui.button("Accept invitation").clicked() {
+                if ui.button(tr("Accept invitation")).clicked() {
                     ask(self, RoomCmd::Join(id.to_string()));
                 }
                 if ui
-                    .button(RichText::new("Decline").color(c(CRITICAL)))
+                    .button(RichText::new(tr("Decline")).color(c(CRITICAL)))
                     .clicked()
                 {
                     ask(self, RoomCmd::Leave(id.clone()));
@@ -1500,9 +1500,9 @@ impl Maser {
             let (fav, low) = (r.section == Section::Fav, r.section == Section::Low);
             if ui
                 .button(if fav {
-                    "Remove from favourites"
+                    tr("Remove from favourites")
                 } else {
-                    "Favourite"
+                    tr("Favourite")
                 })
                 .clicked()
             {
@@ -1510,16 +1510,16 @@ impl Maser {
             }
             if ui
                 .button(if low {
-                    "Not low priority"
+                    tr("Not low priority")
                 } else {
-                    "Low priority"
+                    tr("Low priority")
                 })
                 .clicked()
             {
                 ask(self, RoomCmd::Tag(id.clone(), false, !low));
             }
             // Its custom section: one of those there are, a new one, or none.
-            ui.menu_button("Move to section", |ui| {
+            ui.menu_button(tr("Move to section"), |ui| {
                 for (tag, name) in self.sections.clone() {
                     if !tag.starts_with(sdk::SECTION_TAG) {
                         continue;
@@ -1529,19 +1529,19 @@ impl Maser {
                         ask(self, RoomCmd::Section(id.clone(), Some(tag)));
                     }
                 }
-                if r.custom.is_some() && ui.button("None").clicked() {
+                if r.custom.is_some() && ui.button(tr("None")).clicked() {
                     ask(self, RoomCmd::Section(id.clone(), None));
                 }
-                if ui.button("New section…").clicked() {
+                if ui.button(tr("New section…")).clicked() {
                     self.new_section = Some((id.clone(), whose.clone(), String::new()));
                 }
             });
             let dm = r.dm.is_some();
             if ui
                 .button(if dm {
-                    "Move to Rooms"
+                    tr("Move to Rooms")
                 } else {
-                    "Move to People"
+                    tr("Move to People")
                 })
                 .clicked()
             {
@@ -1552,15 +1552,15 @@ impl Maser {
             let unread = r.marked || r.unread > 0 || r.notifs > 0;
             if ui
                 .button(if unread {
-                    "Mark as read"
+                    tr("Mark as read")
                 } else {
-                    "Mark as unread"
+                    tr("Mark as unread")
                 })
                 .clicked()
             {
                 ask(self, RoomCmd::Unread(id.clone(), !unread));
             }
-            if ui.button("Copy link").clicked() {
+            if ui.button(tr("Copy link")).clicked() {
                 ask(self, RoomCmd::Link(id.clone()));
             }
         });

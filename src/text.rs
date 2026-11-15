@@ -147,7 +147,7 @@ fn pill(text: &str, url: &str) -> Option<Pill> {
                 Some(s) => {
                     let p = named(k, &s, None);
                     Pill {
-                        label: format!("Message from {}", p.name),
+                        label: tf!("Message from {0}", 0 = p.name),
                         ..p
                     }
                 }
@@ -158,9 +158,9 @@ fn pill(text: &str, url: &str) -> Option<Pill> {
                     let p = named(k, r.as_str(), None);
                     Pill {
                         label: if k.names.contains_key(r.as_str()) {
-                            format!("Message in {}", p.name)
+                            tf!("Message in {0}", 0 = p.name)
                         } else {
-                            "Message".to_owned()
+                            tr("Message").to_owned()
                         },
                         ..p
                     }

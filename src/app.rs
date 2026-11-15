@@ -1025,7 +1025,7 @@ impl eframe::App for Maser {
                     // Verification hooks: recover:<key with _ for spaces>, verify, sas:yes|no,
                     // bootstrap:<password>.
                     Some(("recover", key)) => {
-                        self.verify = Verify::Busy("Recovering…".into());
+                        self.verify = Verify::Busy(tr("Recovering…").into());
                         self.send(Cmd::Recover(key.replace('_', " ")));
                     }
                     // Waits for the emoji to be on screen, so the step can't fire too early.
@@ -1158,6 +1158,8 @@ impl eframe::App for Maser {
                         }
                     }
                     Some(("goto", url)) => self.follow(url),
+                    // lang:fr|de|en switches the interface's language.
+                    Some(("lang", code)) => i18n::set_lang(code),
                     // appsettings:<text> opens the app's settings with that in its search field.
                     Some(("appsettings", q)) => {
                         (self.settings, self.settings_at.1) = (true, q.replace('_', " "));
@@ -1614,7 +1616,7 @@ impl eframe::App for Maser {
                         }
                     }
                     None if k == "verify" => {
-                        self.verify = Verify::Busy("Waiting for your other device…".into());
+                        self.verify = Verify::Busy(tr("Waiting for your other device…").into());
                         self.send(Cmd::Verify);
                     }
                     _ => {
@@ -1757,11 +1759,11 @@ impl eframe::App for Maser {
                 let edge = all.right() - self.layout.right.unwrap_or(260.0);
                 let zones = if self.panel == Panel::Thread {
                     vec![
-                        (all.with_max_x(edge), "Drop to send to the room"),
-                        (all.with_min_x(edge), "Drop to send in the thread"),
+                        (all.with_max_x(edge), tr("Drop to send to the room")),
+                        (all.with_min_x(edge), tr("Drop to send in the thread")),
                     ]
                 } else {
-                    vec![(all, "Drop to send to the room")]
+                    vec![(all, tr("Drop to send to the room"))]
                 };
                 for (zone, label) in zones {
                     p.rect_stroke(

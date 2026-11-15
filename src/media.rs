@@ -100,10 +100,10 @@ pub(crate) fn load_image(path: &std::path::Path) -> Option<image::DynamicImage> 
 pub(crate) fn human_size(bytes: u64) -> String {
     let b = bytes as f64;
     match bytes {
-        0..1024 => format!("{bytes} B"),
-        1024..1_048_576 => format!("{:.0} KB", b / 1024.0),
-        1_048_576..1_073_741_824 => format!("{:.1} MB", b / 1_048_576.0),
-        _ => format!("{:.1} GB", b / 1_073_741_824.0),
+        0..1024 => tf!("{bytes} B", bytes),
+        1024..1_048_576 => tf!("{0} KB", 0 = format!("{:.0}", b / 1024.0)),
+        1_048_576..1_073_741_824 => tf!("{0} MB", 0 = format!("{:.1}", b / 1_048_576.0)),
+        _ => tf!("{0} GB", 0 = format!("{:.1}", b / 1_073_741_824.0)),
     }
 }
 
@@ -369,7 +369,7 @@ impl Maser {
             let edit = ui.add(
                 TextEdit::singleline(&mut caption)
                     .margin(INPUT)
-                    .hint_text(format!("Caption for {name}…"))
+                    .hint_text(tf!("Caption for {name}…", name))
                     .desired_width(f32::INFINITY),
             );
             // The caption has the keyboard from the start (whatever had it before), and Enter in it
@@ -385,17 +385,17 @@ impl Maser {
             send |= (edit.has_focus() || edit.lost_focus())
                 && ui.input(|i| i.key_pressed(egui::Key::Enter));
             buttons(ui, |ui| {
-                send |= ui.add(action("Send", Act::Primary)).clicked();
-                cancel |= ui.add(action("Cancel", Act::Secondary)).clicked();
+                send |= ui.add(action(tr("Send"), Act::Primary)).clicked();
+                cancel |= ui.add(action(tr("Cancel"), Act::Secondary)).clicked();
                 // With a thread open: which of the two it goes to (where it was picked from or
                 // dropped).
                 if self.thread.is_some() {
                     ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                         ui.label(
                             RichText::new(if self.to_thread {
-                                "To the thread"
+                                tr("To the thread")
                             } else {
-                                "To the room"
+                                tr("To the room")
                             })
                             .size(FONT_SIZE_BODY_SM)
                             .color(c(TEXT_SECONDARY)),
@@ -629,7 +629,7 @@ impl Maser {
             .and_then(|e| e.to_str())
             .map(str::to_uppercase)
             .or_else(|| Some(m.mime.clone()).filter(|s| !s.is_empty()))
-            .unwrap_or_else(|| "File".to_owned());
+            .unwrap_or_else(|| tr("File").to_owned());
         let detail = if m.size > 0 {
             format!("{kind} · {}", human_size(m.size))
         } else {
@@ -665,7 +665,7 @@ impl Maser {
         )));
         if self
             .icon_button(&mut right, "download")
-            .on_hover_text("Download")
+            .on_hover_text(tr("Download"))
             .clicked()
         {
             self.download(m);
@@ -702,9 +702,9 @@ impl Maser {
                         credit(p, r.rect);
                         if let Some(live) = l.live {
                             let (text, fill) = if live {
-                                ("LIVE", c(ACCENT))
+                                (tr("LIVE"), c(ACCENT))
                             } else {
-                                ("ENDED", c(TEXT_SECONDARY))
+                                (tr("ENDED"), c(TEXT_SECONDARY))
                             };
                             let galley = p.layout_no_wrap(
                                 text.to_owned(),
@@ -914,7 +914,7 @@ impl Maser {
                                 Vec2::new(180.0, SPACE_8X),
                             ),
                             egui::Button::new(
-                                RichText::new("Share this location").color(Color32::WHITE),
+                                RichText::new(tr("Share this location")).color(Color32::WHITE),
                             )
                             .fill(c(ACCENT)),
                         );
@@ -944,7 +944,7 @@ impl Maser {
                         )),
                         |ui| {
                             self.icon_button(ui, "close")
-                                .on_hover_text("Close (Esc)")
+                                .on_hover_text(tr("Close (Esc)"))
                                 .clicked()
                         },
                     )
@@ -1066,13 +1066,9 @@ impl Maser {
         let (room, n) = (id.starts_with('!'), t.unverified.len());
         ui.interact(rect, ui.id().with(("trust", id)), Sense::hover())
             .on_hover_text(match (room, n) {
-                (true, 0) => "Everyone in this room is verified".to_owned(),
-                (false, 0) => "Verified".to_owned(),
-                _ => format!(
-                    "{n} unverified device{}{}",
-                    if n == 1 { "" } else { "s" },
-                    if room { " in this room" } else { "" }
-                ),
+                (true, 0) => tr("Everyone in this room is verified").to_owned(),
+                (false, 0) => tr("Verified").to_owned(),
+                _ => i18n::devices(n, false) + if room { tr(" in this room") } else { "" },
             });
     }
 }

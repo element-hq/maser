@@ -10,6 +10,7 @@ use super::*;
 enum Setting {
     Theme,
     Autoplay,
+    Language,
     ListStyle,
     MentionsFirst,
     NotifsFirst,
@@ -26,12 +27,17 @@ const SETTINGS_TABS: [&str; 5] = ["Appearance", "Room list", "Calls", "Emoji", "
 /// The height of what is under them.
 const SETTINGS_HEIGHT: f32 = SPACE_64X;
 /// Every setting: the tab it is under, and the (lower case) words the search field finds it by.
-const SETTINGS: [(usize, Setting, &str); 11] = [
+const SETTINGS: [(usize, Setting, &str); 12] = [
     (0, Setting::Theme, "theme dark light colour color mode"),
     (
         0,
         Setting::Autoplay,
         "always play animated images gif autoplay animation",
+    ),
+    (
+        0,
+        Setting::Language,
+        "language langue sprache english français deutsch",
     ),
     (
         1,
@@ -117,7 +123,7 @@ impl Maser {
                 // Any other: the picker, where this menu was.
                 if ui
                     .button(RichText::new("…").size(FONT_SIZE_HEADING_SM))
-                    .on_hover_text("More emoji")
+                    .on_hover_text(tr("More emoji"))
                     .clicked()
                 {
                     self.emoji = Some((Some(id.clone()), pos));
@@ -125,37 +131,37 @@ impl Maser {
             });
             ui.separator();
             menu_focus(ui);
-            if ui.button("Reply").clicked() {
+            if ui.button(tr("Reply")).clicked() {
                 self.start_reply(&i);
             }
-            if !self.in_thread && ui.button("Reply in thread").clicked() {
+            if !self.in_thread && ui.button(tr("Reply in thread")).clicked() {
                 self.open_thread(id.clone());
             }
-            if i.editable && ui.button("Edit").clicked() {
+            if i.editable && ui.button(tr("Edit")).clicked() {
                 self.start_edit(&i);
             }
             // (The link the menu was opened on, if it was on one: text.rs notes it.)
             if let Some((url, _)) = ui
                 .data(|d| d.get_temp::<(String, egui::Pos2)>(egui::Id::unique("menu link")))
                 .filter(|l| l.1 == pos)
-                && ui.button("Copy link address").clicked()
+                && ui.button(tr("Copy link address")).clicked()
             {
                 ui.ctx().copy_text(url);
             }
-            if ui.button("Copy link to message").clicked() {
+            if ui.button(tr("Copy link to message")).clicked() {
                 self.send(Cmd::Link(room.clone(), id.clone()));
             }
-            if ui.button("View source").clicked() {
+            if ui.button(tr("View source")).clicked() {
                 self.view_source(room.clone(), id.clone());
             }
             if let Some(m) = &media
-                && ui.button("Download").clicked()
+                && ui.button(tr("Download")).clicked()
             {
                 self.download(m);
             }
             if (i.own || self.can_redact)
                 && ui
-                    .button(RichText::new("Remove").color(c(CRITICAL)))
+                    .button(RichText::new(tr("Remove")).color(c(CRITICAL)))
                     .clicked()
             {
                 self.removing = Some(id.clone());
@@ -183,7 +189,7 @@ impl Maser {
         let mut close = false;
         let resp = dialog(egui::Id::unique("source"), ctx).show(ctx, |ui| {
             ui.set_width(WIDE);
-            ui.label(bold("Event source").size(FONT_SIZE_HEADING_SM));
+            ui.label(bold(tr("Event source")).size(FONT_SIZE_HEADING_SM));
             ui.label(
                 RichText::new(&id)
                     .size(FONT_SIZE_BODY_SM)
@@ -207,11 +213,11 @@ impl Maser {
                 }
             }
             buttons(ui, |ui| {
-                if ui.add(action("Close", Act::Secondary)).clicked() {
+                if ui.add(action(tr("Close"), Act::Secondary)).clicked() {
                     close = true;
                 }
                 if let Some(j) = &json
-                    && ui.add(action("Copy", Act::Secondary)).clicked()
+                    && ui.add(action(tr("Copy"), Act::Secondary)).clicked()
                 {
                     ui.ctx().copy_text(j.clone());
                 }
@@ -243,18 +249,18 @@ impl Maser {
         let (mut close, mut pack) = (false, false);
         let resp = dialog(egui::Id::unique("settings"), ctx).show(ctx, |ui| {
             ui.set_width(WIDE);
-            ui.label(bold("Settings").size(FONT_SIZE_HEADING_SM));
+            ui.label(bold(tr("Settings")).size(FONT_SIZE_HEADING_SM));
             ui.add_space(SPACE_4X);
             let (mut tab, mut q) = std::mem::take(&mut self.settings_at);
             let icon = self.icon(ctx, "search");
             let input = egui::Id::unique("settings search");
-            let field = search(ui, input, icon, &mut q, "Search settings");
+            let field = search(ui, input, icon, &mut q, tr("Search settings"));
             if unclaimed(ctx) {
                 field.request_focus();
             }
             let words: Vec<String> = q.split_whitespace().map(str::to_lowercase).collect();
             let mut current = words.is_empty().then_some(tab);
-            if tabs(ui, &SETTINGS_TABS, &mut current) {
+            if tabs(ui, &SETTINGS_TABS.map(tr), &mut current) {
                 (tab, q) = (current.unwrap_or(tab), String::new());
             }
             ui.add_space(SPACE_5X);
@@ -266,7 +272,7 @@ impl Maser {
                     ui.spacing_mut().item_spacing.y = SPACE_2X;
                     let mut last = None;
                     for (at, setting, found_by) in SETTINGS {
-                        let name = SETTINGS_TABS[at].to_lowercase();
+                        let (name, found_by) = (tr(SETTINGS_TABS[at]).to_lowercase(), tr(found_by));
                         let hit = match words.is_empty() {
                             true => at == tab,
                             false => words.iter().all(|w| {
@@ -280,18 +286,18 @@ impl Maser {
                             ui.add_space(SPACE_3X);
                         }
                         if !words.is_empty() && last != Some(at) {
-                            ui.label(bold(SETTINGS_TABS[at]).color(c(TEXT_SECONDARY)));
+                            ui.label(bold(tr(SETTINGS_TABS[at])).color(c(TEXT_SECONDARY)));
                         }
                         last = Some(at);
                         self.setting(ui, setting, &mut pack);
                     }
                     if last.is_none() {
-                        help(ui, "No settings match.");
+                        help(ui, tr("No settings match."));
                     }
                 });
             self.settings_at = (tab, q);
             buttons(ui, |ui| {
-                close = ui.add(action("Close", Act::Secondary)).clicked()
+                close = ui.add(action(tr("Close"), Act::Secondary)).clicked()
             });
         });
         if pack {
@@ -309,38 +315,57 @@ impl Maser {
         let sorted = self.layout.list != ListStyle::AndyB;
         match setting {
             Setting::Theme => {
-                field_label(ui, "Theme");
+                field_label(ui, tr("Theme"));
                 let mut light = self.layout.light;
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = SPACE_6X;
-                    radio(ui, &mut light, false, "Dark");
-                    radio(ui, &mut light, true, "Light");
+                    radio(ui, &mut light, false, tr("Dark"));
+                    radio(ui, &mut light, true, tr("Light"));
                 });
                 if light != self.layout.light {
                     self.layout.light = light;
                     apply_theme(ui.ctx(), light);
                 }
             }
+            Setting::Language => {
+                field_label(ui, tr("Language"));
+                let mut lang = self.layout.lang.clone();
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = SPACE_6X;
+                    let named = ["English", "Français", "Deutsch"];
+                    radio(ui, &mut lang, String::new(), tr("System"));
+                    for (code, name) in ["en", "fr", "de"].into_iter().zip(named) {
+                        radio(ui, &mut lang, code.to_owned(), name);
+                    }
+                });
+                if lang != self.layout.lang {
+                    i18n::set_lang(&lang);
+                    self.layout.lang = lang;
+                }
+            }
             Setting::Autoplay => {
                 toggle(
                     ui,
                     &mut self.layout.autoplay,
-                    "Always play animated images",
-                    "Otherwise they play while pointed at.",
+                    tr("Always play animated images"),
+                    tr("Otherwise they play while pointed at."),
                 );
             }
             Setting::ListStyle => {
-                field_label(ui, "Layout");
+                field_label(ui, tr("Layout"));
                 for (style, label) in [
-                    (ListStyle::Resizable, "One list, with sections that resize"),
+                    (
+                        ListStyle::Resizable,
+                        tr("One list, with sections that resize"),
+                    ),
                     (
                         ListStyle::Scrolling,
-                        "Sections that each scroll, with lines between them",
+                        tr("Sections that each scroll, with lines between them"),
                     ),
-                    (ListStyle::Whole, "One list, with whole sections"),
+                    (ListStyle::Whole, tr("One list, with whole sections")),
                     (
                         ListStyle::AndyB,
-                        "AndyB roomlist: what is unread, most pressing first, then the rest",
+                        tr("AndyB roomlist: what is unread, most pressing first, then the rest"),
                     ),
                 ] {
                     radio(ui, &mut self.layout.list, style, label);
@@ -350,15 +375,15 @@ impl Maser {
                 ui.add_enabled_ui(sorted, |ui| {
                     let (among, label) = match setting {
                         Setting::MentionsFirst => {
-                            (&mut self.layout.mentions_among, "Mentions first")
+                            (&mut self.layout.mentions_among, tr("Mentions first"))
                         }
-                        _ => (&mut self.layout.notifs_among, "Notifications first"),
+                        _ => (&mut self.layout.notifs_among, tr("Notifications first")),
                     };
                     let mut first = !*among;
                     let what = if setting == Setting::MentionsFirst {
-                        "Rooms you are mentioned in come first in each section."
+                        tr("Rooms you are mentioned in come first in each section.")
                     } else {
-                        "Rooms with notifications come first in each section."
+                        tr("Rooms with notifications come first in each section.")
                     };
                     if toggle(ui, &mut first, label, what).clicked() {
                         *among = !first;
@@ -369,12 +394,12 @@ impl Maser {
             }
             Setting::SortBy => {
                 ui.add_enabled_ui(sorted, |ui| {
-                    field_label(ui, "Then order rooms by");
+                    field_label(ui, tr("Then order rooms by"));
                     let was = self.layout.by_name;
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = SPACE_6X;
-                        radio(ui, &mut self.layout.by_name, false, "Most recent");
-                        radio(ui, &mut self.layout.by_name, true, "Name");
+                        radio(ui, &mut self.layout.by_name, false, tr("Most recent"));
+                        radio(ui, &mut self.layout.by_name, true, tr("Name"));
                     });
                     if self.layout.by_name != was {
                         self.order_rooms();
@@ -386,15 +411,15 @@ impl Maser {
                 toggle(
                     ui,
                     &mut self.layout.pills,
-                    "Filter pills",
-                    "Unread, People, Rooms and Mentions, over the list.",
+                    tr("Filter pills"),
+                    tr("Unread, People, Rooms and Mentions, over the list."),
                 );
             }
             Setting::Combined => {
                 toggle(
                     ui,
                     &mut self.layout.combined,
-                    "People and rooms in one section",
+                    tr("People and rooms in one section"),
                     "",
                 );
             }
@@ -408,16 +433,20 @@ impl Maser {
                 );
                 help(
                     ui,
-                     next call.",
+                    tr(
+                         the next call.",
+                    ),
                 );
             }
             Setting::Emoji => {
-                field_label(ui, "Custom emoji");
+                field_label(ui, tr("Custom emoji"));
                 help(
                     ui,
-                    "Yours, for every room. A room's own are in its settings.",
+                    tr("Yours, for every room. A room's own are in its settings."),
                 );
-                *pack |= ui.add(action("Edit my emoji…", Act::Secondary)).clicked();
+                *pack |= ui
+                    .add(action(tr("Edit my emoji…"), Act::Secondary))
+                    .clicked();
             }
             Setting::About => {
                 field_label(ui, &format!("maser {}", crate::update::VERSION));
@@ -426,11 +455,11 @@ impl Maser {
                     help(ui, &self.update_status);
                     // Asked for: one declined with "Later" is offered again.
                     if ui
-                        .add(action("Check for updates", Act::Secondary))
+                        .add(action(tr("Check for updates"), Act::Secondary))
                         .clicked()
                     {
                         self.update_skipped = None;
-                        self.update_status = "Checking…".into();
+                        self.update_status = tr("Checking…").into();
                         crate::update::check();
                     }
                 }
@@ -446,18 +475,18 @@ impl Maser {
         let mut choice = None;
         let resp = dialog(egui::Id::unique("remove"), ctx).show(ctx, |ui| {
             ui.set_width(NARROW);
-            ui.label(bold("Remove this message?").size(FONT_SIZE_HEADING_SM));
+            ui.label(bold(tr("Remove this message?")).size(FONT_SIZE_HEADING_SM));
             ui.add_space(SPACE_1X);
             ui.label(
-                RichText::new("It is removed for everyone, and this cannot be undone.")
+                RichText::new(tr("It is removed for everyone, and this cannot be undone."))
                     .color(c(TEXT_SECONDARY)),
             );
             buttons(ui, |ui| {
                 // Remove has the keyboard (Enter does it) unless Cancel was tabbed to.
-                if confirmed(ui.add(action("Remove", Act::Destructive))) {
+                if confirmed(ui.add(action(tr("Remove"), Act::Destructive))) {
                     choice = Some(true);
                 }
-                if ui.add(action("Cancel", Act::Secondary)).clicked() {
+                if ui.add(action(tr("Cancel"), Act::Secondary)).clicked() {
                     choice = Some(false);
                 }
             });
@@ -481,15 +510,19 @@ impl Maser {
         let resp = dialog(egui::Id::unique("moderate"), ctx).show(ctx, |ui| {
             ui.set_width(NARROW);
             ui.label(
-                bold(format!("{} {user}?", if ban { "Ban" } else { "Remove" }))
-                    .size(FONT_SIZE_HEADING_SM),
+                bold(if ban {
+                    tf!("Ban {user}?", user)
+                } else {
+                    tf!("Remove {user}?", user)
+                })
+                .size(FONT_SIZE_HEADING_SM),
             );
             ui.add_space(SPACE_1X);
             ui.label(
                 RichText::new(if ban {
-                    "They are removed from the room and cannot come back until unbanned."
+                    tr("They are removed from the room and cannot come back until unbanned.")
                 } else {
-                    "They are removed from the room, and can rejoin if it lets them."
+                    tr("They are removed from the room, and can rejoin if it lets them.")
                 })
                 .color(c(TEXT_SECONDARY)),
             );
@@ -497,17 +530,20 @@ impl Maser {
             let edit = ui.add(
                 TextEdit::singleline(&mut reason)
                     .margin(INPUT)
-                    .hint_text("Reason (optional)")
+                    .hint_text(tr("Reason (optional)"))
                     .desired_width(f32::INFINITY),
             );
             if unclaimed(ui.ctx()) {
                 edit.request_focus();
             }
             buttons(ui, |ui| {
-                if confirmed(ui.add(action(if ban { "Ban" } else { "Remove" }, Act::Destructive))) {
+                if confirmed(ui.add(action(
+                    tr(if ban { "Ban" } else { "Remove from room" }),
+                    Act::Destructive,
+                ))) {
                     choice = Some(true);
                 }
-                if ui.add(action("Cancel", Act::Secondary)).clicked() {
+                if ui.add(action(tr("Cancel"), Act::Secondary)).clicked() {
                     choice = Some(false);
                 }
             });
@@ -537,7 +573,7 @@ impl Maser {
         };
         let resp = dialog(egui::Id::unique("history"), ctx).show(ctx, |ui| {
             ui.set_width(MEDIUM);
-            ui.label(bold("Message edits").size(FONT_SIZE_HEADING_SM));
+            ui.label(bold(tr("Message edits")).size(FONT_SIZE_HEADING_SM));
             ui.add_space(SPACE_3X);
             match &versions {
                 None => {
@@ -545,7 +581,8 @@ impl Maser {
                 }
                 Some(v) if v.len() < 2 => {
                     ui.label(
-                        RichText::new("No earlier versions were found.").color(c(TEXT_SECONDARY)),
+                        RichText::new(tr("No earlier versions were found."))
+                            .color(c(TEXT_SECONDARY)),
                     );
                 }
                 Some(v) => {
@@ -557,7 +594,7 @@ impl Maser {
                                 ui.label(
                                     RichText::new(format!(
                                         "{} · {} {}",
-                                        if n == 0 { "Original" } else { "Edited" },
+                                        if n == 0 { tr("Original") } else { tr("Edited") },
                                         day_of(*ts).1,
                                         clock(*ts)
                                     ))
@@ -576,7 +613,9 @@ impl Maser {
                         });
                 }
             }
-            buttons(ui, |ui| ui.add(action("Close", Act::Secondary)).clicked())
+            buttons(ui, |ui| {
+                ui.add(action(tr("Close"), Act::Secondary)).clicked()
+            })
         });
         if resp.inner || resp.should_close() {
             self.history = None;
