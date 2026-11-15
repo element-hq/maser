@@ -32,6 +32,8 @@ pub(crate) struct Block {
     depth: usize,
     markers: Vec<(usize, String)>,
     quote: bool,
+    /// In a code block.
+    pre: bool,
 }
 
 impl Block {
@@ -81,6 +83,7 @@ fn doc(html: &str, len: usize) -> Doc {
         depth: blocks.iter().filter(|b| b.0 == "ul" || b.0 == "ol").count(),
         markers: vec![],
         quote: blocks.iter().any(|b| b.0 == "blockquote"),
+        pre: blocks.iter().any(|b| b.0 == "pre"),
     };
     // (`fresh`: a block has opened and nothing is in it yet, so one opening in it is the same
     // line.)
@@ -350,7 +353,14 @@ pub(crate) fn layouter<'a>(
 }
 
 /// Bullets, numbers and the line beside a quote: beside the lines of the input they are of.
-pub(crate) fn marks(ui: &egui::Ui, doc: &Doc, out: &egui::text_edit::TextEditOutput) {
+/// `under`: a shape kept from before the field was painted, for what goes behind the text (a
+/// code block's background, right across the field).
+pub(crate) fn marks(
+    ui: &egui::Ui,
+    doc: &Doc,
+    out: &egui::text_edit::TextEditOutput,
+    under: egui::layers::ShapeIdx,
+) {
     let (galley, origin) = (&out.galley, out.galley_pos.to_vec2());
     let painter = ui.painter().with_clip_rect(out.text_clip_rect);
     let starts = galley.text().chars().enumerate().filter(|c| c.1 == '\n');
@@ -360,8 +370,17 @@ pub(crate) fn marks(ui: &egui::Ui, doc: &Doc, out: &egui::text_edit::TextEditOut
             .get(n)
             .map(|s| galley.pos_from_cursor(CCursor::new(*s)))
     };
+    let mut code = vec![];
     for (n, block) in doc.lines.iter().enumerate() {
         let Some(at) = row(n) else { break };
+        if block.pre && !(n > 0 && doc.lines[n - 1].pre) {
+            let lines = doc.lines[n..].iter().take_while(|l| l.pre).count();
+            let bottom = row(n + lines).map_or(galley.size().y, |next| next.top());
+            let width = out.response.rect.right() - out.galley_pos.x;
+            let block = Rect::from_min_max(pos2(0.0, at.top()), pos2(width, bottom));
+            let block = block.translate(origin).expand2(egui::vec2(SPACE_1X, 0.0));
+            code.push(egui::Shape::rect_filled(block, 4.0, c(BG_SUBTLE)));
+        }
         for (depth, marker) in &block.markers {
             painter.text(
                 pos2(block.lead_at(*depth) - SPACE_2X, at.center().y) + origin,
@@ -379,6 +398,10 @@ pub(crate) fn marks(ui: &egui::Ui, doc: &Doc, out: &egui::text_edit::TextEditOut
             painter.rect_filled(bar.translate(origin), 1.0, c(TEXT_SECONDARY));
         }
     }
+    // (The field's own clip is as wide as its text: this is as wide as the field.)
+    let clip = Rect::from_x_y_ranges(ui.clip_rect().x_range(), out.text_clip_rect.y_range());
+    let across = ui.painter().with_clip_rect(clip);
+    across.set(under, egui::Shape::Vec(code));
 }
 
 /// Text as Markdown that reads back as that text: a backslash before whatever in it would

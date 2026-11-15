@@ -130,6 +130,7 @@ impl Maser {
         // lines, as the message was.)
         let control = std::mem::take(&mut ui.spacing_mut().interact_size.y);
         ui.add_space(PAD);
+        let under = ui.painter().add(egui::Shape::Noop);
         let out = self.mention_field(
             ui,
             input,
@@ -150,7 +151,7 @@ impl Maser {
         ui.spacing_mut().interact_size.y = control;
         ui.add_space(PAD);
         match &doc {
-            Some(doc) => crate::rte::marks(ui, doc, &out),
+            Some(doc) => crate::rte::marks(ui, doc, &out, under),
             None => {
                 self.edit_swap(&mut text, &mut pills);
                 self.format_bar(ui, input, &out);
@@ -1196,6 +1197,7 @@ impl Maser {
                     let mut layout = doc
                         .as_ref()
                         .map(|d| crate::rte::layouter(d, pills.clone(), fmt.color));
+                    let under = ui.painter().add(egui::Shape::Noop);
                     let out = self.mention_field(
                         ui,
                         input,
@@ -1229,7 +1231,7 @@ impl Maser {
                         .is_none_or(|r| out.galley.layout_from_cursor(r.primary).row == 0);
                     ui.ctx().data_mut(|d| d.insert_temp(input, on_top));
                     match &doc {
-                        Some(doc) => crate::rte::marks(ui, doc, &out),
+                        Some(doc) => crate::rte::marks(ui, doc, &out, under),
                         None => self.format_bar(ui, input, &out),
                     }
                     let edit = out.response.response;
