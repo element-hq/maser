@@ -156,10 +156,21 @@ impl Maser {
             }
             self.edit = None;
             self.focus_composer = true;
-        } else if up {
-            self.edit_step(-1);
-        } else if down {
-            self.edit_step(1);
+        } else if up || down {
+            // Not now: the message it goes to may be yet to be drawn this frame, and there would
+            // then be two of this box in it. `edit_moved` takes it up as the next frame starts.
+            let step: isize = if up { -1 } else { 1 };
+            ui.ctx()
+                .data_mut(|d| d.insert_temp(egui::Id::unique("edit step"), step));
+            ui.ctx().request_repaint();
+        }
+    }
+
+    /// The edit goes to the message before or after, where an arrow key asked last frame.
+    pub(crate) fn edit_moved(&mut self, ctx: &egui::Context) {
+        let step = ctx.data_mut(|d| d.remove_temp::<isize>(egui::Id::unique("edit step")));
+        if let Some(step) = step {
+            self.edit_step(step);
         }
     }
 

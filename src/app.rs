@@ -819,6 +819,7 @@ impl eframe::App for Maser {
         let ctx = ui.ctx().clone();
         let ctx = &ctx;
         track_keys(ctx);
+        self.edit_moved(ctx);
         // Only on the first pass: a snapshot landing between passes would need yet another re-run.
         if ui.ctx().current_pass_index() == 0 {
             while let Ok(f) = self.rx.try_recv() {
