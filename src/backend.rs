@@ -209,47 +209,55 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
     let mut last_rooms: Vec<RoomSummary> = vec![];
     let (avatar_tx, mut avatar_rx) = tokio::sync::mpsc::unbounded_channel();
 
-    // Restore the saved sessions.
+    // Restore the saved sessions: all at once (each opens its stores, which is most of launch),
+    // kept in their order.
     let mut failed = None;
-    for dir in slots() {
-        let Ok(bytes) = std::fs::read(dir.join("session.json")) else {
-            continue;
-        };
-        // (How long each part of it takes goes to the log: launch is felt.)
-        let (t0, mut t1, mut t2) = (t(), 0.0, 0.0);
-        let restored: anyhow_lite::Result<Sdk> = async {
-            let (hs, saved): (String, Saved) =
-                serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
-            let client = build_client(&hs, &dir).await?;
-            t1 = t();
-            match saved {
-                Saved::Matrix(s) => client.restore_session(s).await,
-                Saved::OAuth { client_id, user } => {
-                    client
-                        .restore_session(OAuthSession {
-                            client_id: ClientId::new(client_id),
-                            user,
-                        })
-                        .await
+    let restoring: Vec<_> = slots()
+        .into_iter()
+        .filter_map(|dir| Some((std::fs::read(dir.join("session.json")).ok()?, dir)))
+        .map(|(bytes, dir)| {
+            let (avatar_tx, ui) = (avatar_tx.clone(), ui.clone());
+            tokio::spawn(async move {
+                // (How long each part of it takes goes to the log: launch is felt.)
+                let (t0, mut t1, mut t2) = (t(), 0.0, 0.0);
+                let restored: anyhow_lite::Result<Sdk> = async {
+                    let (hs, saved): (String, Saved) =
+                        serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+                    let client = build_client(&hs, &dir).await?;
+                    t1 = t();
+                    match saved {
+                        Saved::Matrix(s) => client.restore_session(s).await,
+                        Saved::OAuth { client_id, user } => {
+                            client
+                                .restore_session(OAuthSession {
+                                    client_id: ClientId::new(client_id),
+                                    user,
+                                })
+                                .await
+                        }
+                    }
+                    .map_err(|e| e.to_string())?;
+                    t2 = t();
+                    Sdk::start(client, dir.clone(), avatar_tx, ui).await
                 }
-            }
-            .map_err(|e| e.to_string())?;
-            t2 = t();
-            Sdk::start(client, dir.clone(), avatar_tx.clone(), ui.clone()).await
-        }
-        .await;
-        note(&format!(
-            "launch: {} restored by {:.0} ms: stores {:.0}, session {:.0}, start {:.0}",
-            dir.file_name().unwrap_or_default().to_string_lossy(),
-            t() * 1e3,
-            (t1 - t0) * 1e3,
-            (t2 - t1) * 1e3,
-            (t() - t2) * 1e3
-        ));
-        match restored {
+                .await;
+                note(&format!(
+                    "launch: {} restored by {:.0} ms: stores {:.0}, session {:.0}, start {:.0}",
+                    dir.file_name().unwrap_or_default().to_string_lossy(),
+                    t() * 1e3,
+                    (t1 - t0) * 1e3,
+                    (t2 - t1) * 1e3,
+                    (t() - t2) * 1e3
+                ));
+                restored.map_err(|e| format!("{}: {e}", dir.display()))
+            })
+        })
+        .collect();
+    for r in restoring {
+        match r.await.unwrap_or_else(|e| Err(e.to_string())) {
             Ok(s) => accounts.push(s),
             Err(e) => {
-                eprintln!("maser: restoring {}: {e}", dir.display());
+                eprintln!("maser: restoring {e}");
                 failed = Some(e);
             }
         }
