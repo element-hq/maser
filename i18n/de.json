@@ -396,5 +396,6 @@
   "The download is maser {version}, which is not newer than this one": "Der Download ist maser {version} und damit nicht neuer als diese Version",
   "Could not replace the app: {err}": "Die App konnte nicht ersetzt werden: {err}",
   "You have {VERSION}.": "Du hast {VERSION}.",
-  "language langue sprache english français deutsch": "language langue sprache english français deutsch"
+  "language langue sprache english français deutsch": "language langue sprache english français deutsch",
+  " to ": " auf "
 }

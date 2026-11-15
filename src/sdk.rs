@@ -266,7 +266,7 @@ pub(crate) struct Sdk {
     /// follows new replies).
     pub(crate) thread_list: Option<(OwnedRoomId, Arc<ThreadListService>)>,
     /// What reactions previewed in the room list were to: the target event's first line.
-    pub(crate) reacted: Arc<std::sync::Mutex<HashMap<matrix_sdk::ruma::OwnedEventId, String>>>,
+    pub(crate) reacted: Reacted,
     /// The display names of those the room list's previews are by, per room (None: they have
     /// none); `name_senders` fills it.
     senders: HashMap<(OwnedRoomId, OwnedUserId), Option<String>>,
@@ -1025,11 +1025,11 @@ impl Sdk {
                 let emoji = match &latest {
                     LatestEventValue::Remote(ev) => content(ev).and_then(|c| {
                         let key = c.get("m.relates_to")?.get("key")?.as_str()?;
-                        let who = preview.as_ref()?.split_once(" reacted ")?.0;
+                        let who = preview.as_ref()?.split_once(tr(" reacted "))?.0;
                         key.starts_with("mxc://").then(|| {
                             let src = key.replace('"', "");
                             (
-                                format!("{who} reacted "),
+                                format!("{who}{}", tr(" reacted ")),
                                 format!("<img data-mx-emoticon src=\"{src}\">"),
                             )
                         })
@@ -1205,7 +1205,7 @@ impl Sdk {
                     self.reacted
                         .lock()
                         .unwrap()
-                        .insert(to.clone(), String::new());
+                        .insert(to.clone(), Default::default());
                     let (cache, room, to) = (self.reacted.clone(), room.clone(), to.clone());
                     tokio::spawn(async move {
                         let body = room
@@ -1219,28 +1219,35 @@ impl Sdk {
                                     .flatten()
                             })
                             .and_then(|c| {
-                                Some(
-                                    clip(
-                                        strip_reply_fallback(c.get("body")?.as_str()?)
-                                            .lines()
-                                            .next()
-                                            .unwrap_or(""),
-                                        60,
-                                    )
-                                    .to_owned(),
+                                let plain = clip(
+                                    strip_reply_fallback(c.get("body")?.as_str()?)
+                                        .lines()
+                                        .next()
+                                        .unwrap_or(""),
+                                    60,
                                 )
+                                .to_owned();
+                                // As it was formatted, where it was (not its markdown).
+                                let html = c
+                                    .get("formatted_body")
+                                    .and_then(|f| f.as_str())
+                                    .map(str::to_owned)
+                                    .unwrap_or_else(|| escape(&plain));
+                                Some((plain, html))
                             })
                             .unwrap_or_default();
                         cache.lock().unwrap().insert(to, body);
                     });
                 }
-                if let (Some(p), Some(b)) = (&mut r.preview, known.filter(|b| !b.is_empty())) {
-                    *p = format!("{p} to {b}");
+                let known = known.filter(|(plain, _)| !plain.is_empty());
+                if let (Some(p), Some((plain, html))) = (&mut r.preview, known) {
+                    let to = tr(" to ");
                     // (After a custom emoji's image too.)
-                    if let Some((_, html)) = &mut r.rich {
-                        let b = b.replace('&', "&amp;").replace('<', "&lt;");
-                        *html = format!("{html} to {b}");
-                    }
+                    r.rich = Some(match r.rich.take() {
+                        Some((lead, emoji)) => (lead, format!("{emoji}{to}{html}")),
+                        None => (format!("{p}{to}"), html),
+                    });
+                    *p = format!("{p}{to}{plain}");
                 }
             }
             // ponytail: only rooms active in the last day or unread are asked, and only for their
@@ -1730,6 +1737,13 @@ impl Sdk {
             }
         });
     }
+}
+
+/// What each reacted-to message says (plain, and as HTML), by its id; empty while being looked up.
+type Reacted = Arc<std::sync::Mutex<HashMap<matrix_sdk::ruma::OwnedEventId, (String, String)>>>;
+
+fn escape(text: &str) -> String {
+    text.replace('&', "&amp;").replace('<', "&lt;")
 }
 
 /// A room's threads, the most recently active first, named by their first message and who sent it.
