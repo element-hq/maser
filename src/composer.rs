@@ -934,6 +934,10 @@ impl Maser {
                 );
                 ui.add_space(SPACE_1X);
             }
+            if !self.in_thread && self.voice_row(ui, indent + AVATAR + gap) {
+                ui.add_space(SPACE_1_5X);
+                return;
+            }
             ui.horizontal(|ui| {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     let enabled = self.selected.is_some();
