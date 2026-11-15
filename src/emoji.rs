@@ -472,32 +472,42 @@ impl Maser {
                     } else {
                         Some(key.clone())
                     } {
-                        if key.starts_with("mxc://")
-                            && !self.draft_pills.contains(&(put.clone(), key.clone()))
+                        // (Into the message being edited, if it was that one's button.)
+                        let for_edit = egui::Id::unique("emoji for edit");
+                        let for_edit = ctx.data(|d| d.get_temp(for_edit)) == Some(true);
+                        let thread = self.in_thread;
+                        let (input, text, pills) = match &mut self.edit {
+                            Some(edit) if for_edit => ("edit input", &mut edit.1, &mut edit.3),
+                            _ => ("composer input", &mut self.draft, &mut self.draft_pills),
+                        };
+                        let input = egui::Id::unique((input, thread));
+                        if key.starts_with("mxc://") && !pills.contains(&(put.clone(), key.clone()))
                         {
-                            self.draft_pills.push((put.clone(), key.clone()));
+                            pills.push((put.clone(), key.clone()));
                         }
-                        let input = egui::Id::unique(("composer input", self.in_thread));
                         let mut state = TextEdit::load_state(ctx, input).unwrap_or_default();
                         let chars: usize = state
                             .cursor
                             .char_range()
                             .map_or(usize::MAX, |r| r.primary.index.into());
-                        let at = self
-                            .draft
+                        let at = text
                             .char_indices()
                             .nth(chars)
-                            .map_or(self.draft.len(), |(b, _)| b);
-                        self.draft.insert_str(at, &put);
+                            .map_or(text.len(), |(b, _)| b);
+                        text.insert_str(at, &put);
                         state
                             .cursor
                             .set_char_range(Some(egui::text::CCursorRange::one(
-                                egui::text::CCursor::new(
-                                    self.draft[..at + put.len()].chars().count(),
-                                ),
+                                egui::text::CCursor::new(text[..at + put.len()].chars().count()),
                             )));
                         state.store(ctx, input);
                         ctx.memory_mut(|m| m.request_focus(input));
+                        // (And for the frames after: the input gives the keyboard up on the
+                        // click that picked this, which it sees after.)
+                        match &mut self.rich.edit {
+                            Some(edit) if for_edit => edit.refocus = 3,
+                            _ => self.rich.refocus = 3,
+                        }
                     }
                 }
             }
