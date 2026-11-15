@@ -27,58 +27,106 @@ enum Setting {
 const SETTINGS_TABS: [&str; 5] = ["Appearance", "Room list", "Calls", "Emoji", "About"];
 /// The height of what is under them.
 const SETTINGS_HEIGHT: f32 = SPACE_64X;
-/// Every setting: the tab it is under, and the (lower case) words the search field finds it by.
-const SETTINGS: [(usize, Setting, &str); 13] = [
-    (0, Setting::Theme, "theme dark light colour color mode"),
+/// Every setting: the tab it is under, and the text it shows (in English), which is what the
+/// search field finds it by and marks.
+// ponytail: these repeat the literals in `setting`; a setting drawn into a list would end that.
+// Buttons, the language chosen and the version are shown but not searched.
+const SETTINGS: [(usize, Setting, &[&str]); 13] = [
+    (0, Setting::Theme, &["Theme", "Dark", "Light"]),
     (
         0,
         Setting::Autoplay,
-        "always play animated images gif autoplay animation",
+        &[
+            "Always play animated images",
+            "Otherwise they play while pointed at.",
+        ],
     ),
     (
         0,
         Setting::Rich,
-        "rich text composer editor format bold italic wysiwyg",
+        &[
+            "Rich text composer",
+            "Format messages as you type them (experimental).",
+        ],
     ),
-    (
-        0,
-        Setting::Language,
-        "language langue sprache english français deutsch",
-    ),
+    (0, Setting::Language, &["Language"]),
     (
         1,
         Setting::ListStyle,
-        "layout sections resize scroll whole andyb roomlist",
+        &[
+            "Layout",
+            "One list, with sections that resize",
+            "Sections that each scroll, with lines between them",
+            "One list, with whole sections",
+            "AndyB roomlist: what is unread, most pressing first, then the rest",
+        ],
     ),
     (
         1,
         Setting::MentionsFirst,
-        "rooms with mentions first order sort",
+        &[
+            "Mentions first",
+            "Rooms you are mentioned in come first in each section.",
+        ],
     ),
     (
         1,
         Setting::NotifsFirst,
-        "rooms with notifications first order sort unread",
+        &[
+            "Notifications first",
+            "Rooms with notifications come first in each section.",
+        ],
     ),
     (
         1,
         Setting::SortBy,
-        "then order rooms by most recent name sort alphabetical",
+        &["Then order rooms by", "Most recent", "Name"],
     ),
     (
         1,
         Setting::Pills,
-        "filter pills unread people rooms mentions",
+        &[
+            "Filter pills",
+            "Unread, People, Rooms and Mentions, over the list.",
+        ],
+    ),
+    (1, Setting::Combined, &["People and rooms in one section"]),
+    (
+        2,
+        Setting::Sfu,
+        &[
+            "SFU",
+            "The csfu server your side of a call publishes on (host:port). Used from the next \
+             call.",
+        ],
     ),
     (
-        1,
-        Setting::Combined,
-        "people and rooms in one section combined dms",
+        3,
+        Setting::Emoji,
+        &[
+            "Custom emoji",
+            "Yours, for every room. A room's own are in its settings.",
+        ],
     ),
-    (2, Setting::Sfu, "sfu call server csfu host port"),
-    (3, Setting::Emoji, "custom emoji edit pack stickers"),
-    (4, Setting::About, "maser version update check about"),
+    (4, Setting::About, &["maser"]),
 ];
+
+/// Whether every one of `words` (lower case) is somewhere in `texts`.
+fn found<'a>(words: &[String], texts: impl Iterator<Item = &'a str>) -> bool {
+    let texts: Vec<String> = texts.map(str::to_lowercase).collect();
+    words
+        .iter()
+        .all(|w| texts.iter().any(|t| t.contains(w.as_str())))
+}
+
+#[test]
+fn settings_are_found_by_what_they_show() {
+    let shown = |n: usize| SETTINGS[n].2.iter().copied();
+    assert!(found(&["dark".into(), "theme".into()], shown(0)));
+    // (Not by words that are not on screen.)
+    assert!(!found(&["gif".into()], shown(1)));
+    assert!(!found(&["dark".into(), "gif".into()], shown(0)));
+}
 
 impl Maser {
     /// The menu opened by right-clicking a message. Called before the timeline is laid out, so
@@ -272,25 +320,32 @@ impl Maser {
                 field.request_focus();
             }
             let words: Vec<String> = q.split_whitespace().map(str::to_lowercase).collect();
-            let mut current = words.is_empty().then_some(tab);
-            if tabs(ui, &SETTINGS_TABS.map(tr), &mut current) {
-                (tab, q) = (current.unwrap_or(tab), String::new());
+            // (Tabs are of no use to a search: what it finds is from any of them. The list takes
+            // their room, so the dialog stays the size it was.)
+            let (bar, top) = (egui::Id::unique("settings tabs"), ui.cursor().top());
+            let mut list = SETTINGS_HEIGHT;
+            if words.is_empty() {
+                let mut current = Some(tab);
+                tabs(ui, &SETTINGS_TABS.map(tr), &mut current);
+                tab = current.unwrap_or(tab);
+                ui.data_mut(|d| d.insert_temp(bar, ui.cursor().top() - top));
+            } else {
+                list += ui.data(|d| d.get_temp::<f32>(bar)).unwrap_or(0.0);
             }
             ui.add_space(SPACE_5X);
             // (As tall whatever is in it: the dialog does not jump about between tabs.)
+            mark(&words);
             egui::ScrollArea::vertical()
-                .max_height(SETTINGS_HEIGHT)
+                .max_height(list)
                 .auto_shrink(false)
                 .show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = SPACE_2X;
                     let mut last = None;
-                    for (at, setting, found_by) in SETTINGS {
-                        let (name, found_by) = (tr(SETTINGS_TABS[at]).to_lowercase(), tr(found_by));
+                    for (at, setting, shown) in SETTINGS {
+                        let name = tr(SETTINGS_TABS[at]);
                         let hit = match words.is_empty() {
                             true => at == tab,
-                            false => words.iter().all(|w| {
-                                found_by.contains(w.as_str()) || name.contains(w.as_str())
-                            }),
+                            false => found(&words, shown.iter().map(|s| tr(s)).chain([name])),
                         };
                         if !hit {
                             continue;
@@ -299,7 +354,11 @@ impl Maser {
                             ui.add_space(SPACE_3X);
                         }
                         if !words.is_empty() && last != Some(at) {
-                            ui.label(bold(tr(SETTINGS_TABS[at])).color(c(TEXT_SECONDARY)));
+                            let mut job = marked(name, FONT_SIZE_BODY_MD, TEXT_SECONDARY);
+                            for s in &mut job.sections {
+                                s.format.font_id.family = bold_family();
+                            }
+                            ui.label(job);
                         }
                         last = Some(at);
                         self.setting(ui, setting, &mut pack);
@@ -308,6 +367,7 @@ impl Maser {
                         help(ui, tr("No settings match."));
                     }
                 });
+            mark(&[]);
             self.settings_at = (tab, q);
             buttons(ui, |ui| {
                 close = ui.add(action(tr("Close"), Act::Secondary)).clicked()
