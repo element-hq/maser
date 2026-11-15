@@ -424,5 +424,21 @@
   "Waiting for {who}…": "Waiting for {who}…",
   "Waiting for {who} to accept…": "Waiting for {who} to accept…",
   "Verify": "Verify",
-  "Send voice message": "Send voice message"
+  "Send voice message": "Send voice message",
+  "Rich text composer": "Rich text composer",
+  "Format messages as you type them (experimental).": "Format messages as you type them (experimental).",
+  "Bold": "Bold",
+  "Italic": "Italic",
+  "Underline": "Underline",
+  "Strikethrough": "Strikethrough",
+  "Code": "Code",
+  "Bulleted list": "Bulleted list",
+  "Numbered list": "Numbered list",
+  "Indent": "Indent",
+  "Unindent": "Unindent",
+  "Quote": "Quote",
+  "Code block": "Code block",
+  "Link": "Link",
+  "Text": "Text",
+  "Address": "Address"
 }

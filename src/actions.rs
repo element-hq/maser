@@ -10,6 +10,7 @@ use super::*;
 enum Setting {
     Theme,
     Autoplay,
+    Rich,
     Language,
     ListStyle,
     MentionsFirst,
@@ -30,7 +31,7 @@ const SETTINGS_HEIGHT: f32 = SPACE_64X;
 /// search field finds it by and marks.
 // ponytail: these repeat the literals in `setting`; a setting drawn into a list would end that.
 // Buttons, the language chosen and the version are shown but not searched.
-const SETTINGS: [(usize, Setting, &[&str]); 12] = [
+const SETTINGS: [(usize, Setting, &[&str]); 13] = [
     (0, Setting::Theme, &["Theme", "Dark", "Light"]),
     (
         0,
@@ -38,6 +39,14 @@ const SETTINGS: [(usize, Setting, &[&str]); 12] = [
         &[
             "Always play animated images",
             "Otherwise they play while pointed at.",
+        ],
+    ),
+    (
+        0,
+        Setting::Rich,
+        &[
+            "Rich text composer",
+            "Format messages as you type them (experimental).",
         ],
     ),
     (0, Setting::Language, &["Language"]),
@@ -421,6 +430,14 @@ impl Maser {
                     tr("Always play animated images"),
                     tr("Otherwise they play while pointed at."),
                 );
+            }
+            Setting::Rich => {
+                // (What is being written goes with it.)
+                let mut rich = self.layout.rich;
+                let what = tr("Format messages as you type them (experimental).");
+                if toggle(ui, &mut rich, tr("Rich text composer"), what).clicked() {
+                    self.toggle_rich();
+                }
             }
             Setting::ListStyle => {
                 field_label(ui, tr("Layout"));

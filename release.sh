@@ -8,7 +8,7 @@ V=${1:?usage: release.sh <version>}
 [ -z "$(git status --porcelain -uno)" ] || { echo "uncommitted changes" >&2; exit 1; }
 cargo fmt --check || { echo "not rustfmt-clean: cargo fmt" >&2; exit 1; }
 : > deps.lock
-for d in matrix-rust-sdk ruma matrix-rust-rtc csfu; do
+for d in matrix-rust-sdk ruma matrix-rust-rtc csfu matrix-rich-text-editor; do
     [ -z "$(git -C "../$d" status --porcelain -uno)" ] || { echo "../$d has uncommitted changes" >&2; exit 1; }
     # A snapshot of HEAD's tree without its history or its .github: the checkouts' own workflows
     # would run there (and pushing them needs a token with the `workflow` scope).

@@ -31,6 +31,7 @@ mod login;
 mod media;
 mod modals;
 mod panels;
+mod rich;
 mod roomlist;
 mod rooms;
 mod rtc;
@@ -285,6 +286,7 @@ struct View {
     typing_hole: bool,
     draft: String,
     draft_pills: Vec<(String, String)>,
+    rich: rich::Rich,
     compose: Compose,
     edit: Option<(String, String, bool, Vec<(String, String)>)>,
     focus_composer: bool,
@@ -370,6 +372,9 @@ struct Persisted {
     /// activity. (Named for what is off, so that a layout saved before them reads as it was.)
     #[serde(default)]
     mentions_among: bool,
+    /// The composer is the rich text editor (a spike).
+    #[serde(default)]
+    rich: bool,
     #[serde(default)]
     notifs_among: bool,
     #[serde(default)]
@@ -1262,6 +1267,7 @@ struct Maser {
     share_ask: Option<live::ShareAsk>,
     shares: Vec<live::Share>,
     voice: voice::Voice,
+    rich: rich::Rich,
 }
 
 /// A line for the log (stderr: ~/.maser/maser.log when launched as an app), with the time.
