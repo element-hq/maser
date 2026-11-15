@@ -100,6 +100,53 @@ fn body(text: &str, size: f32, color: Tok) -> RichText {
         .line_height(Some(size * FONT_LINE_HEIGHT_REGULAR))
 }
 
+thread_local! { static MARKED: std::cell::RefCell<Vec<String>> = Default::default(); }
+
+/// The (lower case) words that labels drawn from here on mark where they have them: what a
+/// search is for. None, to stop.
+pub(crate) fn mark(words: &[String]) {
+    MARKED.with(|m| *m.borrow_mut() = words.to_vec());
+}
+
+/// Body text as `body` has it, with any of the words being searched for marked.
+pub(crate) fn marked(text: &str, size: f32, color: Tok) -> LayoutJob {
+    let format = |hit| TextFormat {
+        font_id: FontId::proportional(size),
+        color: c(color),
+        line_height: Some(size * FONT_LINE_HEIGHT_REGULAR),
+        background: if hit {
+            c(BG_BADGE_ACCENT)
+        } else {
+            Color32::TRANSPARENT
+        },
+        ..Default::default()
+    };
+    let (lower, mut hit) = (text.to_lowercase(), vec![false; text.len()]);
+    // ponytail: text whose lower case is another length (rare) is not marked; map the indices
+    // back if a language needs it.
+    if lower.len() == text.len() {
+        MARKED.with(|m| {
+            for word in m.borrow().iter() {
+                for (at, _) in lower.match_indices(word.as_str()) {
+                    hit[at..at + word.len()].fill(true);
+                }
+            }
+        });
+    }
+    let (mut job, mut from) = (LayoutJob::default(), 0);
+    while from < text.len() {
+        let to = (from..text.len()).find(|i| hit[*i] != hit[from]);
+        let to = to.unwrap_or(text.len());
+        job.append(
+            text.get(from..to).unwrap_or_default(),
+            0.0,
+            format(hit[from]),
+        );
+        from = to;
+    }
+    job
+}
+
 /// Dialog widths: confirmations, forms, and things to read.
 pub(crate) const NARROW: f32 = 320.0;
 pub(crate) const MEDIUM: f32 = 440.0;
@@ -326,7 +373,7 @@ fn inline(
     let wrap = (ui.available_width() - size.x - SPACE_3X).max(SPACE_20X);
     let ink = if enabled { TEXT_PRIMARY } else { TEXT_DISABLED };
     let galley = |text: &str, size: f32, tok: Tok| {
-        egui::WidgetText::from(body(text, size, tok)).into_galley(
+        egui::WidgetText::from(marked(text, size, tok)).into_galley(
             ui,
             Some(egui::TextWrapMode::Wrap),
             wrap,
@@ -503,12 +550,12 @@ pub(crate) fn toggle(ui: &mut Ui, value: &mut bool, label: &str, help: &str) -> 
 
 /// A field's label over it, as Compound's `Field` has them (body-md, 1x apart).
 pub(crate) fn field_label(ui: &mut Ui, text: &str) {
-    ui.label(body(text, FONT_SIZE_BODY_MD, TEXT_PRIMARY));
+    ui.label(marked(text, FONT_SIZE_BODY_MD, TEXT_PRIMARY));
 }
 
 /// A line of help under a field or a group of settings (body-sm, secondary).
 pub(crate) fn help(ui: &mut Ui, text: &str) {
-    ui.label(body(text, FONT_SIZE_BODY_SM, TEXT_SECONDARY));
+    ui.label(marked(text, FONT_SIZE_BODY_SM, TEXT_SECONDARY));
 }
 
 /// Compound's search field (Search.module.css): a 36 px pill with the search icon, its border
