@@ -123,6 +123,7 @@ impl Maser {
             share_ask: None,
             shares: Vec::new(),
             voice: Default::default(),
+            rich: Default::default(),
             topic: None,
             topic_open: false,
             panel: Panel::None,
@@ -212,6 +213,7 @@ impl Maser {
             typing_hole,
             draft,
             draft_pills,
+            rich,
             compose,
             edit,
             focus_composer,
@@ -689,6 +691,7 @@ impl Maser {
         self.edit = None;
         // What was being written stays with the room it was for; this room's (if any) is taken up
         // again.
+        self.rich_leave();
         let left = (
             std::mem::take(&mut self.draft),
             std::mem::take(&mut self.draft_pills),
@@ -699,6 +702,7 @@ impl Maser {
             self.drafts.insert(old, left);
         }
         (self.draft, self.draft_pills) = self.drafts.remove(&id).unwrap_or_default();
+        self.rich_arrive(&id);
         (self.files, self.files_asked) = (None, None);
         self.emoji = None;
         self.emotes.clear();
@@ -1511,6 +1515,21 @@ impl eframe::App for Maser {
                             }));
                             ctx.request_repaint();
                         }
+                    }
+                    // rich turns the rich text composer on, and richtoggle goes between it and
+                    // the plain one; the rest are rich.rs's.
+                    None if k == "rich" => self.layout.rich = true,
+                    None if k == "richtoggle" => self.toggle_rich(),
+                    Some((what @ ("richtype" | "richfmt" | "richkey" | "richpaste"), arg)) => {
+                        self.rich_hook(what, arg)
+                    }
+                    // (And the same in the open thread's composer, with its draft.)
+                    Some((what @ ("threadrichtype" | "threadrichfmt" | "threadrichkey"), arg)) => {
+                        self.within(true, |m| m.rich_hook(&what[6..], arg))
+                    }
+                    Some(("threaddraft", text)) => {
+                        let text = text.replace('_', " ").replace('|', "\n");
+                        self.within(true, |m| m.draft = text);
                     }
                     // draft:<text> puts that in the composer (_ a space, | a line break).
                     Some(("draft", text)) => {
