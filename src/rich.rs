@@ -976,6 +976,8 @@ struct Link {
     with_text: bool,
     editing: bool,
     at: Option<(usize, usize)>,
+    /// The rich composer's: what of the model was selected when it was asked for.
+    of: (usize, usize),
 }
 
 /// The rich composer's document.
@@ -995,9 +997,18 @@ pub(crate) struct Rich {
     /// The draft is this document's text: the rich composer is the one in use here. (Each view,
     /// the room's and a thread's, has its own document, and takes the setting up when shown.)
     on: bool,
+    /// The document of a message being edited in the timeline, which has the composer's ways.
+    pub(crate) edit: Option<Box<Rich>>,
 }
 
 impl Rich {
+    /// Whether the cursor is in a list.
+    pub(crate) fn listed(&self) -> bool {
+        let states = self.model.action_states();
+        let on = |a: A| states.get(&a) == Some(&ActionState::Reversed);
+        on(A::OrderedList) || on(A::UnorderedList)
+    }
+
     pub(crate) fn doc(&self) -> Doc {
         let html = self.model.get_content_as_html().to_string();
         doc(&html, self.model.state.dom.text_len())
@@ -1145,10 +1156,14 @@ impl Rich {
             A::Undo => self.model.undo(),
             A::Redo => self.model.redo(),
             A::Link => {
+                // (What is selected is kept: the input's selection is gone by the time the
+                // dialog is answered.)
+                let (from, to) = self.model.get_selection();
                 let link = |url: String, with_text, editing| Link {
                     url,
                     with_text,
                     editing,
+                    of: (from.into(), to.into()),
                     ..Default::default()
                 };
                 self.link = match self.model.get_link_action() {
@@ -1221,9 +1236,9 @@ impl Maser {
     /// The composer being shown takes up the setting, if it has changed: what is being written
     /// goes along, the one composer's Markdown being the other's document. (Pills are their
     /// labels in both.)
-    pub(crate) fn rich_adopt(&mut self) {
+    pub(crate) fn rich_adopt(&mut self) -> bool {
         if self.rich.on == self.layout.rich {
-            return;
+            return false;
         }
         if self.rich.on {
             self.rich.reconcile(&self.draft.clone(), None);
@@ -1234,6 +1249,7 @@ impl Maser {
             self.draft = self.rich.text();
         }
         (self.rich.on, self.rich.moved) = (self.layout.rich, true);
+        true
     }
 
     /// Leaving a room: what was being written in it is kept as it is formatted.
@@ -1383,6 +1399,7 @@ impl Maser {
         let blocked = [A::OrderedList, A::UnorderedList, A::Quote, A::CodeBlock];
         let blocked = blocked.iter().any(on);
         let code = on(&A::CodeBlock) || on(&A::InlineCode);
+        let listed = on(&A::OrderedList) || on(&A::UnorderedList);
         let (mut act, mut keys) = (self.rich.act.take(), vec![]);
         // Copying and cutting what is selected, and pasting, are the model's where there are
         // formats to keep; the rest is left to the input (what is pasted there is text).
@@ -1419,6 +1436,12 @@ impl Maser {
                         act = Some(format.clone());
                     }
                 }
+                // Tab in a list moves its item in, and Shift-Tab out.
+                if listed && i.consume_key(M::SHIFT, Key::Tab) {
+                    act = Some(A::Unindent);
+                } else if listed && i.consume_key(M::NONE, Key::Tab) {
+                    act = Some(A::Indent);
+                }
                 if i.consume_key(M::COMMAND | M::SHIFT, Key::Z) {
                     act = Some(A::Redo);
                 } else if i.consume_key(M::COMMAND, Key::Z) {
@@ -1438,15 +1461,19 @@ impl Maser {
                 }
             });
         }
-        if act.is_some() || !keys.is_empty() || cut || paste {
+        if let Some(format) = &act {
+            self.rich.toggle(format);
+        }
+        if self.rich.link.is_some() {
+            // (The dialog asking for a link's address has the keyboard.)
+            moved = true;
+            ui.memory_mut(|m| m.surrender_focus(input));
+        } else if act.is_some() || !keys.is_empty() || cut || paste {
             moved = true;
             // (And for the frames after: the input gives the keyboard up on the click of a
             // button of the bar, which it sees after this.)
             ui.memory_mut(|m| m.request_focus(input));
             self.rich.refocus = 3;
-        }
-        if let Some(format) = &act {
-            self.rich.toggle(format);
         }
         for key in keys {
             let _ = match key {
@@ -1470,16 +1497,16 @@ impl Maser {
 
     /// Asking for a link's address (and its text, with nothing selected to be it), for either
     /// composer; the input has the keyboard back once it is answered.
-    pub(crate) fn link_modal(&mut self, ctx: &egui::Context) {
+    pub(crate) fn link_modal(&mut self, ctx: &egui::Context, input: egui::Id) {
         self.rich.refocus = self.rich.refocus.saturating_sub(1);
         if self.rich.refocus > 0 {
-            self.focus_composer = true;
+            ctx.memory_mut(|m| m.request_focus(input));
         }
         let Some(mut link) = self.rich.link.take() else {
             return;
         };
         let (mut save, mut remove, mut cancel) = (false, false, false);
-        let resp = dialog(egui::Id::unique(("rich link", self.in_thread)), ctx).show(ctx, |ui| {
+        let resp = dialog(input.with("link"), ctx).show(ctx, |ui| {
             ui.set_width(NARROW);
             ui.label(bold(tr("Link")).size(FONT_SIZE_HEADING_SM));
             ui.add_space(SPACE_2X);
@@ -1509,6 +1536,9 @@ impl Maser {
         });
         let url = link.url.trim().to_owned();
         let model = &mut self.rich.model;
+        if link.at.is_none() && (save || remove) {
+            model.select(link.of.0.into(), link.of.1.into());
+        }
         if save && !url.is_empty() {
             let label = if link.text.is_empty() {
                 &url
@@ -1531,12 +1561,7 @@ impl Maser {
                     let made = format!("[{}]({url})", s(&chars[from..to]));
                     let end = from + made.chars().count();
                     self.draft = [s(&chars[..from]), made, s(&chars[to..])].concat();
-                    place(
-                        ctx,
-                        egui::Id::unique(("composer input", self.in_thread)),
-                        end,
-                        end,
-                    );
+                    place(ctx, input, end, end);
                 }
                 (_, true) => drop(model.set_link_with_text(
                     url.as_str().into(),
@@ -1544,6 +1569,11 @@ impl Maser {
                     vec![],
                 )),
                 _ => drop(model.set_link(url.as_str().into(), vec![])),
+            }
+            // (The cursor is then after the link.)
+            if link.at.is_none() && !link.with_text {
+                let end = link.of.0.max(link.of.1);
+                self.rich.model.select(end.into(), end.into());
             }
         } else if remove {
             model.remove_links();
@@ -1568,7 +1598,25 @@ impl Maser {
         // The selection, where on screen it starts, and where the bar was: pressing a button of
         // the bar takes the keyboard from the input, whose selection is then this one.
         type At = (usize, usize, egui::Pos2, Rect);
-        let id = egui::Id::unique(("format bar", self.in_thread));
+        let id = input.with("format bar");
+        // The formats' keys do as the bar's buttons do, with or without a selection.
+        if ui.memory(|m| m.has_focus(input))
+            && self.rich.link.is_none()
+            && let Some(range) = out.cursor_range
+        {
+            let key = ui.input_mut(|i| {
+                let pressed = |f: &&(&str, &str, A, Option<egui::Key>)| {
+                    BAR.iter().any(|b| b.0 == f.0)
+                        && f.3
+                            .is_some_and(|k| i.consume_key(egui::Modifiers::COMMAND, k))
+                };
+                FORMATS.iter().find(pressed).map(|f| f.0)
+            });
+            let sel = range.as_sorted_char_range();
+            if let Some(what) = key {
+                self.mark_up(ui.ctx(), input, what, sel.start.0, sel.end.0);
+            }
+        }
         let was: Option<At> = ui.data(|d| d.get_temp(id));
         let over = |w: &At| {
             ui.ctx()
@@ -1616,23 +1664,34 @@ impl Maser {
                         });
                     });
             });
-        let (mut from, mut to) = (from, to);
-        match picked {
-            // (Its address is asked for.)
-            Some("link") => {
-                self.rich.link = Some(Link {
-                    at: Some((from, to)),
-                    ..Default::default()
-                });
-            }
-            Some(what) => {
-                (self.draft, from, to) = marked_up(&self.draft, from, to, what);
-                place(ui.ctx(), input, from, to);
-                self.focus_composer = true;
-            }
-            None => {}
-        }
+        let (from, to) = match picked {
+            Some(what) => self.mark_up(ui.ctx(), input, what, from, to),
+            None => (from, to),
+        };
         ui.data_mut(|d| d.insert_temp::<At>(id, (from, to, at, bar.response.rect)));
+    }
+
+    /// One of `BAR`'s formats on the plain composer's characters `from..to`, as its button or
+    /// key asks: where those characters then are. (A link's address is asked for.)
+    fn mark_up(
+        &mut self,
+        ctx: &egui::Context,
+        input: egui::Id,
+        what: &str,
+        from: usize,
+        to: usize,
+    ) -> (usize, usize) {
+        if what == "link" {
+            self.rich.link = Some(Link {
+                at: Some((from, to)),
+                ..Default::default()
+            });
+            return (from, to);
+        }
+        let (text, from, to) = marked_up(&self.draft, from, to, what);
+        (self.draft, self.rich.refocus) = (text, 3);
+        place(ctx, input, from, to);
+        (from, to)
     }
 
     /// The smoke hooks: `richtype:<text>` types at the cursor (_ a space), `richfmt:<icon>` is
