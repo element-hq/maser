@@ -675,6 +675,35 @@ pub(crate) fn stop_of(ctx: &egui::Context, part: &'static str) -> Option<egui::I
         .map(|(_, id)| id)
 }
 
+/// Compound's menu (FloatingMenu.module.css, MenuItem.module.css): a 12 px card with a 1 px
+/// border, and items that are rows across it (padding 2x by 4x, semibold body-md, primary text)
+/// which fill on hover. For `Popup::style`.
+pub(crate) fn menu_style(style: &mut egui::Style) {
+    egui::containers::menu::menu_style(style);
+    style.spacing.menu_margin = egui::Margin::symmetric(0, SPACE_3X as i8);
+    style.spacing.menu_width = 200.0;
+    style.spacing.button_padding = Vec2::new(SPACE_4X, SPACE_2X);
+    style.spacing.item_spacing.y = SPACE_1X;
+    let button = FontId::new(FONT_SIZE_BODY_MD, bold_family());
+    style.text_styles.insert(egui::TextStyle::Button, button);
+    let v = &mut style.visuals;
+    v.menu_corner_radius = SPACE_3X.into();
+    v.window_stroke = Stroke::new(BORDER_WIDTH_1, c(BORDER_INTERACTIVE_SECONDARY));
+    for (w, fill) in [
+        (&mut v.widgets.inactive, None),
+        (&mut v.widgets.hovered, Some(BG_ACTION_SECONDARY_HOVERED)),
+        (&mut v.widgets.active, Some(BG_ACTION_SECONDARY_PRESSED)),
+        (&mut v.widgets.open, Some(BG_ACTION_SECONDARY_HOVERED)),
+    ] {
+        w.corner_radius = 0.0.into();
+        w.expansion = 0.0;
+        w.fg_stroke.color = c(TEXT_PRIMARY);
+        if let Some(fill) = fill {
+            w.weak_bg_fill = c(fill);
+        }
+    }
+}
+
 /// A menu is being opened from the keyboard by `opener`: the keyboard goes to the menu's first
 /// item (`menu_focus`), and back to the opener when the menu is gone (`menu_closed`).
 pub(crate) fn menu_from(ctx: &egui::Context, opener: egui::Id) {
