@@ -420,10 +420,7 @@ impl Maser {
                             send = Some(Cmd::Verify);
                         }
                         ui.add_space(SPACE_3X);
-                        if ui
-                            .button(RichText::new(tr("Log out")).color(c(CRITICAL)))
-                            .clicked()
-                        {
+                        if ui.add(action(tr("Log out"), Act::Destructive)).clicked() {
                             self.logging_out = self.verify_as.clone();
                         }
                     }
