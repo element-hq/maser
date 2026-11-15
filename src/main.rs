@@ -26,6 +26,7 @@ mod cpd;
 mod emoji;
 mod geo;
 mod i18n;
+mod live;
 mod login;
 mod media;
 mod modals;
@@ -718,6 +719,11 @@ enum Cmd {
     Attach(OwnedRoomId, std::path::PathBuf, String),
     /// Send an m.location (lat, lon).
     Location(OwnedRoomId, f64, f64),
+    /// Start sharing live location in the room, for so many ms; then (by whose share it is) a
+    /// beacon of where we are, and the end of it.
+    LiveStart(OwnedRoomId, u64),
+    Beacon(OwnedUserId, OwnedRoomId, f64, f64),
+    LiveStop(OwnedUserId, OwnedRoomId),
     Paginate(OwnedRoomId),
     /// Toggle a reaction (key) on a timeline item (event or transaction id).
     React(OwnedRoomId, String, String),
@@ -1236,6 +1242,9 @@ struct Maser {
     call_tile_h: HashMap<String, u32>,
     /// CoreLocation, started when the location picker first opens.
     geo: Option<geo::Geo>,
+    /// The "share location" dialog, while it asks; and our live shares that are on.
+    share_ask: Option<live::ShareAsk>,
+    shares: Vec<live::Share>,
 }
 
 /// A line for the log (stderr: ~/.maser/maser.log when launched as an app), with the time.

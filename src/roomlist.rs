@@ -17,6 +17,7 @@ impl Maser {
             .show(ui, |ui| {
                 self.room_list_header(ui);
                 let style = self.layout.list;
+                self.share_banner(ui);
                 if self.layout.pills {
                     self.filter_pills(ui);
                 }

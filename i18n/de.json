@@ -395,5 +395,16 @@
   "Could not replace the app: {err}": "Die App konnte nicht ersetzt werden: {err}",
   "You have {VERSION}.": "Du hast {VERSION}.",
   "language langue sprache english français deutsch": "language langue sprache english français deutsch",
-  " to ": " auf "
+  " to ": " auf ",
+  "Share current location…": "Aktuellen Standort teilen…",
+  "Or share your live location:": "Oder teile deinen Live-Standort:",
+  "For 10 minutes": "10 Minuten lang",
+  "For 1 hour": "1 Stunde lang",
+  "For 8 hours": "8 Stunden lang",
+  "Until the end of the day": "Bis zum Ende des Tages",
+  "For this many minutes:": "So viele Minuten lang:",
+  "Share live location": "Live-Standort teilen",
+  "Sharing your live location": "Du teilst deinen Live-Standort",
+  "Stop sharing": "Teilen beenden",
+  "Live location": "Live-Standort"
 }
