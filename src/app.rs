@@ -94,6 +94,7 @@ impl Maser {
             bar: None,
             inject: vec![],
             settings: false,
+            settings_at: Default::default(),
             read_to: None,
             last_input: f64::MIN,
             update: None,
@@ -802,6 +803,7 @@ impl eframe::App for Maser {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         let ctx = &ctx;
+        track_keys(ctx);
         // Only on the first pass: a snapshot landing between passes would need yet another re-run.
         if ui.ctx().current_pass_index() == 0 {
             while let Ok(f) = self.rx.try_recv() {
@@ -1086,6 +1088,10 @@ impl eframe::App for Maser {
                         }
                     }
                     Some(("goto", url)) => self.follow(url),
+                    // appsettings:<text> opens the app's settings with that in its search field.
+                    Some(("appsettings", q)) => {
+                        (self.settings, self.settings_at.1) = (true, q.replace('_', " "));
+                    }
                     // Room dialogs: dialog:dm|create|invite|settings|explore, then find:<search
                     // text>, choose (the first match), roomname:<name>,
                     // roomtopic:<topic>, roomavatar:<path>, public, encrypt, submit.
@@ -1228,9 +1234,9 @@ impl eframe::App for Maser {
                     None if k == "threads" => self.toggle_threads(),
                     None if k == "info" => self.panel = Panel::Info,
                     None if k == "search" => self.search = Some(Search::default()),
-                    None if k == "light" => {
-                        self.layout.light = true;
-                        apply_theme(ctx, true);
+                    None if k == "light" || k == "dark" => {
+                        self.layout.light = k == "light";
+                        apply_theme(ctx, self.layout.light);
                     }
                     None if k == "members" => {
                         if let Some(id) = self.selected.clone() {
@@ -1286,6 +1292,10 @@ impl eframe::App for Maser {
                     // scrolling, whole, AndyB); pills:<yes|no> shows the filter pills and pill:<n> turns
                     // one on or off.
                     None if k == "appsettings" => self.settings = true,
+                    None if k == "gallery" => ctx.data_mut(|d| {
+                        let state = ("Hello world!".to_owned(), true, 2u8, true);
+                        d.insert_temp(egui::Id::unique("gallery"), state);
+                    }),
                     // pack:mine|room opens the image pack editor (on your own pack, or the open
                     // room's); packadd:<path> adds an image to it.
                     Some(("packadd", path)) => {
@@ -1603,6 +1613,7 @@ impl eframe::App for Maser {
             self.moderate_modal(ctx);
             self.upload_modal(ctx);
             self.settings_modal(ctx);
+            gallery(ctx);
             self.pack_modal(ctx);
             self.update_modal(ctx);
             self.history_modal(ctx);

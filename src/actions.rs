@@ -5,6 +5,68 @@ use super::*;
 
 /// `--cpd-color-text-critical-primary`: destructive actions.
 
+/// One of the app's settings.
+#[derive(Clone, Copy, PartialEq)]
+enum Setting {
+    Theme,
+    Autoplay,
+    ListStyle,
+    MentionsFirst,
+    NotifsFirst,
+    SortBy,
+    Pills,
+    Combined,
+    Sfu,
+    Emoji,
+    About,
+}
+
+/// The settings dialog's tabs.
+const SETTINGS_TABS: [&str; 5] = ["Appearance", "Room list", "Calls", "Emoji", "About"];
+/// The height of what is under them.
+const SETTINGS_HEIGHT: f32 = SPACE_64X;
+/// Every setting: the tab it is under, and the (lower case) words the search field finds it by.
+const SETTINGS: [(usize, Setting, &str); 11] = [
+    (0, Setting::Theme, "theme dark light colour color mode"),
+    (
+        0,
+        Setting::Autoplay,
+        "always play animated images gif autoplay animation",
+    ),
+    (
+        1,
+        Setting::ListStyle,
+        "layout sections resize scroll whole andyb roomlist",
+    ),
+    (
+        1,
+        Setting::MentionsFirst,
+        "rooms with mentions first order sort",
+    ),
+    (
+        1,
+        Setting::NotifsFirst,
+        "rooms with notifications first order sort unread",
+    ),
+    (
+        1,
+        Setting::SortBy,
+        "then order rooms by most recent name sort alphabetical",
+    ),
+    (
+        1,
+        Setting::Pills,
+        "filter pills unread people rooms mentions",
+    ),
+    (
+        1,
+        Setting::Combined,
+        "people and rooms in one section combined dms",
+    ),
+    (3, Setting::Emoji, "custom emoji edit pack stickers"),
+    (4, Setting::About, "maser version update check about"),
+];
+
 impl Maser {
     /// The menu opened by right-clicking a message. Called before the timeline is laid out, so
     /// the click that opens it is over by the time the popup looks for one to close on.
@@ -140,8 +202,7 @@ impl Maser {
                         });
                 }
             }
-            ui.add_space(SPACE_2X);
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            buttons(ui, |ui| {
                 if ui.add(action("Close", Act::Secondary)).clicked() {
                     close = true;
                 }
@@ -169,120 +230,64 @@ impl Maser {
         }
     }
 
-    /// The app's settings: the theme, and how the room list is laid out.
+    /// The app's settings: a tab for each group of them, or (with something in the search field)
+    /// every one that matches, under the name of the tab it is in.
     pub(crate) fn settings_modal(&mut self, ctx: &egui::Context) {
         if !self.settings {
             return;
         }
         let (mut close, mut pack) = (false, false);
         let resp = dialog(egui::Id::unique("settings"), ctx).show(ctx, |ui| {
-            ui.set_width(MEDIUM);
+            ui.set_width(WIDE);
             ui.label(bold("Settings").size(FONT_SIZE_HEADING_SM));
-            section(ui, "Theme");
-            let mut light = self.layout.light;
-            ui.horizontal(|ui| {
-                ui.radio_value(&mut light, false, "Dark");
-                ui.radio_value(&mut light, true, "Light");
-            });
-            if light != self.layout.light {
-                self.layout.light = light;
-                apply_theme(ui.ctx(), light);
+            ui.add_space(SPACE_4X);
+            let (mut tab, mut q) = std::mem::take(&mut self.settings_at);
+            let icon = self.icon(ctx, "search");
+            let input = egui::Id::unique("settings search");
+            let field = search(ui, input, icon, &mut q, "Search settings");
+            if unclaimed(ctx) {
+                field.request_focus();
             }
-            ui.add_space(SPACE_1X);
-            ui.checkbox(
-                &mut self.layout.autoplay,
-                "Always play animated images (otherwise while pointed at)",
-            );
-            section(ui, "Room list");
-            for (style, label) in [
-                (ListStyle::Resizable, "One list, with sections that resize"),
-                (
-                    ListStyle::Scrolling,
-                    "Sections that each scroll, with lines between them",
-                ),
-                (ListStyle::Whole, "One list, with whole sections"),
-                (
-                    ListStyle::AndyB,
-                    "AndyB roomlist: what is unread, most pressing first, then the rest",
-                ),
-            ] {
-                ui.radio_value(&mut self.layout.list, style, label);
+            let words: Vec<String> = q.split_whitespace().map(str::to_lowercase).collect();
+            let mut current = words.is_empty().then_some(tab);
+            if tabs(ui, &SETTINGS_TABS, &mut current) {
+                (tab, q) = (current.unwrap_or(tab), String::new());
             }
-            ui.add_space(SPACE_1X);
-            // (Not AndyB's, which is an order of its own.)
-            ui.add_enabled_ui(self.layout.list != ListStyle::AndyB, |ui| {
-                let was = (
-                    self.layout.mentions_among,
-                    self.layout.notifs_among,
-                    self.layout.by_name,
-                );
-                let (mut mentions, mut notifs) = (!was.0, !was.1);
-                ui.checkbox(&mut mentions, "Rooms with mentions first in each section");
-                ui.checkbox(
-                    &mut notifs,
-                    "Rooms with notifications first in each section",
-                );
-                (self.layout.mentions_among, self.layout.notifs_among) = (!mentions, !notifs);
-                ui.horizontal(|ui| {
-                    ui.label("Then");
-                    ui.radio_value(&mut self.layout.by_name, false, "the most recent first");
-                    ui.radio_value(&mut self.layout.by_name, true, "by name");
-                });
-                let now = (
-                    self.layout.mentions_among,
-                    self.layout.notifs_among,
-                    self.layout.by_name,
-                );
-                if now != was {
-                    self.order_rooms();
-                }
-            });
-            ui.add_space(SPACE_1X);
-            ui.checkbox(
-                &mut self.layout.pills,
-                "Filter pills (Unread, People, Rooms, Mentions)",
-            );
-            ui.checkbox(&mut self.layout.combined, "People and rooms in one section");
-            section(ui, "Calls");
-            ui.horizontal(|ui| {
-                ui.label("SFU");
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.layout.sfu)
-                        .hint_text(crate::rtc::SFU)
-                        .desired_width(f32::INFINITY),
-                )
-                .on_hover_text(
-                        Used from the next call.",
-                );
-            });
-            section(ui, "Custom emoji");
-            ui.horizontal(|ui| {
-                if ui.button("Edit my emoji…").clicked() {
-                    pack = true;
-                }
-                ui.label(RichText::new("A room's are in its settings").color(c(TEXT_SECONDARY)));
-            });
-            ui.add_space(SPACE_3X);
-            ui.label(
-                RichText::new(format!("maser {}", crate::update::VERSION)).color(c(TEXT_SECONDARY)),
-            );
-            // (Builds that update themselves: releases, run from the app bundle.)
-            if crate::update::source().is_some() {
-                ui.horizontal(|ui| {
-                    // Asked for: one declined with "Later" is offered again.
-                    if ui.button("Check for updates").clicked() {
-                        self.update_skipped = None;
-                        self.update_status = "Checking…".into();
-                        crate::update::check();
+            ui.add_space(SPACE_5X);
+            // (As tall whatever is in it: the dialog does not jump about between tabs.)
+            egui::ScrollArea::vertical()
+                .max_height(SETTINGS_HEIGHT)
+                .auto_shrink(false)
+                .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = SPACE_2X;
+                    let mut last = None;
+                    for (at, setting, found_by) in SETTINGS {
+                        let name = SETTINGS_TABS[at].to_lowercase();
+                        let hit = match words.is_empty() {
+                            true => at == tab,
+                            false => words.iter().all(|w| {
+                                found_by.contains(w.as_str()) || name.contains(w.as_str())
+                            }),
+                        };
+                        if !hit {
+                            continue;
+                        }
+                        if last.is_some() {
+                            ui.add_space(SPACE_3X);
+                        }
+                        if !words.is_empty() && last != Some(at) {
+                            ui.label(bold(SETTINGS_TABS[at]).color(c(TEXT_SECONDARY)));
+                        }
+                        last = Some(at);
+                        self.setting(ui, setting, &mut pack);
                     }
-                    ui.label(RichText::new(&self.update_status).color(c(TEXT_SECONDARY)));
+                    if last.is_none() {
+                        help(ui, "No settings match.");
+                    }
                 });
-            }
-            ui.add_space(SPACE_3X);
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui.add(action("Close", Act::Secondary)).clicked() {
-                    close = true;
-                }
+            self.settings_at = (tab, q);
+            buttons(ui, |ui| {
+                close = ui.add(action("Close", Act::Secondary)).clicked()
             });
         });
         if pack {
@@ -291,6 +296,141 @@ impl Maser {
         }
         if close || resp.should_close() {
             self.settings = false;
+        }
+    }
+
+    /// One of the app's settings, as it is in the settings dialog.
+    fn setting(&mut self, ui: &mut egui::Ui, setting: Setting, pack: &mut bool) {
+        // (AndyB's list is an order of its own: how the others are sorted is not its business.)
+        let sorted = self.layout.list != ListStyle::AndyB;
+        match setting {
+            Setting::Theme => {
+                field_label(ui, "Theme");
+                let mut light = self.layout.light;
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = SPACE_6X;
+                    radio(ui, &mut light, false, "Dark");
+                    radio(ui, &mut light, true, "Light");
+                });
+                if light != self.layout.light {
+                    self.layout.light = light;
+                    apply_theme(ui.ctx(), light);
+                }
+            }
+            Setting::Autoplay => {
+                toggle(
+                    ui,
+                    &mut self.layout.autoplay,
+                    "Always play animated images",
+                    "Otherwise they play while pointed at.",
+                );
+            }
+            Setting::ListStyle => {
+                field_label(ui, "Layout");
+                for (style, label) in [
+                    (ListStyle::Resizable, "One list, with sections that resize"),
+                    (
+                        ListStyle::Scrolling,
+                        "Sections that each scroll, with lines between them",
+                    ),
+                    (ListStyle::Whole, "One list, with whole sections"),
+                    (
+                        ListStyle::AndyB,
+                        "AndyB roomlist: what is unread, most pressing first, then the rest",
+                    ),
+                ] {
+                    radio(ui, &mut self.layout.list, style, label);
+                }
+            }
+            Setting::MentionsFirst | Setting::NotifsFirst => {
+                ui.add_enabled_ui(sorted, |ui| {
+                    let (among, label) = match setting {
+                        Setting::MentionsFirst => {
+                            (&mut self.layout.mentions_among, "Mentions first")
+                        }
+                        _ => (&mut self.layout.notifs_among, "Notifications first"),
+                    };
+                    let mut first = !*among;
+                    let what = if setting == Setting::MentionsFirst {
+                        "Rooms you are mentioned in come first in each section."
+                    } else {
+                        "Rooms with notifications come first in each section."
+                    };
+                    if toggle(ui, &mut first, label, what).clicked() {
+                        *among = !first;
+                        self.order_rooms();
+                    }
+                })
+                .inner
+            }
+            Setting::SortBy => {
+                ui.add_enabled_ui(sorted, |ui| {
+                    field_label(ui, "Then order rooms by");
+                    let was = self.layout.by_name;
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = SPACE_6X;
+                        radio(ui, &mut self.layout.by_name, false, "Most recent");
+                        radio(ui, &mut self.layout.by_name, true, "Name");
+                    });
+                    if self.layout.by_name != was {
+                        self.order_rooms();
+                    }
+                })
+                .inner
+            }
+            Setting::Pills => {
+                toggle(
+                    ui,
+                    &mut self.layout.pills,
+                    "Filter pills",
+                    "Unread, People, Rooms and Mentions, over the list.",
+                );
+            }
+            Setting::Combined => {
+                toggle(
+                    ui,
+                    &mut self.layout.combined,
+                    "People and rooms in one section",
+                    "",
+                );
+            }
+            Setting::Sfu => {
+                field_label(ui, "SFU");
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.layout.sfu)
+                        .hint_text(crate::rtc::SFU)
+                        .margin(INPUT)
+                        .desired_width(f32::INFINITY),
+                );
+                help(
+                    ui,
+                     next call.",
+                );
+            }
+            Setting::Emoji => {
+                field_label(ui, "Custom emoji");
+                help(
+                    ui,
+                    "Yours, for every room. A room's own are in its settings.",
+                );
+                *pack |= ui.add(action("Edit my emoji…", Act::Secondary)).clicked();
+            }
+            Setting::About => {
+                field_label(ui, &format!("maser {}", crate::update::VERSION));
+                // (Builds that update themselves: releases, run from the app bundle.)
+                if crate::update::source().is_some() {
+                    help(ui, &self.update_status);
+                    // Asked for: one declined with "Later" is offered again.
+                    if ui
+                        .add(action("Check for updates", Act::Secondary))
+                        .clicked()
+                    {
+                        self.update_skipped = None;
+                        self.update_status = "Checking…".into();
+                        crate::update::check();
+                    }
+                }
+            }
         }
     }
 
@@ -308,8 +448,7 @@ impl Maser {
                 RichText::new("It is removed for everyone, and this cannot be undone.")
                     .color(c(TEXT_SECONDARY)),
             );
-            ui.add_space(SPACE_3X);
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            buttons(ui, |ui| {
                 // Remove has the keyboard (Enter does it) unless Cancel was tabbed to.
                 if confirmed(ui.add(action("Remove", Act::Destructive))) {
                     choice = Some(true);
@@ -353,15 +492,14 @@ impl Maser {
             ui.add_space(SPACE_2X);
             let edit = ui.add(
                 TextEdit::singleline(&mut reason)
-                    .margin(FIELD)
+                    .margin(INPUT)
                     .hint_text("Reason (optional)")
                     .desired_width(f32::INFINITY),
             );
             if unclaimed(ui.ctx()) {
                 edit.request_focus();
             }
-            ui.add_space(SPACE_3X);
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            buttons(ui, |ui| {
                 if confirmed(ui.add(action(if ban { "Ban" } else { "Remove" }, Act::Destructive))) {
                     choice = Some(true);
                 }
@@ -434,11 +572,7 @@ impl Maser {
                         });
                 }
             }
-            ui.add_space(SPACE_1X);
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.add(action("Close", Act::Secondary)).clicked()
-            })
-            .inner
+            buttons(ui, |ui| ui.add(action("Close", Act::Secondary)).clicked())
         });
         if resp.inner || resp.should_close() {
             self.history = None;

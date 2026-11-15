@@ -334,12 +334,18 @@ impl Maser {
                     Dialog::Create(f, p) => {
                         self.room_form(ui, f, None);
                         ui.add_space(SPACE_2X);
-                        ui.radio_value(
+                        radio(
+                            ui,
                             &mut f.public,
                             false,
                             "Private: by invitation only, encrypted",
                         );
-                        ui.radio_value(&mut f.public, true, "Public: anyone can find and join it");
+                        radio(
+                            ui,
+                            &mut f.public,
+                            true,
+                            "Public: anyone can find and join it",
+                        );
                         ui.add_space(SPACE_2X);
                         ui.label(
                             RichText::new("Invite people")
@@ -354,7 +360,7 @@ impl Maser {
                         ui.add_space(SPACE_2X);
                         ui.add(
                             TextEdit::multiline(&mut f.topic)
-                                .margin(FIELD)
+                                .margin(INPUT)
                                 .hint_text("Topic")
                                 .desired_rows(3)
                                 .desired_width(f32::INFINITY),
@@ -366,7 +372,8 @@ impl Maser {
                                     .color(c(TEXT_SECONDARY)),
                             );
                         } else {
-                            ui.checkbox(
+                            checkbox(
+                                ui,
                                 &mut f.encrypt,
                                 "Turn on end-to-end encryption (it cannot be turned off again)",
                             );
@@ -394,7 +401,7 @@ impl Maser {
                     Dialog::Directory(q, found) => {
                         let edit = ui.add(
                             TextEdit::singleline(q)
-                                .margin(FIELD)
+                                .margin(INPUT)
                                 .hint_text("Search public rooms")
                                 .desired_width(f32::INFINITY),
                         );
@@ -455,97 +462,78 @@ impl Maser {
                     ui.add_space(SPACE_1X);
                     ui.label(RichText::new(e).color(c(CRITICAL)));
                 }
-                ui.add_space(SPACE_3X);
-                // A row of its own height: `with_layout` would take all the height left and centre
-                // them in it.
-                ui.allocate_ui_with_layout(
-                    Vec2::new(ui.available_width(), SPACE_9X),
-                    Layout::right_to_left(Align::Center),
-                    |ui| {
-                        if !action.is_empty()
-                            && confirmed(ui.add_enabled(
-                                ready && !self.dialog_busy,
-                                crate::action(action, Act::Primary),
-                            ))
-                        {
-                            submit = true;
-                        }
-                        if ui
-                            .add(crate::action(
-                                if action.is_empty() { "Close" } else { "Cancel" },
-                                Act::Secondary,
-                            ))
-                            .clicked()
-                        {
-                            close = true;
-                        }
-                        if self.dialog_busy {
-                            ui.spinner();
-                        }
-                        // With several accounts: which of them starts the chat, makes the room or
-                        // joins it.
-                        if self.accounts.len() > 1
-                            && matches!(
-                                d,
-                                Dialog::Dm(_) | Dialog::Create(..) | Dialog::Directory(..)
-                            )
-                            && let Some(me) = self.dialog_as.clone()
-                        {
-                            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                                let mut face =
-                                    |m: &mut Maser, ui: &mut egui::Ui, u: &OwnedUserId| {
-                                        if let Some(a) =
-                                            m.accounts.iter().find(|a| a.user == *u).cloned()
-                                        {
-                                            let (line, _) = ui.allocate_exact_size(
-                                                Vec2::new(3.0, SPACE_6X),
-                                                Sense::hover(),
-                                            );
-                                            m.account_line(ui, line, std::slice::from_ref(u));
-                                            m.avatar(
-                                                ui,
-                                                a.avatar.as_ref(),
-                                                u.as_str(),
-                                                &a.name,
-                                                24.0,
-                                            );
-                                        }
-                                    };
-                                face(self, ui, &me);
-                                egui::ComboBox::from_id_salt("dialog as")
-                                    .selected_text(me.as_str())
-                                    .show_ui(ui, |ui| {
-                                        for u in self
-                                            .accounts
-                                            .iter()
-                                            .map(|a| a.user.clone())
-                                            .collect::<Vec<_>>()
-                                        {
-                                            ui.horizontal(|ui| {
-                                                face(self, ui, &u);
-                                                if ui
-                                                    .selectable_label(u == me, u.as_str())
-                                                    .clicked()
-                                                {
-                                                    self.dialog_as = Some(u.clone());
-                                                    // Each account has its own server's directory.
-                                                    if let Dialog::Directory(q, found) = &mut d {
-                                                        *found = None;
-                                                        self.send_as(
-                                                            Some(u.clone()),
-                                                            Cmd::Rooms(RoomCmd::Directory(
-                                                                q.trim().to_owned(),
-                                                            )),
-                                                        );
-                                                    }
+                buttons(ui, |ui| {
+                    if !action.is_empty()
+                        && confirmed(ui.add_enabled(
+                            ready && !self.dialog_busy,
+                            crate::action(action, Act::Primary),
+                        ))
+                    {
+                        submit = true;
+                    }
+                    if ui
+                        .add(crate::action(
+                            if action.is_empty() { "Close" } else { "Cancel" },
+                            Act::Secondary,
+                        ))
+                        .clicked()
+                    {
+                        close = true;
+                    }
+                    if self.dialog_busy {
+                        ui.spinner();
+                    }
+                    // With several accounts: which of them starts the chat, makes the room or
+                    // joins it.
+                    if self.accounts.len() > 1
+                        && matches!(
+                            d,
+                            Dialog::Dm(_) | Dialog::Create(..) | Dialog::Directory(..)
+                        )
+                        && let Some(me) = self.dialog_as.clone()
+                    {
+                        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                            let mut face = |m: &mut Maser, ui: &mut egui::Ui, u: &OwnedUserId| {
+                                if let Some(a) = m.accounts.iter().find(|a| a.user == *u).cloned() {
+                                    let (line, _) = ui.allocate_exact_size(
+                                        Vec2::new(3.0, SPACE_6X),
+                                        Sense::hover(),
+                                    );
+                                    m.account_line(ui, line, std::slice::from_ref(u));
+                                    m.avatar(ui, a.avatar.as_ref(), u.as_str(), &a.name, 24.0);
+                                }
+                            };
+                            face(self, ui, &me);
+                            egui::ComboBox::from_id_salt("dialog as")
+                                .selected_text(me.as_str())
+                                .show_ui(ui, |ui| {
+                                    for u in self
+                                        .accounts
+                                        .iter()
+                                        .map(|a| a.user.clone())
+                                        .collect::<Vec<_>>()
+                                    {
+                                        ui.horizontal(|ui| {
+                                            face(self, ui, &u);
+                                            if ui.selectable_label(u == me, u.as_str()).clicked() {
+                                                self.dialog_as = Some(u.clone());
+                                                // Each account has its own server's directory.
+                                                if let Dialog::Directory(q, found) = &mut d {
+                                                    *found = None;
+                                                    self.send_as(
+                                                        Some(u.clone()),
+                                                        Cmd::Rooms(RoomCmd::Directory(
+                                                            q.trim().to_owned(),
+                                                        )),
+                                                    );
                                                 }
-                                            });
-                                        }
-                                    });
-                            });
-                        }
-                    },
-                );
+                                            }
+                                        });
+                                    }
+                                });
+                        });
+                    }
+                });
             });
         // (Its emoji have an editor of their own, in this one's place.)
         if let Some(room) = pack {
@@ -581,7 +569,7 @@ impl Maser {
         }
         let edit = ui.add(
             TextEdit::singleline(&mut p.query)
-                .margin(FIELD)
+                .margin(INPUT)
                 .hint_text("Name or @user:server")
                 .desired_width(f32::INFINITY),
         );
@@ -694,7 +682,7 @@ impl Maser {
             }
             let name = ui.add(
                 TextEdit::singleline(&mut f.name)
-                    .margin(FIELD)
+                    .margin(INPUT)
                     .hint_text("Room name")
                     .desired_width(f32::INFINITY),
             );

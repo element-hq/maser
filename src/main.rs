@@ -19,7 +19,9 @@ use std::{
 mod actions;
 mod app;
 mod backend;
+mod blur;
 mod composer;
+mod controls;
 mod cpd;
 mod emoji;
 mod geo;
@@ -36,7 +38,10 @@ mod timeline;
 mod update;
 mod video;
 
-use {actions::*, backend::*, cpd::*, emoji::*, media::*, rooms::*, sdk::*, text::*, timeline::*};
+use {
+    actions::*, backend::*, controls::*, cpd::*, emoji::*, media::*, rooms::*, sdk::*, text::*,
+    timeline::*,
+};
 
 use futures_util::{Stream, StreamExt};
 
@@ -838,55 +843,6 @@ fn rgb(x: u32) -> Color32 {
     Color32::from_rgb((x >> 16) as u8, (x >> 8) as u8, x as u8)
 }
 
-/// Dialog widths: confirmations, forms, and things to read.
-const NARROW: f32 = 320.0;
-const MEDIUM: f32 = 440.0;
-const WIDE: f32 = 560.0;
-
-/// A modal dialog in Compound's shape (padding here; corners, border and shadow from the style).
-fn dialog(id: egui::Id, ctx: &egui::Context) -> egui::Modal {
-    egui::Modal::new(id).frame(egui::Frame::popup(&ctx.global_style()).inner_margin(SPACE_6X as i8))
-}
-
-/// What a dialog's button does: the thing the dialog is for, anything else, or something that
-/// cannot be undone.
-#[derive(Clone, Copy, PartialEq)]
-enum Act {
-    Primary,
-    Secondary,
-    Destructive,
-}
-
-/// A Compound button (a 36 px pill, semibold) for a dialog's actions: `ui.add(action("Save",
-/// Act::Primary))`. Buttons inline in panels and menus are plain `ui.button`s, which the style
-/// keeps smaller.
-// ponytail: the solid kinds have no hover or pressed shade (egui paints an explicit fill as given);
-// a widget of our own if that is missed.
-fn action(text: impl Into<String>, kind: Act) -> egui::Button<'static> {
-    let (fill, ink, edge) = match kind {
-        Act::Primary => (
-            cpd::BG_ACTION_PRIMARY_REST,
-            cpd::TEXT_ON_SOLID_PRIMARY,
-            Stroke::NONE,
-        ),
-        Act::Destructive => (
-            cpd::BG_CRITICAL_PRIMARY,
-            cpd::TEXT_ON_SOLID_PRIMARY,
-            Stroke::NONE,
-        ),
-        Act::Secondary => (
-            BG_CANVAS,
-            TEXT_PRIMARY,
-            Stroke::new(BORDER_WIDTH_1, c(BORDER)),
-        ),
-    };
-    egui::Button::new(bold(text).color(c(ink)))
-        .fill(c(fill))
-        .stroke(edge)
-        .corner_radius(SPACE_9X / 2.0)
-        .min_size(Vec2::new(SPACE_20X, SPACE_9X))
-}
-
 /// Nothing has the keyboard, and it is a dialog field's to take: not in the frame Enter is pressed,
 /// when a one-line field has just let go of it for the dialog's action (`confirmed`) to see.
 fn unclaimed(ctx: &egui::Context) -> bool {
@@ -924,12 +880,6 @@ const MIPPED: egui::TextureOptions = egui::TextureOptions {
 /// The least time between two readings of the member list (each is a pass over the store, on the
 /// loop that everything else waits its turn on).
 const MEMBERS_EVERY: f64 = 3.0;
-
-/// A heading over a group of settings.
-fn section(ui: &mut egui::Ui, title: &str) {
-    ui.add_space(SPACE_4X);
-    ui.label(bold(title).color(c(TEXT_SECONDARY)));
-}
 
 /// A faint wash over the background (hover, placeholders): lighter on dark, darker on light.
 fn veil(alpha: u8) -> Color32 {
@@ -1132,6 +1082,8 @@ struct Maser {
     inject_scroll: Option<f32>,
     /// The app settings dialog is open.
     settings: bool,
+    /// The settings dialog: the tab it is on, and what is in its search field.
+    settings_at: (usize, String),
     /// The newest message a read receipt was asked for (`mark_seen`), and when the user last did
     /// anything.
     read_to: Option<String>,
@@ -1456,7 +1408,7 @@ fn no_literal_sizes() {
             for needle in &needles {
                 let literal = line.match_indices(needle.as_str()).any(|(i, _)| {
                     needle.ends_with("0x")
-                        || needle.starts_with("Modal") && !line.contains("popup(&ctx")
+                        || needle.starts_with("Modal") && !path.ends_with("controls.rs")
                         || line[i + needle.len()..].starts_with(|c: char| c.is_ascii_digit())
                 });
                 assert!(

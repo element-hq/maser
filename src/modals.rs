@@ -402,7 +402,7 @@ impl Maser {
                         ui.add_space(SPACE_3X);
                         ui.add(
                             TextEdit::singleline(&mut self.recovery_key)
-                                .margin(FIELD)
+                                .margin(INPUT)
                                 .hint_text("Recovery key")
                                 .desired_width(f32::INFINITY),
                         );
