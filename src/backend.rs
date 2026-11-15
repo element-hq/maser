@@ -777,28 +777,33 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                             // The custom emoji this account can use here.
                             // ponytail: read as the room opens; packs changed (or another account
                             // taken up) while it is open show on the next open.
-                            let (packs, id2) = (emotes(&s.client, &id).await, id.clone());
-                            // (And the emoji it has used lately: read here too, so what Element
-                            // used since shows.)
-                            let recent = s
-                                .client
-                                .account()
-                                .account_data_raw("io.element.recent_emoji".into())
-                                .await
-                                .ok()
-                                .flatten()
-                                .and_then(|r| {
-                                    serde_json::from_str::<serde_json::Value>(r.json().get()).ok()
-                                })
-                                .map(|v| crate::emoji::recent_parse(&v));
-                            ui.send(move |m| {
-                                if m.selected.as_ref() == Some(&id2) {
-                                    m.emotes = packs;
-                                    if let Some(r) = recent {
-                                        m.recent = r;
+                            // (Off to the side: the room does not wait for its emoji to show.)
+                            let (client, id2, ui2) = (s.client.clone(), id.clone(), ui.clone());
+                            tokio::spawn(async move {
+                                let packs = emotes(&client, &id2).await;
+                                // (And the emoji it has used lately: read here too, so what
+                                // Element used since shows.)
+                                let recent = client
+                                    .account()
+                                    .account_data_raw("io.element.recent_emoji".into())
+                                    .await
+                                    .ok()
+                                    .flatten()
+                                    .and_then(|r| {
+                                        serde_json::from_str::<serde_json::Value>(r.json().get())
+                                            .ok()
+                                    })
+                                    .map(|v| crate::emoji::recent_parse(&v));
+                                ui2.send(move |m| {
+                                    if m.selected.as_ref() == Some(&id2) {
+                                        m.emotes = packs;
+                                        if let Some(r) = recent {
+                                            m.recent = r;
+                                        }
                                     }
-                                }
+                                });
                             });
+                            let t0 = t();
                             // Who is typing, by name, for as long as the room is open (listening
                             // before the room is subscribed to, whose
                             // first response says who is typing now).
@@ -841,8 +846,20 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                                 .set_room_subscriptions(&[&id])
                                 .await;
                             s.live = None;
+                            let t1 = t();
                             if let Some(tl) = s.timeline(&id).await {
+                                let t2 = t();
                                 let (items, stream) = tl.subscribe().await;
+                                static FIRST: std::sync::Once = std::sync::Once::new();
+                                FIRST.call_once(|| {
+                                    note(&format!(
+                                        "launch: room opening: subscription {:.0} ms, timeline \
+                                         {:.0}, its items {:.0}",
+                                        (t1 - t0) * 1e3,
+                                        (t2 - t1) * 1e3,
+                                        (t() - t2) * 1e3
+                                    ))
+                                });
                                 if std::env::var_os("MASER_TRACE").is_some() {
                                     for it in items.iter() {
                                         if let Some(e) = it.as_event() {
