@@ -172,14 +172,14 @@ impl Maser {
             |ui| {
                 let filled = !text.trim().is_empty();
                 let send = ui.add_enabled_ui(filled, |ui| self.icon_button(ui, "send").clicked());
-                if self.rich_button(ui) {
-                    // (The keyboard stays here: `toggle_rich` would give it to the composer.)
-                    (self.layout.rich, self.rich.refocus) = (!self.layout.rich, 3);
-                }
                 let b = self.icon_button(ui, "react").on_hover_text(tr("Emoji"));
                 if b.clicked() {
                     self.emoji = Some((None, b.rect.left_top()));
                     ui.ctx().data_mut(|d| d.insert_temp(for_edit, true));
+                }
+                if self.rich_button(ui) {
+                    // (The keyboard stays here: `toggle_rich` would give it to the composer.)
+                    (self.layout.rich, self.rich.refocus) = (!self.layout.rich, 3);
                 }
                 send.inner
             },
@@ -1101,9 +1101,6 @@ impl Maser {
                             });
                         }
                     });
-                    if enabled && self.rich_button(ui) {
-                        self.toggle_rich();
-                    }
                     if enabled {
                         let b = self.icon_button(ui, "react").on_hover_text(tr("Emoji"));
                         if b.clicked() {
@@ -1111,6 +1108,9 @@ impl Maser {
                             let for_edit = egui::Id::unique("emoji for edit");
                             ui.ctx().data_mut(|d| d.insert_temp(for_edit, false));
                         }
+                    }
+                    if enabled && self.rich_button(ui) {
+                        self.toggle_rich();
                     }
                     // The input, as an edit's is: mentions completed over it, pills in it (the
                     // list's keys go first).
