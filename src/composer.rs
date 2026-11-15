@@ -970,7 +970,7 @@ impl Maser {
                                 {
                                     self.upload(id, path);
                                 }
-                                if ui.button(tr("Record voice message")).clicked() {
+                                if ui.button(tr("Send voice message")).clicked() {
                                     self.record_voice();
                                 }
                                 if ui.button(tr("Share location")).clicked() {

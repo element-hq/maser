@@ -409,7 +409,6 @@
   "Sharing your live location": "Sharing your live location",
   "Stop sharing": "Stop sharing",
   "Live location": "Live location",
-  "Record voice message": "Record voice message",
   "Voice message": "Voice message",
   "The microphone could not be opened: {error}": "The microphone could not be opened: {error}",
   "Recording… {time}": "Recording… {time}",
@@ -424,5 +423,6 @@
   "Confirm that {who} sees the same emoji, in the same order.": "Confirm that {who} sees the same emoji, in the same order.",
   "Waiting for {who}…": "Waiting for {who}…",
   "Waiting for {who} to accept…": "Waiting for {who} to accept…",
-  "Verify": "Verify"
+  "Verify": "Verify",
+  "Send voice message": "Send voice message"
 }

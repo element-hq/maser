@@ -409,7 +409,6 @@
   "Sharing your live location": "Vous partagez votre position en direct",
   "Stop sharing": "Arrêter le partage",
   "Live location": "Position en direct",
-  "Record voice message": "Enregistrer un message vocal",
   "Voice message": "Message vocal",
   "The microphone could not be opened: {error}": "Impossible d’ouvrir le microphone : {error}",
   "Recording… {time}": "Enregistrement… {time}",
@@ -424,5 +423,6 @@
   "Confirm that {who} sees the same emoji, in the same order.": "Confirmez que {who} voit les mêmes émojis, dans le même ordre.",
   "Waiting for {who}…": "En attente de {who}…",
   "Waiting for {who} to accept…": "En attente de l’acceptation de {who}…",
-  "Verify": "Vérifier"
+  "Verify": "Vérifier",
+  "Send voice message": "Envoyer un message vocal"
 }
