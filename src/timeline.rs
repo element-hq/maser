@@ -6,6 +6,13 @@ use super::*;
 /// outside the current one.
 pub(crate) fn day_of(ts: u64) -> (i32, String) {
     use chrono::{Datelike, TimeZone};
+    // (Asked of every item every frame, and chrono's answer is not cheap: remembered by the
+    // quarter of an hour, which every time zone's days begin on.)
+    type Seen = std::cell::RefCell<HashMap<u64, (i32, String)>>;
+    thread_local! { static SEEN: Seen = Default::default(); }
+    if let Some(known) = SEEN.with_borrow(|s| s.get(&(ts / 900_000)).cloned()) {
+        return known;
+    }
     let Some(t) = chrono::Local.timestamp_millis_opt(ts as i64).single() else {
         return (0, String::new());
     };
@@ -14,8 +21,73 @@ pub(crate) fn day_of(ts: u64) -> (i32, String) {
     } else {
         t.format("%A, %-d %B %Y")
     };
-    (t.num_days_from_ce(), label.to_string())
+    let out = (t.num_days_from_ce(), label.to_string());
+    SEEN.with_borrow_mut(|s| s.insert(ts / 900_000, out.clone()));
+    out
 }
+
+/// What the timeline lays out, measures and scrolls by: a message, or a run of state changes
+/// (which fold into a line), with the day pill above it where it is the first of its day.
+pub(crate) struct Block {
+    items: std::ops::Range<usize>,
+    pill: Option<String>,
+    /// The day it is in (what the sticky day shows while it is at the top).
+    day: String,
+    /// A message straight after another from the same sender: no avatar or name.
+    grouped: bool,
+    run: bool,
+}
+
+impl Block {
+    /// What a remembered height was measured for: another shape of the same block is measured
+    /// afresh.
+    fn sig(&self) -> u64 {
+        (self.items.len() as u64) << 2 | (self.pill.is_some() as u64) << 1 | self.grouped as u64
+    }
+}
+
+/// The items as blocks. Day pills (laser's rule): above the first item of each day, and above the
+/// very first only once the room start is loaded, so a partial load doesn't begin with one.
+pub(crate) fn blocks(items: &[Item], at_start: bool) -> Vec<Block> {
+    let mut out: Vec<Block> = Vec::with_capacity(items.len());
+    let mut last_day: Option<i32> = None;
+    let mut prev: Option<(&str, u64)> = None;
+    for (n, i) in items.iter().enumerate() {
+        let (d, day) = day_of(i.ts);
+        let new_day = last_day.is_some_and(|l| l != d) || (last_day.is_none() && at_start);
+        last_day = Some(d);
+        if new_day {
+            prev = None;
+        }
+        let run = matches!(i.kind, Kind::State(_));
+        if run
+            && !new_day
+            && let Some(b) = out.last_mut().filter(|b| b.run)
+        {
+            b.items.end = n + 1;
+            continue;
+        }
+        let grouped = !run
+            && prev.is_some_and(|(s, t)| s == i.sender_id && i.ts.saturating_sub(t) < 5 * 60_000);
+        prev = (!run).then_some((i.sender_id.as_str(), i.ts));
+        out.push(Block {
+            items: n..n + 1,
+            pill: new_day.then(|| day.clone()),
+            day,
+            grouped,
+            run,
+        });
+    }
+    out
+}
+
+/// What a block not yet measured is taken to be tall (the scrollbar's guess; a row is measured
+/// before it comes into view).
+const ROW_GUESS: f32 = 48.0;
+/// How far past the view's edges rows are laid out, so their heights are known before they show.
+const OVER: f32 = 600.0;
+/// The typing line's height.
+const TYPING: f32 = 26.0;
 
 pub(crate) const DAY_PILL: f32 = SPACE_6X;
 /// Seconds the sticky day stays after the last scroll.
@@ -297,6 +369,11 @@ impl Maser {
             });
     }
 
+    /// The open room's (or thread's) messages. It scrolls itself, by item: where it is, is "this
+    /// item's block, this many px of it above the view's top" (`top`; none: at the bottom, where it
+    /// stays as messages come), so history arriving above moves nothing and nothing has to be laid
+    /// out twice to find that out. Only the blocks in view (and `OVER` past it) are laid out; the
+    /// rest are their remembered heights.
     pub(crate) fn timeline(&mut self, ui: &mut egui::Ui) {
         let (indent, gap) = columns(self.in_thread);
         // Nothing yet of a room or thread that is open (each has something: its creation, its
@@ -315,24 +392,62 @@ impl Maser {
             }
             return;
         }
-        // A freshly opened room paints at the top until scroll_to_cursor lands next frame: hide it
-        // until then.
-        if self.rescroll > 0 {
-            ui.set_invisible();
-            // And those passes are not shown at all (once there is something to scroll to): the
-            // frame is run again until the scroll has landed, so nothing blinks on a send or a room
-            // opening.
-            if !self.items.is_empty() {
-                ui.ctx().request_discard("timeline rescroll");
-            }
+        let view = ui.available_rect_before_wrap();
+        ui.allocate_rect(view, Sense::hover());
+        let mut tl = ui.new_child(egui::UiBuilder::new().max_rect(view));
+        tl.set_clip_rect(view.intersect(ui.clip_rect()));
+        let ui = &mut tl;
+        ui.spacing_mut().item_spacing.y = 0.0;
+        let blocks = blocks(&self.items, self.at_start);
+        let n = blocks.len();
+        // (Heights are of rows this wide.)
+        if self.heights.0 != view.width() {
+            self.heights = (view.width(), HashMap::new());
         }
-        // A permalink's event: widen the rendered window to it, or page back towards it.
-        if let Some(g) = self.goto.clone()
-            && self.rescroll == 0
-            && !self.items.is_empty()
-        {
+        // ponytail: every block's height is looked up every frame (a hash each); keep running sums
+        // if rooms with tens of thousands of loaded messages make that show.
+        let hs: Vec<f32> = blocks
+            .iter()
+            .map(|b| {
+                self.heights
+                    .1
+                    .get(&self.items[b.items.start].id)
+                    .filter(|(sig, _)| *sig == b.sig())
+                    .map_or(ROW_GUESS, |(_, h)| *h)
+            })
+            .collect();
+        let tail = if !self.typing.is_empty() || self.typing_hole {
+            TYPING
+        } else {
+            0.0
+        };
+        let total = hs.iter().sum::<f32>() + tail;
+        let block_of = |p: usize| blocks.partition_point(|b| b.items.end <= p);
+        let mut top: Option<(usize, f32)> = self.top.as_ref().and_then(|(id, off)| {
+            Some((
+                block_of(self.items.iter().rposition(|i| i.id == *id)?),
+                *off,
+            ))
+        });
+        // To the newest message (a room just opened, something sent, the button).
+        let jumped = std::mem::take(&mut self.rescroll) > 0;
+        if jumped {
+            top = None;
+        }
+        // A permalink's event: to the middle of the view (for a few frames: its height is a guess
+        // until it has been laid out), or page back towards it.
+        if let Some(g) = self.goto.clone() {
             match self.items.iter().rposition(|i| i.id == g.id) {
-                Some(idx) => self.shown = self.shown.max(self.items.len() - idx + 10),
+                Some(p) => {
+                    let b = block_of(p);
+                    top = Some((b, -(view.height() - hs[b]) / 2.0));
+                    self.flash = Some((g.id.clone(), t() + 2.5));
+                    self.goto = (g.settle > 1).then(|| Goto {
+                        settle: g.settle - 1,
+                        ..g
+                    });
+                    ui.ctx().request_repaint();
+                }
                 None if g.pages < 30 && !self.at_start => {
                     if !self.paginating {
                         self.goto = Some(Goto {
@@ -345,33 +460,75 @@ impl Maser {
                 None => self.goto = None,
             }
         }
-        let mut sa = egui::ScrollArea::vertical()
-            .auto_shrink(false)
-            .stick_to_bottom(true)
-            .id_salt("timeline");
-        if let Some(off) = self.set_offset.take() {
-            sa = sa.vertical_scroll_offset(off);
+        // The wheel (ours while the pointer is on the timeline and nothing over it), the scrollbar
+        // and the smoke hook: up is positive.
+        let mut delta = self.inject_scroll.take().unwrap_or(0.0);
+        if ui.rect_contains_pointer(view) {
+            delta += ui.input_mut(|i| std::mem::take(&mut i.smooth_scroll_delta.y));
         }
-        let mut first = None;
+        let scrolled = delta != 0.0;
+        // Up from the bottom: the block at the view's top is where we are from here on.
+        if delta > 0.0 && top.is_none() {
+            let (mut b, mut acc) = (n, tail);
+            while b > 0 && acc < view.height() {
+                b -= 1;
+                acc += hs[b];
+            }
+            if acc > view.height() {
+                top = Some((b, acc - view.height()));
+            }
+        }
+        if let Some((b, off)) = &mut top {
+            *off -= delta;
+            while *off < 0.0 && *b > 0 {
+                *b -= 1;
+                *off += hs[*b];
+            }
+            *off = off.max(0.0);
+            while *b + 1 < n && *off >= hs[*b] {
+                *off -= hs[*b];
+                *b += 1;
+            }
+            // What is below does not fill the view: at the bottom.
+            if hs[*b..].iter().sum::<f32>() - *off + tail <= view.height() + 0.5 {
+                top = None;
+            }
+        }
+        // The blocks to lay out: from `next` at `y` downwards, each where the one before it ended;
+        // and (scrolled up) those just above the view, each where its remembered height puts it
+        // (out of sight, so a wrong guess there shows nowhere).
+        let mut above: Vec<(usize, f32)> = vec![];
+        let (mut next, mut y) = match top {
+            Some((b, off)) => {
+                let y0 = view.top() - off;
+                let (mut a, mut at) = (b, y0);
+                while a > 0 && y0 - at < OVER {
+                    a -= 1;
+                    at -= hs[a];
+                    above.push((a, at));
+                }
+                (b, y0)
+            }
+            None => {
+                let (mut b, mut acc) = (n, 0.0);
+                while b > 0 && acc < view.height() - tail + OVER {
+                    b -= 1;
+                    acc += hs[b];
+                }
+                (b, view.bottom() - tail - acc)
+            }
+        };
+        self.top = top.map(|(b, off)| (self.items[blocks[b].items.start].id.clone(), off));
         let mut pills: Vec<(Rect, String)> = Vec::new();
-        // Where each rendered day starts (its pill, or the first item when that has none).
+        // Where each block laid out starts, and the day it is in.
         let mut days: Vec<(f32, String)> = Vec::new();
-        let out = sa.show(ui, |ui| {
-            ui.spacing_mut().item_spacing.y = 0.0;
-            if let Some(d) = self.inject_scroll.take() {
-                ui.scroll_with_delta(Vec2::new(0.0, d));
-            }
-            if self.pad > 0.0 {
-                ui.add_space(self.pad);
-            }
-            let items = self.items[self.items.len().saturating_sub(self.shown)..].to_vec();
-            first = items.first().map(|i| i.id.clone());
-            let mut prev: Option<(String, u64)> = None;
+        let mut laid = 0;
+        {
             // The state changes in a row so far: (text, time, the newest item, id).
             let mut run: Vec<(String, u64, bool, String)> = Vec::new();
             // Read receipts on the state changes of a run: shown at the end of its last line.
             let mut run_read: Vec<(String, u64)> = Vec::new();
-            let last_id = items.last().map(|i| i.id.clone());
+            let last_id = self.items.last().map(|i| i.id.clone());
             // A line of what happened, and after it a link (if any): where it was drawn, and
             // whether the link was clicked.
             let system = |ui: &mut egui::Ui, t: &str, ts: u64, last: bool, link: &str| {
@@ -398,9 +555,9 @@ impl Maser {
                 stamp(ui, row, indent, row.center().y, ts, last);
                 (row, clicked)
             };
-            // More than three in a row are one line ("(show\u{a0}all)" opens them out, "(collapse)" on
-            // the first puts them back): where the last line was drawn, and the run
-            // whose link was clicked.
+            // More than three in a row are one line ("(show\u{a0}all)" opens them out, "(collapse)"
+            // on the first puts them back): where the last line was drawn, and the run whose link
+            // was clicked.
             let flush = |ui: &mut egui::Ui,
                          run: &mut Vec<(String, u64, bool, String)>,
                          open: &HashSet<String>| {
@@ -451,507 +608,538 @@ impl Maser {
                     }
                 }};
             }
-            // Day pills (laser's rule): above the first item of each day, and above the very first
-            // only once the room start is loaded, so a partial load doesn't begin with one.
-            let mut last_day: Option<i32> = None;
-            for i in &items {
-                let (d, label) = day_of(i.ts);
-                if last_day.is_some_and(|l| l != d) || (last_day.is_none() && self.at_start) {
-                    flush!(ui);
-                    let band = day_pill(ui, &label);
-                    days.push((band.top(), label.clone()));
-                    pills.push((band, label));
-                    prev = None;
-                } else if last_day.is_none() {
-                    days.push((ui.cursor().top(), label));
-                }
-                last_day = Some(d);
-                let last = last_id.as_ref() == Some(&i.id);
-                if let Kind::State(t) = &i.kind {
-                    run.push((t.clone(), i.ts, last, i.id.clone()));
-                    run_read.extend(i.receipts.iter().cloned());
-                    prev = None;
-                    continue;
-                }
-                flush!(ui);
-                let Kind::Msg {
-                    body,
-                    html,
-                    media,
-                    loc,
-                    emote,
-                    removed,
-                } = &i.kind
-                else {
-                    continue;
-                };
-                let grouped = prev.as_ref().is_some_and(|(s, t)| {
-                    *s == i.sender_id && i.ts.saturating_sub(*t) < 5 * 60_000
-                });
-                prev = Some((i.sender_id.clone(), i.ts));
-                let colour = if i.local || *removed {
-                    c(TEXT_SECONDARY)
+            loop {
+                let (bi, at, down) = if let Some((b, at)) = above.pop() {
+                    (b, at, false)
+                } else if next < n && y < view.bottom() + OVER / 2.0 {
+                    (next, y, true)
                 } else {
-                    ui.visuals().text_color()
+                    break;
                 };
-                let lead = if *emote {
-                    format!("* {} ", i.sender)
-                } else {
-                    String::new()
-                };
-                let text = if !*emote && media.is_none() && loc.is_none() && emoji_only(body) {
-                    Text::plain(body, 2.0 * BODY, colour)
-                } else {
-                    match html {
-                        Some(h) => rich(h, &lead, BODY, colour),
-                        None => Text::plain(&format!("{lead}{body}"), BODY, colour),
-                    }
-                    .leading(LINE)
-                };
-                let text = if i.edited {
-                    text.note("(edited)", &format!("maser:edits/{}", i.id))
-                } else {
-                    text
-                };
-                // Element Web's group layout, measured off it: a new sender's avatar 16 px under
-                // the last line before it (3 of them that line's own), the name 4
-                // px lower than the avatar's top, and 5 px between the name and the
-                // body (so the time, beside the body's first line, clears the
-                // avatar above it).
-                if !grouped {
-                    ui.add_space(SPACE_3X);
-                }
-                // Where we had read up to: a green line that goes after a few seconds (painted
-                // over the gap, so nothing moves when it does).
-                if let Some((id, since)) = &self.marker
-                    && *id == i.id
+                laid += 1;
+                let b = &blocks[bi];
+                let items: Vec<Item> = self.items[b.items.clone()].to_vec();
+                let mut row_ui = ui.new_child(
+                    egui::UiBuilder::new()
+                        .id_salt(("row", &items[0].id))
+                        .max_rect(Rect::from_min_size(
+                            pos2(view.left(), at),
+                            Vec2::new(view.width(), f32::INFINITY),
+                        )),
+                );
                 {
-                    let a = ((READ_LINE - (t() - since)) as f32).clamp(0.0, 1.0);
-                    if a > 0.0 {
-                        let y = ui.cursor().top() - if grouped { 0.0 } else { 6.5 };
-                        ui.painter().hline(
-                            ui.max_rect().x_range(),
-                            y,
-                            Stroke::new(1.5, c(ACCENT).gamma_multiply(a)),
-                        );
-                        ui.ctx().request_repaint();
-                    } else {
-                        self.marker = None;
+                    let ui = &mut row_ui;
+                    days.push((at, b.day.clone()));
+                    if let Some(label) = &b.pill {
+                        pills.push((day_pill(ui, label), label.clone()));
                     }
-                }
-                let bg = ui.painter().add(egui::Shape::Noop);
-                let row = ui
-                    .horizontal_top(|ui| {
-                        if grouped {
-                            ui.add_space(indent + AVATAR + gap);
-                        } else {
-                            let who = Member {
-                                id: i.sender_id.clone(),
-                                name: i.sender.clone(),
-                                avatar: i.avatar.clone(),
-                                resolved: true,
-                            };
-                            ui.add_space(indent);
-                            self.member_avatar(ui, &who, AVATAR);
-                            ui.add_space(gap - ui.spacing().item_spacing.x);
+                    if b.run {
+                        for i in &items {
+                            if let Kind::State(t) = &i.kind {
+                                let last = last_id.as_ref() == Some(&i.id);
+                                run.push((t.clone(), i.ts, last, i.id.clone()));
+                                run_read.extend(i.receipts.iter().cloned());
+                            }
                         }
-                        ui.vertical(|ui| {
-                            ui.set_max_width(
-                                ui.available_width()
-                                    - if self.in_thread {
-                                        thread_margin(i.receipts.len())
-                                    } else {
-                                        RECEIPTS
-                                    },
-                            );
-                            if !grouped {
-                                ui.add_space(SPACE_1X);
-                                if !*emote {
-                                    ui.label(
-                                        bold(&i.sender)
-                                            .size(BODY)
-                                            .line_height(Some(20.0))
-                                            .color(c(decorative(&i.sender_id).1)),
-                                    );
-                                    ui.add_space(SPACE_1X);
+                        flush!(ui);
+                    } else if let Kind::Msg {
+                        body,
+                        html,
+                        media,
+                        loc,
+                        emote,
+                        removed,
+                    } = &items[0].kind
+                    {
+                        let i = &items[0];
+                        let last = last_id.as_ref() == Some(&i.id);
+                        let grouped = b.grouped;
+                        let colour = if i.local || *removed {
+                            c(TEXT_SECONDARY)
+                        } else {
+                            ui.visuals().text_color()
+                        };
+                        let lead = if *emote {
+                            format!("* {} ", i.sender)
+                        } else {
+                            String::new()
+                        };
+                        let text =
+                            if !*emote && media.is_none() && loc.is_none() && emoji_only(body) {
+                                Text::plain(body, 2.0 * BODY, colour)
+                            } else {
+                                match html {
+                                    Some(h) => rich(h, &lead, BODY, colour),
+                                    None => Text::plain(&format!("{lead}{body}"), BODY, colour),
                                 }
-                            }
-                            ui.add_space(LINE_PAD.0);
-                            // What it replies to: who said it, over up to three lines of it
-                            // (formatted as it was), behind a bar. A
-                            // click anywhere on it goes to that message.
-                            if let Some((to, who, what, to_html, to_media)) = &i.reply {
-                                use egui::scroll_area::{ScrollBarVisibility, ScrollSource};
-                                let quote = ui
-                                    .horizontal_top(|ui| {
-                                        ui.add_space(SPACE_3X);
-                                        ui.vertical(|ui| {
-                                            if !who.is_empty() {
-                                                ui.add(
-                                                    Label::new(
-                                                        bold(who)
-                                                            .size(FONT_SIZE_BODY_SM)
-                                                            .color(c(TEXT_SECONDARY)),
-                                                    )
-                                                    .truncate()
-                                                    .selectable(false),
-                                                );
-                                            }
-                                            // (An image or video: its thumbnail in small, not its
-                                            // caption or name.)
-                                            if let Some(m) = to_media {
-                                                self.thumb(ui, m, 48.0);
-                                                return;
-                                            }
-                                            let text = match to_html {
-                                                Some(h) => rich(
-                                                    h,
-                                                    "",
-                                                    FONT_SIZE_BODY_SM,
-                                                    c(TEXT_SECONDARY),
-                                                ),
-                                                None => Text::plain(
-                                                    what,
-                                                    FONT_SIZE_BODY_SM,
-                                                    c(TEXT_SECONDARY),
-                                                ),
-                                            }
-                                            .leading(18.0);
-                                            egui::ScrollArea::vertical()
-                                                .id_salt(("quote", &i.id))
-                                                .max_height(54.0)
-                                                .scroll_source(ScrollSource::NONE)
-                                                .scroll_bar_visibility(
-                                                    ScrollBarVisibility::AlwaysHidden,
-                                                )
-                                                .show(ui, |ui| {
-                                                    text.show(ui, false, Sense::hover())
-                                                });
-                                        });
-                                    })
-                                    .response
-                                    .rect;
-                                ui.painter().rect_filled(
-                                    Rect::from_min_size(
-                                        quote.left_top(),
-                                        Vec2::new(2.0, quote.height()),
-                                    ),
-                                    1.0,
-                                    c(TEXT_SECONDARY),
+                                .leading(LINE)
+                            };
+                        let text = if i.edited {
+                            text.note("(edited)", &format!("maser:edits/{}", i.id))
+                        } else {
+                            text
+                        };
+                        // Element Web's group layout, measured off it: a new sender's avatar 16 px
+                        // under the last line before it (3 of them that line's own), the name 4 px
+                        // lower than the avatar's top, and 5 px between the name and the body (so
+                        // the time, beside the body's first line, clears the avatar above it).
+                        if !grouped {
+                            ui.add_space(SPACE_3X);
+                        }
+                        // Where we had read up to: a green line that goes after a few seconds
+                        // (painted over the gap, so nothing moves when it does).
+                        if let Some((id, since)) = &self.marker
+                            && *id == i.id
+                        {
+                            let a = ((READ_LINE - (t() - since)) as f32).clamp(0.0, 1.0);
+                            if a > 0.0 {
+                                let y = ui.cursor().top() - if grouped { 0.0 } else { 6.5 };
+                                ui.painter().hline(
+                                    ui.max_rect().x_range(),
+                                    y,
+                                    Stroke::new(1.5, c(ACCENT).gamma_multiply(a)),
                                 );
-                                if ui
-                                    .interact(quote, ui.id().with(("quote", &i.id)), Sense::click())
-                                    .on_hover_cursor(egui::CursorIcon::PointingHand)
-                                    .clicked()
-                                {
-                                    self.goto = Some(Goto {
-                                        id: to.clone(),
-                                        pages: 0,
-                                        settle: 3,
-                                    });
-                                }
-                                ui.add_space(SPACE_1_5X);
+                                ui.ctx().request_repaint();
+                            } else {
+                                self.marker = None;
                             }
-                            match (media, loc) {
-                                (Some(m), _) => {
-                                    // One of ours still uploading: narrower by the room its cancel
-                                    // button takes beside it.
-                                    let at = ui
-                                        .scope(|ui| {
-                                            if i.upload.is_some() {
-                                                ui.set_max_width(ui.available_width() - SPACE_10X);
-                                            }
-                                            if m.file {
-                                                self.file_card(ui, m)
+                        }
+                        let bg = ui.painter().add(egui::Shape::Noop);
+                        let row = ui
+                            .horizontal_top(|ui| {
+                                if grouped {
+                                    ui.add_space(indent + AVATAR + gap);
+                                } else {
+                                    let who = Member {
+                                        id: i.sender_id.clone(),
+                                        name: i.sender.clone(),
+                                        avatar: i.avatar.clone(),
+                                        resolved: true,
+                                    };
+                                    ui.add_space(indent);
+                                    self.member_avatar(ui, &who, AVATAR);
+                                    ui.add_space(gap - ui.spacing().item_spacing.x);
+                                }
+                                ui.vertical(|ui| {
+                                    ui.set_max_width(
+                                        ui.available_width()
+                                            - if self.in_thread {
+                                                thread_margin(i.receipts.len())
                                             } else {
-                                                self.media(ui, m)
-                                            }
-                                        })
-                                        .inner;
-                                    if let Some(p) = i.upload {
-                                        progress(ui, at, if m.file { 8.0 } else { 0.0 }, p);
-                                        // Cancelling drops the local echo, and with it the upload
-                                        // (or what is left to send).
-                                        let mut side =
-                                            ui.new_child(egui::UiBuilder::new().max_rect(
-                                                Rect::from_center_size(
-                                                    pos2(at.right() + SPACE_6X, at.center().y),
-                                                    Vec2::splat(SPACE_8X),
-                                                ),
-                                            ));
-                                        if self
-                                            .icon_button(&mut side, "close")
-                                            .on_hover_text("Cancel upload")
-                                            .clicked()
-                                            && let Some(room) = self.selected.clone()
-                                        {
-                                            self.send(Cmd::Redact(room, i.id.clone()));
+                                                RECEIPTS
+                                            },
+                                    );
+                                    if !grouped {
+                                        ui.add_space(SPACE_1X);
+                                        if !*emote {
+                                            ui.label(
+                                                bold(&i.sender)
+                                                    .size(BODY)
+                                                    .line_height(Some(20.0))
+                                                    .color(c(decorative(&i.sender_id).1)),
+                                            );
+                                            ui.add_space(SPACE_1X);
                                         }
                                     }
-                                    if let Some(cap) = &m.caption {
-                                        ui.add_space(SPACE_1X);
-                                        Text::plain(cap, BODY, colour).leading(LINE).show(
-                                            ui,
-                                            false,
-                                            Sense::hover(),
+                                    ui.add_space(LINE_PAD.0);
+                                    // What it replies to: who said it, over up to three lines of it
+                                    // (formatted as it was), behind a bar. A
+                                    // click anywhere on it goes to that message.
+                                    if let Some((to, who, what, to_html, to_media)) = &i.reply {
+                                        use egui::scroll_area::{
+                                            ScrollBarVisibility, ScrollSource,
+                                        };
+                                        let quote = ui
+                                            .horizontal_top(|ui| {
+                                                ui.add_space(SPACE_3X);
+                                                ui.vertical(|ui| {
+                                                    if !who.is_empty() {
+                                                        ui.add(
+                                                            Label::new(
+                                                                bold(who)
+                                                                    .size(FONT_SIZE_BODY_SM)
+                                                                    .color(c(TEXT_SECONDARY)),
+                                                            )
+                                                            .truncate()
+                                                            .selectable(false),
+                                                        );
+                                                    }
+                                                    // (An image or video: its thumbnail in small,
+                                                    // not its caption or name.)
+                                                    if let Some(m) = to_media {
+                                                        self.thumb(ui, m, 48.0);
+                                                        return;
+                                                    }
+                                                    let text = match to_html {
+                                                        Some(h) => rich(
+                                                            h,
+                                                            "",
+                                                            FONT_SIZE_BODY_SM,
+                                                            c(TEXT_SECONDARY),
+                                                        ),
+                                                        None => Text::plain(
+                                                            what,
+                                                            FONT_SIZE_BODY_SM,
+                                                            c(TEXT_SECONDARY),
+                                                        ),
+                                                    }
+                                                    .leading(18.0);
+                                                    egui::ScrollArea::vertical()
+                                                        .id_salt(("quote", &i.id))
+                                                        .max_height(54.0)
+                                                        .scroll_source(ScrollSource::NONE)
+                                                        .scroll_bar_visibility(
+                                                            ScrollBarVisibility::AlwaysHidden,
+                                                        )
+                                                        .show(ui, |ui| {
+                                                            text.show(ui, false, Sense::hover())
+                                                        });
+                                                });
+                                            })
+                                            .response
+                                            .rect;
+                                        ui.painter().rect_filled(
+                                            Rect::from_min_size(
+                                                quote.left_top(),
+                                                Vec2::new(2.0, quote.height()),
+                                            ),
+                                            1.0,
+                                            c(TEXT_SECONDARY),
                                         );
+                                        if ui
+                                            .interact(
+                                                quote,
+                                                ui.id().with(("quote", &i.id)),
+                                                Sense::click(),
+                                            )
+                                            .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                            .clicked()
+                                        {
+                                            self.goto = Some(Goto {
+                                                id: to.clone(),
+                                                pages: 0,
+                                                settle: 3,
+                                            });
+                                        }
+                                        ui.add_space(SPACE_1_5X);
                                     }
-                                }
-                                (None, Some(l)) => {
-                                    self.map_thumb(ui, l, &i.id);
-                                    if !body.is_empty() {
+                                    match (media, loc) {
+                                        (Some(m), _) => {
+                                            // One of ours still uploading: narrower by the room its
+                                            // cancel button takes beside it.
+                                            let at = ui
+                                                .scope(|ui| {
+                                                    if i.upload.is_some() {
+                                                        ui.set_max_width(
+                                                            ui.available_width() - SPACE_10X,
+                                                        );
+                                                    }
+                                                    if m.file {
+                                                        self.file_card(ui, m)
+                                                    } else {
+                                                        self.media(ui, m)
+                                                    }
+                                                })
+                                                .inner;
+                                            if let Some(p) = i.upload {
+                                                progress(ui, at, if m.file { 8.0 } else { 0.0 }, p);
+                                                // Cancelling drops the local echo, and with it the
+                                                // upload (or what is left to send).
+                                                let mut side =
+                                                    ui.new_child(egui::UiBuilder::new().max_rect(
+                                                        Rect::from_center_size(
+                                                            pos2(
+                                                                at.right() + SPACE_6X,
+                                                                at.center().y,
+                                                            ),
+                                                            Vec2::splat(SPACE_8X),
+                                                        ),
+                                                    ));
+                                                if self
+                                                    .icon_button(&mut side, "close")
+                                                    .on_hover_text("Cancel upload")
+                                                    .clicked()
+                                                    && let Some(room) = self.selected.clone()
+                                                {
+                                                    self.send(Cmd::Redact(room, i.id.clone()));
+                                                }
+                                            }
+                                            if let Some(cap) = &m.caption {
+                                                ui.add_space(SPACE_1X);
+                                                Text::plain(cap, BODY, colour).leading(LINE).show(
+                                                    ui,
+                                                    false,
+                                                    Sense::hover(),
+                                                );
+                                            }
+                                        }
+                                        (None, Some(l)) => {
+                                            self.map_thumb(ui, l, &i.id);
+                                            if !body.is_empty() {
+                                                ui.add_space(SPACE_1X);
+                                                text.show(ui, false, Sense::hover());
+                                            }
+                                        }
+                                        (None, None)
+                                            if self.edit.as_ref().is_some_and(|e| e.0 == i.id) =>
+                                        {
+                                            self.edit_box(ui)
+                                        }
+                                        (None, None) => {
+                                            text.show(ui, false, Sense::hover());
+                                        }
+                                    }
+                                    ui.add_space(LINE_PAD.1);
+                                    self.reactions(ui, i);
+                                    // A thread hangs off it: into the thread panel.
+                                    if let Some((n, latest)) = &i.thread
+                                        && !self.in_thread
+                                    {
                                         ui.add_space(SPACE_1X);
-                                        text.show(ui, false, Sense::hover());
+                                        if self.thread_chip(ui, *n, latest.as_ref()) {
+                                            self.open_thread(i.id.clone());
+                                        }
+                                        ui.add_space(SPACE_1X);
+                                    }
+                                });
+                            })
+                            .response
+                            .rect;
+                        // The whole row: where a permalink lands (lit up for a moment), and what
+                        // hovering and right-clicking a message mean.
+                        let full = Rect::from_x_y_ranges(ui.max_rect().x_range(), row.y_range());
+                        // (Lit as Element Web lights it: rounded, from a grid unit left of the
+                        // avatar column.)
+                        let lit = full.with_min_x(full.left() + (indent - SPACE_2X).max(0.0));
+                        let flash = self
+                            .flash
+                            .as_ref()
+                            .filter(|(id, _)| *id == i.id)
+                            .map(|(_, until)| ((until - t()) as f32).clamp(0.0, 1.0))
+                            .filter(|a| *a > 0.0);
+                        // (The pointer on the actions is on the message they are for, though they
+                        // reach over the one above.)
+                        let frame = ui.ctx().cumulative_frame_nr();
+                        let on_bar = self
+                            .bar
+                            .as_ref()
+                            .filter(|(_, r, f)| *f + 1 >= frame && ui.rect_contains_pointer(*r))
+                            .map(|(id, ..)| *id == i.id);
+                        let hovered =
+                            i.remote() && on_bar.unwrap_or_else(|| ui.rect_contains_pointer(full));
+                        if let Some(a) = flash {
+                            ui.painter().set(
+                                bg,
+                                egui::Shape::rect_filled(
+                                    lit,
+                                    8.0,
+                                    c(ACCENT).gamma_multiply(0.35 * a),
+                                ),
+                            );
+                            ui.ctx().request_repaint();
+                        } else if hovered || self.menu.as_ref().is_some_and(|(id, _)| *id == i.id) {
+                            ui.painter()
+                                .set(bg, egui::Shape::rect_filled(lit, 8.0, veil(6)));
+                        }
+                        if hovered
+                            && ui.input(|p| p.pointer.secondary_clicked())
+                            && let Some(pos) = ui.input(|p| p.pointer.interact_pos())
+                        {
+                            self.menu = Some((i.id.clone(), pos));
+                            ui.ctx().request_discard("menu");
+                        }
+                        // Its actions, floating at its top right (as Element's): react, reply,
+                        // thread, edit, and the rest in the menu.
+                        if hovered
+                            && matches!(i.kind, Kind::Msg { removed: false, .. })
+                            && self.edit.as_ref().is_none_or(|e| e.0 != i.id)
+                        {
+                            let acts: Vec<(&'static str, &str)> = [
+                                ("react", "React"),
+                                ("reply", "Reply"),
+                                ("threads", "Reply in thread"),
+                                ("edit", "Edit"),
+                                ("more", "Options"),
+                            ]
+                            .into_iter()
+                            .filter(|(a, _)| match *a {
+                                "threads" => !self.in_thread,
+                                "edit" => i.editable,
+                                _ => true,
+                            })
+                            .collect();
+                            let bar = Rect::from_min_size(
+                                pos2(
+                                    full.right() - SPACE_3X - (acts.len() as f32 * 30.0 + SPACE_1X),
+                                    full.top() - 22.0,
+                                ),
+                                Vec2::new(acts.len() as f32 * 30.0 + SPACE_1X, 32.0),
+                            );
+                            self.bar = Some((i.id.clone(), bar, frame));
+                            ui.painter().rect(
+                                bar,
+                                8.0,
+                                c(BG_CANVAS),
+                                Stroke::new(1.0, c(BORDER)),
+                                egui::StrokeKind::Inside,
+                            );
+                            let mut side = ui.new_child(
+                                egui::UiBuilder::new()
+                                    .max_rect(bar.shrink(3.0))
+                                    .layout(Layout::left_to_right(Align::Center)),
+                            );
+                            side.spacing_mut().item_spacing.x = SPACE_0_5X;
+                            for (act, hint) in acts {
+                                let tex = self.icon(side.ctx(), act);
+                                let (r, resp) = side
+                                    .allocate_exact_size(Vec2::new(SPACE_7X, 26.0), Sense::click());
+                                if resp.hovered() {
+                                    side.painter().rect_filled(r, 6.0, veil(16));
+                                }
+                                egui::Image::from_texture((tex, Vec2::splat(SPACE_12X)))
+                                    .tint(c(if resp.hovered() {
+                                        TEXT_PRIMARY
+                                    } else {
+                                        TEXT_SECONDARY
+                                    }))
+                                    .paint_at(
+                                        &side,
+                                        Rect::from_center_size(r.center(), Vec2::splat(SPACE_5X)),
+                                    );
+                                if !resp
+                                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                    .on_hover_text(hint)
+                                    .clicked()
+                                {
+                                    continue;
+                                }
+                                match act {
+                                    "reply" => self.start_reply(i),
+                                    "threads" => self.open_thread(i.id.clone()),
+                                    "edit" => self.start_edit(i),
+                                    // The emoji picker, or the menu, under the button.
+                                    "react" => {
+                                        self.emoji = Some((
+                                            Some(i.id.clone()),
+                                            r.left_bottom() + Vec2::new(0.0, SPACE_1X),
+                                        ));
+                                        ui.ctx().request_discard("menu");
+                                    }
+                                    _ => {
+                                        self.menu = Some((
+                                            i.id.clone(),
+                                            r.left_bottom() + Vec2::new(0.0, SPACE_1X),
+                                        ));
+                                        ui.ctx().request_discard("menu");
                                     }
                                 }
-                                (None, None) if self.edit.as_ref().is_some_and(|e| e.0 == i.id) => {
-                                    self.edit_box(ui)
-                                }
-                                (None, None) => {
-                                    text.show(ui, false, Sense::hover());
-                                }
                             }
-                            ui.add_space(LINE_PAD.1);
-                            self.reactions(ui, i);
-                            // A thread hangs off it: into the thread panel.
-                            if let Some((n, latest)) = &i.thread
-                                && !self.in_thread
-                            {
-                                ui.add_space(SPACE_1X);
-                                if self.thread_chip(ui, *n, latest.as_ref()) {
-                                    self.open_thread(i.id.clone());
-                                }
-                                ui.add_space(SPACE_1X);
-                            }
-                        });
-                    })
-                    .response
-                    .rect;
-                // The whole row: where a permalink lands (lit up for a moment), and what hovering
-                // and right-clicking a message mean.
-                let full = Rect::from_x_y_ranges(ui.max_rect().x_range(), row.y_range());
-                // (Lit as Element Web lights it: rounded, from a grid unit left of the avatar
-                // column.)
-                let lit = full.with_min_x(full.left() + (indent - SPACE_2X).max(0.0));
-                if let Some(g) = &mut self.goto
-                    && g.id == i.id
-                {
-                    // Several frames, like the jump to the bottom: the layout above is still
-                    // settling.
-                    ui.scroll_to_rect(full, Some(Align::Center));
-                    g.settle -= 1;
-                    if g.settle == 0 {
-                        self.goto = None;
-                    }
-                    self.flash = Some((i.id.clone(), t() + 2.5));
-                    ui.ctx().request_repaint();
-                }
-                let flash = self
-                    .flash
-                    .as_ref()
-                    .filter(|(id, _)| *id == i.id)
-                    .map(|(_, until)| ((until - t()) as f32).clamp(0.0, 1.0))
-                    .filter(|a| *a > 0.0);
-                // (The pointer on the actions is on the message they are for, though they reach
-                // over the one above.)
-                let frame = ui.ctx().cumulative_frame_nr();
-                let on_bar = self
-                    .bar
-                    .as_ref()
-                    .filter(|(_, r, f)| *f + 1 >= frame && ui.rect_contains_pointer(*r))
-                    .map(|(id, ..)| *id == i.id);
-                let hovered =
-                    i.remote() && on_bar.unwrap_or_else(|| ui.rect_contains_pointer(full));
-                if let Some(a) = flash {
-                    ui.painter().set(
-                        bg,
-                        egui::Shape::rect_filled(lit, 8.0, c(ACCENT).gamma_multiply(0.35 * a)),
-                    );
-                    ui.ctx().request_repaint();
-                } else if hovered || self.menu.as_ref().is_some_and(|(id, _)| *id == i.id) {
-                    ui.painter()
-                        .set(bg, egui::Shape::rect_filled(lit, 8.0, veil(6)));
-                }
-                if hovered
-                    && ui.input(|p| p.pointer.secondary_clicked())
-                    && let Some(pos) = ui.input(|p| p.pointer.interact_pos())
-                {
-                    self.menu = Some((i.id.clone(), pos));
-                    ui.ctx().request_discard("menu");
-                }
-                // Its actions, floating at its top right (as Element's): react, reply, thread,
-                // edit, and the rest in the menu.
-                if hovered
-                    && matches!(i.kind, Kind::Msg { removed: false, .. })
-                    && self.edit.as_ref().is_none_or(|e| e.0 != i.id)
-                {
-                    let acts: Vec<(&'static str, &str)> = [
-                        ("react", "React"),
-                        ("reply", "Reply"),
-                        ("threads", "Reply in thread"),
-                        ("edit", "Edit"),
-                        ("more", "Options"),
-                    ]
-                    .into_iter()
-                    .filter(|(a, _)| match *a {
-                        "threads" => !self.in_thread,
-                        "edit" => i.editable,
-                        _ => true,
-                    })
-                    .collect();
-                    let bar = Rect::from_min_size(
-                        pos2(
-                            full.right() - SPACE_3X - (acts.len() as f32 * 30.0 + SPACE_1X),
-                            full.top() - 22.0,
-                        ),
-                        Vec2::new(acts.len() as f32 * 30.0 + SPACE_1X, 32.0),
-                    );
-                    self.bar = Some((i.id.clone(), bar, frame));
-                    ui.painter().rect(
-                        bar,
-                        8.0,
-                        c(BG_CANVAS),
-                        Stroke::new(1.0, c(BORDER)),
-                        egui::StrokeKind::Inside,
-                    );
-                    let mut side = ui.new_child(
-                        egui::UiBuilder::new()
-                            .max_rect(bar.shrink(3.0))
-                            .layout(Layout::left_to_right(Align::Center)),
-                    );
-                    side.spacing_mut().item_spacing.x = SPACE_0_5X;
-                    for (act, hint) in acts {
-                        let tex = self.icon(side.ctx(), act);
-                        let (r, resp) =
-                            side.allocate_exact_size(Vec2::new(SPACE_7X, 26.0), Sense::click());
-                        if resp.hovered() {
-                            side.painter().rect_filled(r, 6.0, veil(16));
                         }
-                        egui::Image::from_texture((tex, Vec2::splat(SPACE_12X)))
-                            .tint(c(if resp.hovered() {
-                                TEXT_PRIMARY
-                            } else {
-                                TEXT_SECONDARY
-                            }))
-                            .paint_at(
-                                &side,
-                                Rect::from_center_size(r.center(), Vec2::splat(SPACE_5X)),
+                        // Beside the first line of the body: under the name (4 + 20 + 5) and so the
+                        // avatar, when the row has them (an emote has no name line: its body is
+                        // beside the avatar, so no time).
+                        let at =
+                            row.top() + LINE_PAD.0 + LINE / 2.0 + if grouped { 0.0 } else { 29.0 };
+                        if grouped || !*emote {
+                            stamp(ui, row, indent, at, i.ts, last);
+                        }
+                        // The root of the open thread: its timestamp goes to where it is in the
+                        // room.
+                        if self.in_thread && self.thread_root.as_deref() == Some(i.id.as_str()) {
+                            let at = Rect::from_center_size(
+                                pos2(row.left() + indent + AVATAR / 2.0, at),
+                                Vec2::new(AVATAR + SPACE_1X, SPACE_4X),
                             );
-                        if !resp
-                            .on_hover_cursor(egui::CursorIcon::PointingHand)
-                            .on_hover_text(hint)
-                            .clicked()
-                        {
-                            continue;
+                            if ui
+                                .interact(at, ui.id().with("root stamp"), Sense::click())
+                                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                .on_hover_text("Show in the room")
+                                .clicked()
+                            {
+                                self.pending_goto = Some(i.id.clone());
+                            }
                         }
-                        match act {
-                            "reply" => self.start_reply(i),
-                            "threads" => self.open_thread(i.id.clone()),
-                            "edit" => self.start_edit(i),
-                            // The emoji picker, or the menu, under the button.
-                            "react" => {
-                                self.emoji = Some((
-                                    Some(i.id.clone()),
-                                    r.left_bottom() + Vec2::new(0.0, SPACE_1X),
-                                ));
-                                ui.ctx().request_discard("menu");
-                            }
-                            _ => {
-                                self.menu = Some((
-                                    i.id.clone(),
-                                    r.left_bottom() + Vec2::new(0.0, SPACE_1X),
-                                ));
-                                ui.ctx().request_discard("menu");
-                            }
+                        // On its last line (of text, or of what hangs under it).
+                        if !i.receipts.is_empty() {
+                            self.facepile(ui, row.bottom() - 14.0, &i.receipts);
                         }
                     }
                 }
-                // Beside the first line of the body: under the name (4 + 20 + 5) and so the avatar,
-                // when the row has them (an emote has no name line: its body is
-                // beside the avatar, so no time).
-                let at = row.top() + LINE_PAD.0 + LINE / 2.0 + if grouped { 0.0 } else { 29.0 };
-                if grouped || !*emote {
-                    stamp(ui, row, indent, at, i.ts, last);
-                }
-                // The root of the open thread: its timestamp goes to where it is in the room.
-                if self.in_thread && self.thread_root.as_deref() == Some(i.id.as_str()) {
-                    let at = Rect::from_center_size(
-                        pos2(row.left() + indent + AVATAR / 2.0, at),
-                        Vec2::new(AVATAR + SPACE_1X, SPACE_4X),
-                    );
-                    if ui
-                        .interact(at, ui.id().with("root stamp"), Sense::click())
-                        .on_hover_cursor(egui::CursorIcon::PointingHand)
-                        .on_hover_text("Show in the room")
-                        .clicked()
-                    {
-                        self.pending_goto = Some(i.id.clone());
-                    }
-                }
-                // On its last line (of text, or of what hangs under it).
-                if !i.receipts.is_empty() {
-                    self.facepile(ui, row.bottom() - 14.0, &i.receipts);
+                let h = row_ui.min_rect().bottom() - at;
+                self.heights.1.insert(items[0].id.clone(), (b.sig(), h));
+                if down {
+                    y += h;
+                    next += 1;
                 }
             }
-            flush!(ui);
-            // Who is typing, under the newest message. Its space stays once they stop (until the
-            // timeline next changes), so the messages do not drop back down.
-            if !self.typing.is_empty() || self.typing_hole {
-                let (rect, _) =
-                    ui.allocate_exact_size(Vec2::new(ui.available_width(), 26.0), Sense::hover());
-                if !self.typing.is_empty() {
-                    let left = rect.left() + indent + AVATAR + gap;
-                    let bubble = Rect::from_min_size(
-                        pos2(left, rect.center().y - SPACE_2X),
-                        Vec2::new(30.0, SPACE_4X),
+        }
+        // Who is typing, under the newest message. Its space stays once they stop (until the
+        // timeline next changes), so the messages do not drop back down.
+        if tail > 0.0 && next == n {
+            let rect = Rect::from_min_size(pos2(view.left(), y), Vec2::new(view.width(), tail));
+            y += tail;
+            if !self.typing.is_empty() {
+                let left = rect.left() + indent + AVATAR + gap;
+                let bubble = Rect::from_min_size(
+                    pos2(left, rect.center().y - SPACE_2X),
+                    Vec2::new(30.0, SPACE_4X),
+                );
+                ui.painter().rect_filled(bubble, 8.0, c(BORDER));
+                let now = ui.input(|i| i.time);
+                for n in 0..3 {
+                    let a = 0.35 + 0.65 * (0.5 + 0.5 * ((now * 4.0 - n as f64 * 0.9).sin() as f32));
+                    ui.painter().circle_filled(
+                        pos2(bubble.left() + SPACE_2X + 7.0 * n as f32, bubble.center().y),
+                        2.0,
+                        c(TEXT_SECONDARY).gamma_multiply(a),
                     );
-                    ui.painter().rect_filled(bubble, 8.0, c(BORDER));
-                    let now = ui.input(|i| i.time);
-                    for n in 0..3 {
-                        let a =
-                            0.35 + 0.65 * (0.5 + 0.5 * ((now * 4.0 - n as f64 * 0.9).sin() as f32));
-                        ui.painter().circle_filled(
-                            pos2(bubble.left() + SPACE_2X + 7.0 * n as f32, bubble.center().y),
-                            2.0,
-                            c(TEXT_SECONDARY).gamma_multiply(a),
-                        );
-                    }
-                    ui.painter().text(
-                        pos2(bubble.right() + SPACE_2X, rect.center().y),
-                        egui::Align2::LEFT_CENTER,
-                        typing_text(&self.typing),
-                        FontId::proportional(FONT_SIZE_BODY_SM),
-                        c(TEXT_SECONDARY),
-                    );
-                    ui.ctx().request_repaint_after(Duration::from_millis(80));
                 }
+                ui.painter().text(
+                    pos2(bubble.right() + SPACE_2X, rect.center().y),
+                    egui::Align2::LEFT_CENTER,
+                    typing_text(&self.typing),
+                    FontId::proportional(FONT_SIZE_BODY_SM),
+                    c(TEXT_SECONDARY),
+                );
+                ui.ctx().request_repaint_after(Duration::from_millis(80));
             }
-            // Room just opened: jump to the newest message once there is content.
-            if self.rescroll > 0 && !items.is_empty() {
-                self.rescroll -= 1;
-                ui.scroll_to_cursor(Some(Align::BOTTOM));
-                ui.ctx().request_repaint();
+        }
+        // Not where it was meant to end (rows at the bottom measured for the first time: a room
+        // just opened, a message come, the window resized; or scrolled down to the end): this
+        // pass is not shown, and the next has their heights.
+        if next == n {
+            let off_bottom = match top {
+                None => {
+                    (y - view.bottom()).abs() > 0.5 && (total > view.height() || y != view.bottom())
+                }
+                Some(_) => y < view.bottom() - 0.5,
+            };
+            if off_bottom {
+                self.top = None;
+                ui.ctx().request_discard("timeline bottom");
             }
-            ui.min_rect().min.y
+        }
+        // How far down from the top of everything loaded the view is (by remembered heights).
+        let range = (total - view.height()).max(0.0);
+        let at_px = top.map_or(range, |(b, off)| {
+            (hs[..b].iter().sum::<f32>() + off).min(range)
         });
-        let (off, h) = (out.state.clamped_offset().y, out.content_size.y);
         // The sticky day: while scrolling (and for a few seconds after) the day of whatever is at
         // the top shows a grid unit below the timeline's top edge, giving way as the next day's
         // in-flow pill comes up to it.
-        let view = out.inner_rect;
+        days.sort_by(|a, b| a.0.total_cmp(&b.0));
+        pills.sort_by(|a, b| a.0.top().total_cmp(&b.0.top()));
         let hold = self.hairline + SPACE_2X;
         let now = ui.input(|i| i.time);
         let key = egui::Id::unique(("day scroll", self.in_thread));
-        let (was, mut moved): (f32, f64) = ui
+        let mut moved: f64 = ui
             .ctx()
             .data(|d| d.get_temp(key))
-            .unwrap_or((off, f64::NEG_INFINITY));
-        if self.rescroll > 0 {
-            moved = f64::NEG_INFINITY;
-        } else if (off - was).abs() > 0.5 {
-            moved = now;
+            .unwrap_or(f64::NEG_INFINITY);
+        if jumped || scrolled {
+            moved = if jumped { f64::NEG_INFINITY } else { now };
+            ui.ctx().data_mut(|d| d.insert_temp(key, moved));
         }
-        ui.ctx().data_mut(|d| d.insert_temp(key, (off, moved)));
         let recent = now - moved < STICKY_DAY;
         if recent {
             ui.ctx()
@@ -981,16 +1169,39 @@ impl Maser {
                 );
             }
         }
-        // Just above the oldest message: at the top, or (a short timeline sits at the bottom) over
-        // it. Overlay, not a layout item: in the content it would change the height and the
-        // first-item key every time pagination starts or stops, each needing another pass
-        // to re-anchor. Scrolled up: a button at the bottom right goes back to the newest
-        // message.
-        if out.content_size.y - out.inner_rect.height() - out.state.offset().y > 200.0
-            && self.rescroll == 0
-        {
+        // The scrollbar: a thumb at the right edge while scrolling or pointed at, which drags.
+        if range > 0.0 {
+            let len = (view.height() * view.height() / total).max(SPACE_8X);
+            let track = view.with_min_x(view.right() - SPACE_2X);
+            let bar = ui.interact(
+                track,
+                egui::Id::unique(("timeline bar", self.in_thread)),
+                Sense::drag(),
+            );
+            if bar.dragged() {
+                self.inject_scroll =
+                    Some(-bar.drag_delta().y * range / (view.height() - len).max(1.0));
+                ui.ctx().request_repaint();
+            }
+            let held = bar.hovered() || bar.dragged();
+            if held || recent {
+                ui.painter().rect_filled(
+                    Rect::from_min_size(
+                        pos2(
+                            view.right() - SPACE_2X + SPACE_0_5X,
+                            view.top() + (view.height() - len) * at_px / range,
+                        ),
+                        Vec2::new(SPACE_1_5X, len),
+                    ),
+                    SPACE_1X,
+                    veil(if held { 96 } else { 48 }),
+                );
+            }
+        }
+        // Scrolled up: a button at the bottom right goes back to the newest message.
+        if top.is_some() && range - at_px > 200.0 {
             let r = Rect::from_center_size(
-                out.inner_rect.right_bottom() - Vec2::new(SPACE_9X, SPACE_7X),
+                view.right_bottom() - Vec2::new(SPACE_9X, SPACE_7X),
                 Vec2::splat(SPACE_9X),
             );
             let b = ui
@@ -1014,84 +1225,36 @@ impl Maser {
                 self.rescroll = 3;
             }
         }
+        // Just above the oldest message: at the top, or (a short timeline sits at the bottom) over
+        // it.
         if self.paginating {
             egui::Spinner::new().paint_at(
                 ui,
                 Rect::from_center_size(
                     pos2(
-                        out.inner_rect.center().x,
-                        out.inner_rect.top() + (self.pad - SPACE_5X).max(20.0),
+                        view.center().x,
+                        view.top() + ((view.height() - total).max(0.0) - SPACE_5X).max(20.0),
                     ),
                     Vec2::splat(SPACE_5X),
                 ),
             );
         }
-        // egui lays the content out with last frame's offset and only sticks to the bottom and
-        // clamps afterwards, so a frame whose content or viewport height changed (resize, rewrap)
-        // paints with a stale offset. Re-run it with the final one.
-        let painted = out.inner_rect.min.y - out.inner;
-        // Short timelines sit at the bottom: pad the top by the shortfall (re-run the frame when it
-        // changes).
-        let pad = (out.inner_rect.height() - (h - self.pad)).max(0.0);
-        let pad_delta = pad - self.pad;
-        if pad_delta.abs() > 0.5 {
-            self.pad = pad;
-            ui.ctx().request_discard("timeline pad");
-        }
-        // Items were prepended (first rendered item changed) and the content grew: shift the
-        // offset by the growth so nothing jumps (the frame is discarded and re-run with it).
-        // Appends leave the offset alone; stick_to_bottom handles the at-bottom case.
-        let was = self.last.as_ref().map(|l| l.0);
-        if let Some((h0, f0)) = self.last.take()
-            && f0.is_some()
-            && first != f0
-            && h != h0
-            && self.rescroll == 0
-            && self.goto.is_none()
+        if std::env::var_os("MASER_TRACE").is_some()
+            && (scrolled || jumped || ui.ctx().current_pass_index() > 0)
         {
-            // The pad shrinks in the same frame the content grows: count both, or the offset
-            // overshoots the bottom and egui paints one pass with blank space under the content.
-            // From the painted offset, not the final one: when stuck to the bottom egui has
-            // already moved that to the new end, and adding the growth again overshoots.
-            self.set_offset = Some(painted + (h - h0) + pad_delta);
-            // Re-run this frame with the corrected offset so the uncorrected layout is never shown.
-            ui.ctx().request_discard("timeline prepend");
-        } else if (painted - off).abs() > 0.5 && self.rescroll == 0 {
-            self.set_offset = Some(off);
-            ui.ctx().request_discard("timeline stale offset");
-        }
-        if std::env::var_os("MASER_TRACE").is_some() && (was != Some(h) || off != self.last_off) {
             eprintln!(
-                "tl: t {:.3} pass {} h {:?}->{h} off {off} painted {painted} pad {} view {} first \
-                    {:?} rescroll {} n {} shown {} set {:?}",
+                "tl: t {:.3} pass {} top {:?} at {at_px} of {total} view {} laid {laid} of {n} \
+                 blocks",
                 ui.input(|i| i.time),
                 ui.ctx().current_pass_index(),
-                was,
-                self.pad,
-                out.inner_rect.height(),
-                first.as_deref().map(|f| &f[..f.len().min(12)]),
-                self.rescroll,
-                self.items.len(),
-                self.shown,
-                self.set_offset
+                top,
+                view.height(),
             );
         }
-        self.last = Some((h, first));
-        self.last_off = off;
-        if self.anchor.is_some_and(|h0| h != h0) {
-            self.anchor = None;
-        }
-        // Infinite scroll: near the top (or the content doesn't fill the view), widen the rendered
-        // window, then back-paginate. `anchor` holds it until the content grows or a page
-        // completes.
-        if off < 400.0 && self.rescroll == 0 && self.anchor.is_none() {
-            if self.shown < self.items.len() {
-                self.shown += WINDOW;
-                self.anchor = Some(h);
-            } else if !self.paginating && !self.at_start {
-                self.paginate();
-                self.anchor = Some(h);
-            }
+        // Infinite scroll: near the top (or what is loaded does not fill the view), page back.
+        self.page_hold &= !scrolled;
+        if at_px < 400.0 && !self.page_hold {
+            self.paginate();
         }
     }
 }
@@ -1189,4 +1352,63 @@ fn names_listed() {
     assert_eq!(listed(&n(2)), "u0 and u1");
     assert_eq!(listed(&n(3)), "u0, u1 and u2");
     assert_eq!(listed(&n(9)), "u0, u1, u2, u3, u4, u5 and 3 others");
+}
+
+#[test]
+fn blocks_fold_runs_and_group() {
+    let item = |id: &str, sender: &str, ts: u64, state: bool| Item {
+        id: id.into(),
+        sender_id: sender.into(),
+        sender: sender.into(),
+        avatar: None,
+        kind: if state {
+            Kind::State("joined".into())
+        } else {
+            Kind::Msg {
+                body: "hi".into(),
+                html: None,
+                media: None,
+                loc: None,
+                emote: false,
+                removed: false,
+            }
+        },
+        reactions: vec![],
+        reply: None,
+        ts,
+        own: false,
+        local: false,
+        upload: None,
+        edited: false,
+        editable: false,
+        fresh: false,
+        receipts: vec![],
+        thread: None,
+    };
+    const DAY: u64 = 86_400_000;
+    let items = [
+        item("a", "@x", 10 * DAY, true),
+        item("b", "@y", 10 * DAY + 1, true),
+        item("c", "@x", 10 * DAY + 2, false),
+        item("d", "@x", 10 * DAY + 3, false),
+        item("e", "@y", 10 * DAY + 4, false),
+        item("f", "@y", 12 * DAY, false),
+    ];
+    let b = blocks(&items, true);
+    let shape: Vec<_> = b
+        .iter()
+        .map(|b| (b.items.clone(), b.pill.is_some(), b.grouped, b.run))
+        .collect();
+    assert_eq!(
+        shape,
+        [
+            (0..2, true, false, true), // the state changes as one, under the first day's pill
+            (2..3, false, false, false), // a message
+            (3..4, false, true, false), // the same sender again: grouped
+            (4..5, false, false, false), // another sender
+            (5..6, true, false, false), // a new day: its pill, and not grouped
+        ]
+    );
+    // (No pill over the first item until the room's start is loaded.)
+    assert!(blocks(&items, false)[0].pill.is_none());
 }

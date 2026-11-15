@@ -104,7 +104,6 @@ impl Maser {
             tiles: None,
             map_mem: walkers::MapMemory::default(),
             inject_scroll: None,
-            pad: 0.0,
             icons: HashMap::new(),
             member_filter: String::new(),
             switcher: None,
@@ -144,12 +143,10 @@ impl Maser {
             members_stale: false,
             members_asked: 0.0,
             members_count: None,
-            shown: WINDOW,
+            top: None,
+            heights: Default::default(),
+            page_hold: false,
             rescroll: 0,
-            last: None,
-            anchor: None,
-            set_offset: None,
-            last_off: 0.0,
             paginating: false,
             at_start: false,
             shot: None,
@@ -196,12 +193,9 @@ impl Maser {
         macro_rules! swap { ($($f:ident),*) => { $(std::mem::swap(&mut self.$f, &mut v.$f);)* } }
         swap!(
             items,
-            shown,
-            pad,
-            last,
-            last_off,
-            anchor,
-            set_offset,
+            top,
+            heights,
+            page_hold,
             paginating,
             at_start,
             rescroll,
@@ -254,7 +248,6 @@ impl Maser {
         self.thread = Some(Thread {
             root: root.clone(),
             view: View {
-                shown: WINDOW,
                 rescroll: 3,
                 focus_composer: true,
                 ..Default::default()
@@ -596,7 +589,6 @@ impl Maser {
         if items.is_empty() && !self.items.is_empty() {
             self.at_start = false;
         }
-        self.shown += items.len().saturating_sub(self.items.len());
         self.items = items;
         if self
             .items
@@ -744,7 +736,7 @@ impl Maser {
             .map(|r| (r.members, r.members_synced));
         self.member_filter.clear();
         self.panel_stack.clear(); // Back does not lead to another room's views
-        self.shown = WINDOW;
+        (self.top, self.heights, self.page_hold) = (None, Default::default(), false);
         // The right panel as this room last had it (a room new to us keeps it open on the member
         // list, or shut).
         let saved = self.layout.rooms.get(id.as_str()).cloned();
@@ -771,7 +763,6 @@ impl Maser {
         }
         self.rescroll = 3;
         self.read_to = None;
-        self.pad = 0.0;
         self.at_start = false;
         self.paginating = false;
         self.send(Cmd::Open(id));

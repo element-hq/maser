@@ -1318,13 +1318,10 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                                         if m.selected.as_ref() == Some(&id) {
                                             m.paginating = false;
                                             m.at_start = res.as_ref().is_ok_and(|&s| s);
-                                            // A page of hidden events changes nothing on screen;
-                                            // let the scroll trigger
-                                            // ask again. Not after an error, or a dead session
-                                            // would loop on the server.
-                                            if res.is_ok() {
-                                                m.anchor = None;
-                                            }
+                                            // (After an error the timeline does not ask again
+                                            // until it is scrolled, or a dead session would loop
+                                            // on the server.)
+                                            m.page_hold = res.is_err();
                                         }
                                     })
                                 });
