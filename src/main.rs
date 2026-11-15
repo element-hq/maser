@@ -781,6 +781,8 @@ enum Cmd {
     /// The app is exiting: hang up, then acknowledge.
     Quit(std::sync::mpsc::Sender<()>),
     Mute(bool),
+    /// The language changed: the open timelines again, with their state lines in it.
+    Retranslate,
     /// Camera off (true) or on.
     Video(bool),
     /// A member's tile size in physical pixels (simulcast layer choice).

@@ -721,6 +721,12 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                         }
                         let _ = ack.send(());
                     }
+                    Cmd::Retranslate => {
+                        for s in accounts.iter_mut() {
+                            s.push_items(&ui);
+                            s.push_thread_items(&ui);
+                        }
+                    }
                     Cmd::Mute(muted) => {
                         if let Some(c) = accounts.iter().find_map(|s| s.call.as_ref()) {
                             c.set_muted(muted);

@@ -341,6 +341,7 @@ impl Maser {
                 if lang != self.layout.lang {
                     i18n::set_lang(&lang);
                     self.layout.lang = lang;
+                    self.send(Cmd::Retranslate);
                 }
             }
             Setting::Autoplay => {
