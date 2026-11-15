@@ -621,7 +621,8 @@ fn written(html: &str, tight: bool) -> String {
         }
         let tagged = |c: char| c.is_ascii_alphabetic() || "/!?".contains(c);
         if !(rest.starts_with('<') && rest[1..].starts_with(tagged)) {
-            let end = rest[1..].find('<').map_or(rest.len(), |e| e + 1);
+            let first = rest.chars().next().map_or(0, char::len_utf8);
+            let end = rest[first..].find('<').map_or(rest.len(), |e| e + first);
             let text = unescaped(&rest[..end]);
             match (&skipped, &mut pre) {
                 (Some(_), _) => {}
@@ -1835,6 +1836,8 @@ fn drafts_go_between_markdown_and_rich_text() {
     let lines: Vec<_> = rich.doc().lines.iter().map(marks).collect();
     let (dot, one) = ("•".to_owned(), "1.".to_owned());
     assert_eq!(lines, [vec![(1, dot.clone()), (2, one)], vec![(1, dot)]]);
+    // (Text that starts with more than a byte is read, as any is.)
+    assert_eq!(markdown_of("<p>\u{a0}</p><p>é<b>ü</b></p>"), "é**ü**");
     // Every line of a quote is marked as one, and code in it is as it is.
     let mut rich = Rich::default();
     let html = "<blockquote><p><code>moo</code></p><p>b * c</p></blockquote><p>after</p>";
