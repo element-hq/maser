@@ -1195,9 +1195,10 @@ pub(crate) fn rich(html: &str, lead: &str, size: f32, colour: Color32) -> Text {
             if self.pre {
                 return append(&mut self.cur.job, t, f);
             }
-            // HTML whitespace: runs collapse to a space, and none starts a block.
+            // HTML whitespace: runs collapse to a space, and none starts a block (or a line,
+            // after a `<br>`).
             let t = t.replace(['\n', '\t'], " ");
-            let t = if self.cur.job.text.is_empty() {
+            let t = if self.cur.job.text.is_empty() || self.cur.job.text.ends_with('\n') {
                 t.trim_start()
             } else {
                 &t
@@ -1446,6 +1447,14 @@ fn rich_blocks() {
     );
     assert_eq!((t.markers.len(), t.then[0].markers.len()), (2, 1));
     assert!(t.markers[0].2 < t.markers[1].2);
+    // No space starts the line after a break.
+    let t = rich(
+        "<p><code>a</code><br />\n<code>b</code></p>",
+        "",
+        14.0,
+        Color32::WHITE,
+    );
+    assert_eq!(t.job.text, "a\nb");
     // Code keeps its line breaks.
     assert_eq!(
         rich("<pre><code>a\n  b</code></pre>", "", 14.0, Color32::WHITE)
