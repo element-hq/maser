@@ -793,7 +793,7 @@ impl Text {
                 .sense(if self.links.is_empty() {
                     sense
                 } else {
-                    sense | Sense::click()
+                    sense | Sense::CLICK
                 }),
         );
         let at = |byte: usize| {

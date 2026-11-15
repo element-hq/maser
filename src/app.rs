@@ -787,6 +787,11 @@ impl Maser {
 
 impl eframe::App for Maser {
     fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
+        // (A scripted run does not take the keyboard from whatever has it, but is to behave as
+        // though it had: widgets only have the focus in a window that does.)
+        if std::env::var_os("MASER_KEYS").is_some() {
+            raw.focused = true;
+        }
         raw.events.append(&mut self.inject);
     }
 
@@ -895,6 +900,71 @@ impl eframe::App for Maser {
             }
             if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Comma)) {
                 self.settings = true;
+            }
+            if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Slash)) {
+                shortcuts_toggle(ctx);
+            }
+            // Alt+Up/Down: the room above or below in the list (with Shift, the next with
+            // something unread), from the rows as last drawn.
+            let (prev, next, unread) = ctx.input_mut(|i| {
+                let alt = egui::Modifiers::ALT;
+                let mut key = |m, k| i.consume_key(m, k);
+                let (u, d) = (
+                    key(alt | egui::Modifiers::SHIFT, egui::Key::ArrowUp),
+                    key(alt | egui::Modifiers::SHIFT, egui::Key::ArrowDown),
+                );
+                (
+                    u || key(alt, egui::Key::ArrowUp),
+                    d || key(alt, egui::Key::ArrowDown),
+                    u || d,
+                )
+            });
+            if prev || next {
+                let rows: Vec<&OwnedRoomId> = self.row_rects.iter().map(|(_, id)| id).collect();
+                let at = rows
+                    .iter()
+                    .position(|id| Some(*id) == self.selected.as_ref());
+                // (Not an invitation: that is answered, not opened.)
+                let wanted = |id: &&&OwnedRoomId| {
+                    self.rooms.iter().any(|r| {
+                        r.id == ***id
+                            && r.section != Section::Invite
+                            && (!unread || r.unread > 0 || r.notifs > 0 || r.marked)
+                    })
+                };
+                let to = match (at, next) {
+                    (Some(at), true) => rows[at + 1..].iter().find(wanted),
+                    (Some(at), false) => rows[..at].iter().rev().find(wanted),
+                    (None, _) => rows.iter().find(wanted),
+                };
+                if let Some(id) = to.map(|id| (*id).clone()) {
+                    self.open(id);
+                }
+            }
+            // F6 (back with Shift): the keyboard to the next part of the window: the composer,
+            // the room list, the messages.
+            let f6 = ctx.input_mut(|i| {
+                i.consume_key(egui::Modifiers::NONE, egui::Key::F6) as isize
+                    - i.consume_key(egui::Modifiers::SHIFT, egui::Key::F6) as isize
+            });
+            if f6 != 0 {
+                let composer = egui::Id::unique(("composer input", false));
+                let stops = [
+                    Some(composer),
+                    stop_of(ctx, "rooms"),
+                    stop_of(ctx, "messages"),
+                ];
+                let part = egui::Id::unique("f6 part");
+                let at = match ctx.memory(|m| m.focused()) {
+                    Some(id) if id == composer => 0,
+                    None => 0,
+                    _ => ctx.data(|d| d.get_temp::<isize>(part)).unwrap_or(0),
+                };
+                let to = (at + f6).rem_euclid(stops.len() as isize);
+                ctx.data_mut(|d| d.insert_temp(part, to));
+                if let Some(id) = stops[to as usize] {
+                    ctx.memory_mut(|m| m.request_focus(id));
+                }
             }
             if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::K)) {
                 self.switcher = if self.switcher.is_some() {
@@ -1289,8 +1359,8 @@ impl eframe::App for Maser {
                     // type:<text> types into the composer (as paste, needs focus);
                     // key:<up|down|enter|esc> presses a key. appsettings opens
                     // the app's settings; list:<0|1|2|3> lays the room list out (resizable,
-                    // scrolling, whole, AndyB); pills:<yes|no> shows the filter pills and pill:<n> turns
-                    // one on or off.
+                    // scrolling, whole, AndyB); pills:<yes|no> shows the filter pills and pill:<n>
+                    // turns one on or off.
                     None if k == "appsettings" => self.settings = true,
                     None if k == "gallery" => ctx.data_mut(|d| {
                         let state = ("Hello world!".to_owned(), true, 2u8, true);
@@ -1376,14 +1446,21 @@ impl eframe::App for Maser {
                         }
                     }
                     Some(("type", text)) => {
-                        ctx.input_mut(|i| i.events.push(egui::Event::Text(text.replace('_', " "))))
+                        self.inject.push(egui::Event::Text(text.replace('_', " ")));
+                        ctx.request_repaint();
                     }
                     Some(("key", name)) => {
-                        // (key:shift-<name> holds shift.)
-                        let (shift, name) = match name.strip_prefix("shift-") {
-                            Some(n) => (egui::Modifiers::SHIFT, n),
-                            None => (egui::Modifiers::NONE, name),
-                        };
+                        // (key:shift-<name> holds shift; cmd- and alt- likewise, in any order.)
+                        let (mut shift, mut name) = (egui::Modifiers::NONE, name);
+                        while let Some((held, rest)) = name.split_once('-') {
+                            shift |= match held {
+                                "shift" => egui::Modifiers::SHIFT,
+                                "cmd" => egui::Modifiers::COMMAND,
+                                "alt" => egui::Modifiers::ALT,
+                                _ => break,
+                            };
+                            name = rest;
+                        }
                         if let Some(key) = match name {
                             "up" => Some(egui::Key::ArrowUp),
                             "down" => Some(egui::Key::ArrowDown),
@@ -1397,18 +1474,20 @@ impl eframe::App for Maser {
                             "pgdn" => Some(egui::Key::PageDown),
                             "home" => Some(egui::Key::Home),
                             "end" => Some(egui::Key::End),
-                            _ => None,
+                            other => egui::Key::from_name(other),
                         } {
-                            ctx.input_mut(|i| {
-                                i.modifiers = shift;
-                                i.events.push(egui::Event::Key {
-                                    key,
-                                    physical_key: None,
-                                    pressed: true,
-                                    repeat: false,
-                                    modifiers: shift,
-                                })
-                            });
+                            let event = egui::Event::Key {
+                                key,
+                                physical_key: None,
+                                pressed: true,
+                                repeat: false,
+                                modifiers: shift,
+                            };
+                            // (As a real key press does, it goes in with the next frame's
+                            // input: Tab and the arrows move the focus as a frame begins, and the
+                            // shortcuts are looked for before this.)
+                            self.inject.push(event);
+                            ctx.request_repaint();
                         }
                     }
                     // drop:<x>[,<y>]:<path> drops a file with the pointer there.
@@ -1614,6 +1693,7 @@ impl eframe::App for Maser {
             self.upload_modal(ctx);
             self.settings_modal(ctx);
             gallery(ctx);
+            shortcuts(ctx);
             self.pack_modal(ctx);
             self.update_modal(ctx);
             self.history_modal(ctx);
@@ -1758,5 +1838,6 @@ impl eframe::App for Maser {
             }
             ctx.request_repaint_after(Duration::from_millis(200));
         }
+        focus_ring(ctx);
     }
 }

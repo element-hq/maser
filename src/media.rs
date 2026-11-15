@@ -969,7 +969,8 @@ impl Maser {
         name: &str,
         size: f32,
     ) -> egui::Response {
-        let (rect, resp) = ui.allocate_exact_size(Vec2::splat(size), Sense::click());
+        // (For the pointer only: what it is on, or beside, is the stop for Tab.)
+        let (rect, resp) = ui.allocate_exact_size(Vec2::splat(size), Sense::CLICK);
         let tex = uri
             .and_then(|u| self.tex(ui.ctx(), u.as_str()))
             .map(|t| t.0);

@@ -916,6 +916,42 @@ impl Maser {
                         // (Lit as Element Web lights it: rounded, from a grid unit left of the
                         // avatar column.)
                         let lit = full.with_min_x(full.left() + (indent - SPACE_2X).max(0.0));
+                        // With the keyboard, a message is a stop for Tab and the arrows, and
+                        // Enter (or the menu key) opens its menu: everything the pointer can do
+                        // to it is there.
+                        let key = ui.interact(
+                            lit,
+                            ui.scope_id().with(("msg", &i.id)),
+                            Sense::focusable_noninteractive(),
+                        );
+                        key.widget_info(|| {
+                            let said = match &i.kind {
+                                Kind::Msg { body, .. } => format!("{}: {body}", i.sender),
+                                Kind::State(what) => what.clone(),
+                            };
+                            egui::WidgetInfo::labeled(egui::Role::ListItem, true, said)
+                        });
+                        // (Where F6 lands: the lowest in view, which is the first laid out that
+                        // is.)
+                        if !self.in_thread && lit.bottom() <= view.bottom() + 1.0 {
+                            stop(ui.ctx(), "messages", key.id, false);
+                        }
+                        if key.has_focus() {
+                            // (Into view, when Tab or an arrow got to one that is not.)
+                            if key.gained_focus() && !view.contains_rect(lit) {
+                                let up = view.top() + SPACE_4X - lit.top();
+                                let down = view.bottom() - SPACE_4X - lit.bottom();
+                                self.inject_scroll =
+                                    Some(if up > 0.0 { up } else { down.min(0.0) });
+                                ui.ctx().request_repaint();
+                            }
+                            let enter = ui.input(|p| p.key_pressed(egui::Key::Enter));
+                            if (enter || menu_key(ui.ctx())) && self.menu.is_none() {
+                                self.menu = Some((i.id.clone(), lit.left_bottom()));
+                                menu_from(ui.ctx(), key.id);
+                                ui.ctx().request_discard("menu");
+                            }
+                        }
                         let flash = self
                             .flash
                             .as_ref()
@@ -1207,7 +1243,7 @@ impl Maser {
             let bar = ui.interact(
                 track,
                 egui::Id::unique(("timeline bar", self.in_thread)),
-                Sense::drag(),
+                Sense::DRAG,
             );
             if bar.dragged() {
                 self.inject_scroll =
