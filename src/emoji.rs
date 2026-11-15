@@ -156,15 +156,17 @@ impl PackEdit {
 
     /// The content to write, or what is wrong with it.
     fn content(&self) -> Result<serde_json::Value, String> {
-        let mut out = self.content.clone().ok_or("Not loaded yet")?;
+        let mut out = self.content.clone().ok_or(tr("Not loaded yet"))?;
         let mut images = serde_json::Map::new();
         for (code, image) in &self.rows {
             let code = code.trim();
             if code.is_empty() || code.contains([':', ' ']) {
-                return Err("A shortcode cannot be empty or have spaces or colons in it".into());
+                return Err(
+                    tr("A shortcode cannot be empty or have spaces or colons in it").into(),
+                );
             }
             if images.insert(code.to_owned(), image.clone()).is_some() {
-                return Err(format!("Two images are called :{code}:"));
+                return Err(tf!("Two images are called :{code}:", code));
             }
         }
         out["images"] = images.into();
@@ -301,7 +303,7 @@ impl Maser {
         let name = if key.starts_with("mxc://") {
             self.paint_emote(ui, r.shrink(size * 0.15), key);
             self.emote_name(key)
-                .unwrap_or_else(|| "Custom emoji".to_owned())
+                .unwrap_or_else(|| tr("Custom emoji").to_owned())
         } else {
             let g = ui
                 .painter()
@@ -360,15 +362,15 @@ impl Maser {
         for g in emojis::Group::iter() {
             use emojis::Group::*;
             let name = match g {
-                SmileysAndEmotion => "Smileys",
-                PeopleAndBody => "People",
-                AnimalsAndNature => "Animals and nature",
-                FoodAndDrink => "Food and drink",
-                TravelAndPlaces => "Travel and places",
-                Activities => "Activities",
-                Objects => "Objects",
-                Symbols => "Symbols",
-                Flags => "Flags",
+                SmileysAndEmotion => tr("Smileys"),
+                PeopleAndBody => tr("People"),
+                AnimalsAndNature => tr("Animals and nature"),
+                FoodAndDrink => tr("Food and drink"),
+                TravelAndPlaces => tr("Travel and places"),
+                Activities => tr("Activities"),
+                Objects => tr("Objects"),
+                Symbols => tr("Symbols"),
+                Flags => tr("Flags"),
             };
             // (Unicode 17's are not in the system's emoji font yet: they show as a missing glyph.)
             section(
@@ -394,7 +396,7 @@ impl Maser {
             ui.set_width(COLS as f32 * CELL);
             ui.add(
                 TextEdit::singleline(&mut self.emoji_q)
-                    .hint_text("Search emoji")
+                    .hint_text(tr("Search emoji"))
                     .desired_width(f32::INFINITY),
             )
             .request_focus();
@@ -406,7 +408,7 @@ impl Maser {
             }
             ui.spacing_mut().item_spacing = Vec2::ZERO;
             if rows.is_empty() {
-                ui.label(RichText::new("No emoji found").color(c(TEXT_SECONDARY)));
+                ui.label(RichText::new(tr("No emoji found")).color(c(TEXT_SECONDARY)));
             }
             egui::ScrollArea::vertical()
                 .max_height(8.0 * CELL)
@@ -533,11 +535,11 @@ impl Maser {
             None => self
                 .acting
                 .as_ref()
-                .map_or_else(|| "Your own".to_owned(), |u| format!("Your own ({u})")),
+                .map_or_else(|| tr("Your own").to_owned(), |u| tf!("Your own ({u})", u)),
         };
         let resp = dialog(egui::Id::unique("pack"), ctx).show(ctx, |ui| {
             ui.set_width(MEDIUM);
-            ui.label(bold("Custom emoji").size(FONT_SIZE_HEADING_SM));
+            ui.label(bold(tr("Custom emoji")).size(FONT_SIZE_HEADING_SM));
             ui.label(RichText::new(whose).color(c(TEXT_SECONDARY)));
             ui.add_space(SPACE_3X);
             if p.content.is_none() {
@@ -547,7 +549,7 @@ impl Maser {
             ui.add(
                 TextEdit::singleline(&mut p.name)
                     .margin(INPUT)
-                    .hint_text("Pack name")
+                    .hint_text(tr("Pack name"))
                     .desired_width(f32::INFINITY),
             );
             ui.add_space(SPACE_2X);
@@ -572,7 +574,7 @@ impl Maser {
                             );
                             ui.label(RichText::new(":").color(c(TEXT_SECONDARY)));
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                if ui.small_button("Remove").clicked() {
+                                if ui.small_button(tr("Remove")).clicked() {
                                     gone = Some(n);
                                 }
                             });
@@ -583,13 +585,13 @@ impl Maser {
                 p.rows.remove(n);
             }
             if p.rows.is_empty() && p.uploading == 0 {
-                ui.label(RichText::new("No images yet.").color(c(TEXT_SECONDARY)));
+                ui.label(RichText::new(tr("No images yet.")).color(c(TEXT_SECONDARY)));
             }
             ui.add_space(SPACE_2X);
             ui.horizontal(|ui| {
-                if ui.button("Add images…").clicked()
+                if ui.button(tr("Add images…")).clicked()
                     && let Some(paths) = rfd::FileDialog::new()
-                        .add_filter("Images", &["png", "jpg", "jpeg", "gif", "webp"])
+                        .add_filter(tr("Images"), &["png", "jpg", "jpeg", "gif", "webp"])
                         .pick_files()
                 {
                     p.uploading += paths.len();
@@ -599,7 +601,7 @@ impl Maser {
                 }
                 if p.uploading > 0 {
                     ui.spinner();
-                    ui.label(RichText::new("Uploading…").color(c(TEXT_SECONDARY)));
+                    ui.label(RichText::new(tr("Uploading…")).color(c(TEXT_SECONDARY)));
                 }
             });
             if p.room.is_some() {
@@ -607,7 +609,7 @@ impl Maser {
                 checkbox(
                     ui,
                     &mut p.everywhere,
-                    "Use this pack in every room (for you)",
+                    tr("Use this pack in every room (for you)"),
                 );
             }
             if let Some(e) = &p.err {
@@ -616,10 +618,10 @@ impl Maser {
             }
             buttons(ui, |ui| {
                 let ready = !p.busy && p.uploading == 0;
-                if confirmed(ui.add_enabled(ready, action("Save", Act::Primary))) {
+                if confirmed(ui.add_enabled(ready, action(tr("Save"), Act::Primary))) {
                     save = true;
                 }
-                if ui.add(action("Cancel", Act::Secondary)).clicked() {
+                if ui.add(action(tr("Cancel"), Act::Secondary)).clicked() {
                     close = true;
                 }
                 if p.busy {

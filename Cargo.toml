@@ -30,7 +30,8 @@ url = "2"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif"] }
 # Placeholder for image/video thumbnails until they load.
 blurhash = { version = "0.2", default-features = false }
-chrono = { version = "0.4", default-features = false, features = ["clock"] }
+sys-locale = "0.3"
+chrono = { version = "0.4", default-features = false, features = ["clock", "unstable-locales"] }
 futures-util = { version = "0.3", default-features = false }
 # Slippy maps for m.location and live shares. Defaults off: they pull aws-lc-rs; our reqwest/rustls
 # (ring) are shared with the SDK. Vector tiles/pmtiles stay off.

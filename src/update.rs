@@ -97,12 +97,12 @@ pub(crate) fn watch(ui: UiSender) {
             }
             .await;
             ui.send(move |m| match got {
-                None => m.update_status = "Could not check for updates".into(),
+                None => m.update_status = tr("Could not check for updates").into(),
                 Some(u) if !newer(&u.version, VERSION) => {
-                    m.update_status = "This is the latest version".into()
+                    m.update_status = tr("This is the latest version").into()
                 }
                 Some(u) => {
-                    m.update_status = format!("maser {} is available", u.version);
+                    m.update_status = tf!("maser {0} is available", 0 = u.version);
                     if m.update_skipped.as_deref() != Some(&u.version)
                         && m.update
                             .as_ref()
@@ -134,14 +134,14 @@ pub(crate) async fn apply(u: Update, ui: UiSender) -> Result<(), String> {
             }
         });
     };
-    let app = bundle().ok_or("maser is not running from an app bundle")?;
+    let app = bundle().ok_or(tr("maser is not running from an app bundle"))?;
     let e = |what: &'static str| move |e: std::io::Error| format!("{what}: {e}");
     let key = unhex(KEY)
         .and_then(|k| VerifyingKey::from_bytes(&k.try_into().ok()?).ok())
         .ok_or("bad key")?;
     let sig = unhex(&u.sig)
         .and_then(|s| Signature::from_slice(&s).ok())
-        .ok_or("The release has no valid signature")?;
+        .ok_or(tr("The release has no valid signature"))?;
     // Where browsers put it. ponytail: this exact name in ~/Downloads only (not "name (1)", not a
     // browser set to save elsewhere); a file picker as the fallback if that bites.
     let name = u
@@ -149,8 +149,8 @@ pub(crate) async fn apply(u: Update, ui: UiSender) -> Result<(), String> {
         .rsplit('/')
         .next()
         .filter(|n| n.starts_with("maser-"))
-        .ok_or("The release has no download")?;
-    let file = std::path::PathBuf::from(std::env::var_os("HOME").ok_or("No home folder")?)
+        .ok_or(tr("The release has no download"))?;
+    let file = std::path::PathBuf::from(std::env::var_os("HOME").ok_or(tr("No home folder"))?)
         .join("Downloads")
         .join(name);
     // Signed by the release workflow: anything else (a tampered or half-fetched file) is not it.
@@ -158,7 +158,9 @@ pub(crate) async fn apply(u: Update, ui: UiSender) -> Result<(), String> {
     CANCEL.store(false, std::sync::atomic::Ordering::Relaxed);
     if !signed() {
         open_external(&u.url);
-        say("Waiting for your browser to download it (signed in to GitHub, with access to maser)…");
+        say(tr(
+            "Waiting for your browser to download it (signed in to GitHub, with access to maser)…",
+        ));
         while !signed() {
             if CANCEL.load(std::sync::atomic::Ordering::Relaxed) {
                 return Ok(());
@@ -166,11 +168,11 @@ pub(crate) async fn apply(u: Update, ui: UiSender) -> Result<(), String> {
             tokio::time::sleep(Duration::from_secs(1)).await;
         }
     }
-    say("Installing…");
+    say(tr("Installing…"));
     // Unpacked beside the bundle (the same volume: the swap is two renames).
     let (dir, old) = (app.with_extension("update"), app.with_extension("old"));
     let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).map_err(e("Could not unpack beside the app"))?;
+    std::fs::create_dir_all(&dir).map_err(e(tr("Could not unpack beside the app")))?;
     let run = |cmd: &str, args: &[&std::ffi::OsStr]| {
         std::process::Command::new(cmd)
             .args(args)
@@ -188,7 +190,7 @@ pub(crate) async fn apply(u: Update, ui: UiSender) -> Result<(), String> {
             dir.as_os_str(),
         ],
     )
-    .ok_or("Could not unpack the download")?;
+    .ok_or(tr("Could not unpack the download"))?;
     // (The browser's quarantine mark: the signature above is the check that it is ours.)
     let _ = run(
         "/usr/bin/xattr",
@@ -209,18 +211,20 @@ pub(crate) async fn apply(u: Update, ui: UiSender) -> Result<(), String> {
             new.join("Contents/Info.plist").as_os_str(),
         ],
     )
-    .ok_or("The download is not a maser app")?;
+    .ok_or(tr("The download is not a maser app"))?;
     if !newer(&version, VERSION) {
-        return Err(format!(
-            "The download is maser {version}, which is not newer than this one"
+        return Err(tf!(
+            "The download is maser {version}, which is not newer than this one",
+            version
         ));
     }
     let _ = std::fs::remove_dir_all(&old);
-    std::fs::rename(&app, &old)
-        .map_err(e("Could not replace the app (is it somewhere read-only?)"))?;
+    std::fs::rename(&app, &old).map_err(e(tr(
+        "Could not replace the app (is it somewhere read-only?)",
+    )))?;
     if let Err(err) = std::fs::rename(&new, &app) {
         let _ = std::fs::rename(&old, &app);
-        return Err(format!("Could not replace the app: {err}"));
+        return Err(tf!("Could not replace the app: {err}", err));
     }
     let (_, _, _) = (
         std::fs::remove_dir_all(&dir),
@@ -238,7 +242,7 @@ pub(crate) async fn apply(u: Update, ui: UiSender) -> Result<(), String> {
         .arg(wait)
         .arg(app.join("Contents/MacOS/maser"))
         .spawn()
-        .map_err(e("Could not restart"))?;
+        .map_err(e(tr("Could not restart")))?;
     ui.send(|m| m.quit = true);
     Ok(())
 }
@@ -253,12 +257,12 @@ impl Maser {
         let (mut go, mut later, mut cancel) = (false, false, false);
         let resp = dialog(egui::Id::unique("update"), ctx).show(ctx, |ui| {
             ui.set_width(MEDIUM);
-            ui.label(bold(format!("maser {} is available", u.version)).size(FONT_SIZE_HEADING_SM));
-            ui.label(RichText::new(format!("You have {VERSION}.")).color(c(TEXT_SECONDARY)));
+            ui.label(bold(tf!("maser {0} is available", 0 = u.version)).size(FONT_SIZE_HEADING_SM));
+            ui.label(RichText::new(tf!("You have {VERSION}.", VERSION)).color(c(TEXT_SECONDARY)));
             ui.add_space(SPACE_2X);
             if ui
-                .link("Release notes on GitHub")
-                .on_hover_text("What changed (for those with access to the repository)")
+                .link(tr("Release notes on GitHub"))
+                .on_hover_text(tr("What changed (for those with access to the repository)"))
                 .clicked()
             {
                 open_external(&u.notes_url);
@@ -271,7 +275,7 @@ impl Maser {
                         ui.label(doing);
                     });
                     buttons(ui, |ui| {
-                        cancel = ui.add(action("Cancel", Act::Secondary)).clicked()
+                        cancel = ui.add(action(tr("Cancel"), Act::Secondary)).clicked()
                     });
                 }
                 state => {
@@ -280,14 +284,14 @@ impl Maser {
                     }
                     buttons(ui, |ui| {
                         let label = if state.is_some() {
-                            "Try again"
+                            tr("Try again")
                         } else {
-                            "Update and restart"
+                            tr("Update and restart")
                         };
                         if confirmed(ui.add(action(label, Act::Primary))) {
                             go = true;
                         }
-                        if ui.add(action("Later", Act::Secondary)).clicked() {
+                        if ui.add(action(tr("Later"), Act::Secondary)).clicked() {
                             later = true;
                         }
                     });
@@ -302,7 +306,7 @@ impl Maser {
             }
         } else if go {
             if let Some(x) = &mut self.update {
-                x.state = Some(Ok("Starting…".into()));
+                x.state = Some(Ok(tr("Starting…").into()));
             }
             self.send(Cmd::Update(u));
         } else if !busy && (later || resp.should_close()) {

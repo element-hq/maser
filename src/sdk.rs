@@ -193,7 +193,7 @@ pub(crate) async fn build_client(hs: &str, dir: &std::path::Path) -> anyhow_lite
         .await
         // (The SDK's error is its first attempt's, the .well-known lookup, though the name was
         // then tried as the homeserver's own address too: say that it is neither.)
-        .map_err(|e| format!("No homeserver found at {hs} ({e})"))?;
+        .map_err(|e| tf!("No homeserver found at {hs} ({e})", hs, e))?;
     let (c, mut changes) = (client.clone(), client.subscribe_to_session_changes());
     tokio::spawn(async move {
         while let Ok(change) = changes.recv().await {
@@ -300,36 +300,42 @@ fn state_text(
             }
         };
     }
-    let set = |what: &str, to: Option<&str>| match to.filter(|t| !t.is_empty()) {
-        Some(t) => format!("{sender} changed the {what} to {t}"),
-        None => format!("{sender} removed the {what}"),
-    };
+    let text = |v: &Value| v.as_str().filter(|t| !t.is_empty()).map(str::to_owned);
     match o {
-        S::RoomCreate(_) => format!("{sender} created the room"),
-        S::RoomName(c) => set("room name", json!(c).0["name"].as_str()),
-        S::RoomTopic(c) => set("topic", json!(c).0["topic"].as_str()),
-        S::RoomCanonicalAlias(c) => set("room address", json!(c).0["alias"].as_str()),
-        S::RoomAvatar(_) => format!("{sender} changed the room avatar"),
-        S::RoomEncryption(_) => format!("{sender} enabled encryption"),
+        S::RoomCreate(_) => tf!("{sender} created the room", sender),
+        S::RoomName(c) => match text(&json!(c).0["name"]) {
+            Some(t) => tf!("{sender} changed the room name to {t}", sender, t),
+            None => tf!("{sender} removed the room name", sender),
+        },
+        S::RoomTopic(c) => match text(&json!(c).0["topic"]) {
+            Some(t) => tf!("{sender} changed the topic to {t}", sender, t),
+            None => tf!("{sender} removed the topic", sender),
+        },
+        S::RoomCanonicalAlias(c) => match text(&json!(c).0["alias"]) {
+            Some(t) => tf!("{sender} changed the room address to {t}", sender, t),
+            None => tf!("{sender} removed the room address", sender),
+        },
+        S::RoomAvatar(_) => tf!("{sender} changed the room avatar", sender),
+        S::RoomEncryption(_) => tf!("{sender} enabled encryption", sender),
         S::RoomJoinRules(c) => format!(
             "{sender} {}",
             match json!(c).0["join_rule"].as_str() {
-                Some("public") => "made the room public",
-                Some("invite") => "made the room invite-only",
-                Some("knock" | "knock_restricted") => "made the room one to ask to join",
-                Some("restricted") => "let members of a space join the room",
-                _ => "changed who can join",
+                Some("public") => tr("made the room public"),
+                Some("invite") => tr("made the room invite-only"),
+                Some("knock" | "knock_restricted") => tr("made the room one to ask to join"),
+                Some("restricted") => tr("let members of a space join the room"),
+                _ => tr("changed who can join"),
             }
         ),
         S::RoomHistoryVisibility(c) => format!(
             "{sender} {}",
             match json!(c).0["history_visibility"].as_str() {
-                Some("world_readable") => "made the history readable by anyone",
-                Some("shared") => "made the history visible to all members",
+                Some("world_readable") => tr("made the history readable by anyone"),
+                Some("shared") => tr("made the history visible to all members"),
                 Some("invited") =>
-                    "made the history visible to members from when they were invited",
-                Some("joined") => "made the history visible to members from when they joined",
-                _ => "changed history visibility",
+                    tr("made the history visible to members from when they were invited"),
+                Some("joined") => tr("made the history visible to members from when they joined"),
+                _ => tr("changed history visibility"),
             }
         ),
         S::RoomPowerLevels(c) => {
@@ -349,21 +355,21 @@ fn state_text(
                 .into_iter()
                 .filter(|u| level(&new, u) != level(&old, u))
                 .map(|u| match level(&new, u) {
-                    100 => format!("made {} an Admin", name(u)),
-                    50 => format!("made {} a Moderator", name(u)),
-                    0 => format!("made {} a regular user", name(u)),
-                    n => format!("set {}'s power level to {n}", name(u)),
+                    100 => tf!("made {0} an Admin", 0 = name(u)),
+                    50 => tf!("made {0} a Moderator", 0 = name(u)),
+                    0 => tf!("made {0} a regular user", 0 = name(u)),
+                    n => tf!("set {0}'s power level to {n}", 0 = name(u), n),
                 })
                 .collect();
             if made.is_empty() {
-                format!("{sender} changed the room's permissions")
+                tf!("{sender} changed the room's permissions", sender)
             } else {
                 format!("{sender} {}", made.join(", "))
             }
         }
-        S::RoomPinnedEvents(_) => format!("{sender} changed pinned messages"),
-        S::RoomTombstone(_) => format!("{sender} upgraded the room"),
-        _ => format!("{sender} changed {}", o.event_type()),
+        S::RoomPinnedEvents(_) => tf!("{sender} changed pinned messages", sender),
+        S::RoomTombstone(_) => tf!("{sender} upgraded the room", sender),
+        _ => tf!("{sender} changed {0}", sender, 0 = o.event_type()),
     }
 }
 
@@ -483,7 +489,8 @@ impl Sdk {
                             && req.is_self_verification()
                         {
                             ui.send(|m| {
-                                m.verify = Verify::Busy("Verifying from your other device…".into())
+                                m.verify =
+                                    Verify::Busy(tr("Verifying from your other device…").into())
                             });
                             match req.accept().await {
                                 Ok(()) => verify_flow(req, ui, sas).await,
@@ -865,7 +872,7 @@ pub(crate) async fn emotes(client: &Client, room: &matrix_sdk::ruma::RoomId) -> 
                     e["state_key"]
                         .as_str()
                         .filter(|k| !k.is_empty())
-                        .unwrap_or(r.name().as_deref().unwrap_or("Room emoji")),
+                        .unwrap_or(r.name().as_deref().unwrap_or(tr("Room emoji"))),
                     &e["content"],
                 )
             })
@@ -873,7 +880,7 @@ pub(crate) async fn emotes(client: &Client, room: &matrix_sdk::ruma::RoomId) -> 
     };
     let mut packs: Packs = account("im.ponies.user_emotes")
         .await
-        .and_then(|c| emote_pack("My emoji", &c))
+        .and_then(|c| emote_pack(tr("My emoji"), &c))
         .into_iter()
         .collect();
     packs.extend(of(room, None).await);
@@ -981,9 +988,9 @@ impl Sdk {
                         .and_then(|c| {
                             match c.get("m.relates_to").and_then(|r| r.get("key")?.as_str()) {
                                 Some(key) => Some((
-                                    " reacted ",
+                                    tr(" reacted "),
                                     if key.starts_with("mxc://") {
-                                        "with a custom emoji".to_owned()
+                                        tr("with a custom emoji").to_owned()
                                     } else {
                                         key.to_owned()
                                     },
@@ -1001,7 +1008,7 @@ impl Sdk {
                                 Some(u) => format!(
                                     "{}{sep}{body}",
                                     if Some(&*u) == me.as_deref() {
-                                        "You"
+                                        tr("You")
                                     } else {
                                         self.senders
                                             .get(&(r.room_id().to_owned(), u.clone()))
@@ -1355,12 +1362,12 @@ impl Sdk {
                                 });
                         let body = match (live, s.latest_location()) {
                             (true, Some(l)) => {
-                                format!("Live location, updated {}", clock(l.ts().0.into()))
+                                tf!("Live location, updated {0}", 0 = clock(l.ts().0.into()))
                             }
                             (true, None) => {
-                                "Live location: waiting for the first update".to_owned()
+                                tr("Live location: waiting for the first update").to_owned()
                             }
-                            (false, _) => "Live location ended".to_owned(),
+                            (false, _) => tr("Live location ended").to_owned(),
                         };
                         Kind::Msg {
                             body,
@@ -1446,11 +1453,13 @@ impl Sdk {
                                 })
                                 .or_else(|| seen.and_then(|s| s.1))
                                 .filter(|r| !r.trim().is_empty());
-                            let body = format!(
-                                "Message removed{}{}",
-                                by.map(|b| format!(" by {b}")).unwrap_or_default(),
-                                reason.map(|r| format!(": {r}")).unwrap_or_default()
-                            );
+                            let body = match by {
+                                Some(b) => tf!("Message removed by {b}", b),
+                                None => tr("Message removed").to_owned(),
+                            } + reason
+                                .map(|r| format!(": {r}"))
+                                .as_deref()
+                                .unwrap_or_default();
                             Kind::Msg {
                                 body,
                                 html: None,
@@ -1464,7 +1473,7 @@ impl Sdk {
                             body: e
                                 .content()
                                 .as_unable_to_decrypt()
-                                .map(|_| "🔒 Unable to decrypt".to_owned())?,
+                                .map(|_| tr("🔒 Unable to decrypt").to_owned())?,
                             html: None,
                             media: None,
                             loc: None,
@@ -1477,21 +1486,25 @@ impl Sdk {
                             .display_name()
                             .unwrap_or_else(|| m.user_id().localpart().to_owned());
                         Kind::State(match m.change() {
-                            Some(M::Joined) => format!("{who} joined the room"),
-                            Some(M::Left) => format!("{who} left the room"),
-                            Some(M::Invited) => format!("{sender} invited {who}"),
+                            Some(M::Joined) => tf!("{who} joined the room", who),
+                            Some(M::Left) => tf!("{who} left the room", who),
+                            Some(M::Invited) => tf!("{sender} invited {who}", sender, who),
                             Some(M::Banned) | Some(M::KickedAndBanned) => {
-                                format!("{sender} banned {who}")
+                                tf!("{sender} banned {who}", sender, who)
                             }
-                            Some(M::Unbanned) => format!("{sender} unbanned {who}"),
-                            Some(M::Kicked) => format!("{sender} removed {who}"),
-                            Some(M::InvitationAccepted) => format!("{who} accepted the invitation"),
-                            Some(M::InvitationRejected) => format!("{who} rejected the invitation"),
+                            Some(M::Unbanned) => tf!("{sender} unbanned {who}", sender, who),
+                            Some(M::Kicked) => tf!("{sender} removed {who}", sender, who),
+                            Some(M::InvitationAccepted) => {
+                                tf!("{who} accepted the invitation", who)
+                            }
+                            Some(M::InvitationRejected) => {
+                                tf!("{who} rejected the invitation", who)
+                            }
                             Some(M::InvitationRevoked) => {
-                                format!("{sender} withdrew {who}'s invitation")
+                                tf!("{sender} withdrew {who}'s invitation", sender, who)
                             }
-                            Some(M::Knocked) => format!("{who} knocked"),
-                            _ => format!("{who}'s membership changed"),
+                            Some(M::Knocked) => tf!("{who} knocked", who),
+                            _ => tf!("{who}'s membership changed", who),
                         })
                     }
                     C::ProfileChange(p) => {
@@ -1501,22 +1514,27 @@ impl Sdk {
                                 .displayname_change()
                                 .map(|c| (c.old.as_deref(), c.new.as_deref()))
                             {
-                                Some((old, Some(new))) => format!(
-                                    "{} {} their name to {new}{}",
-                                    old.unwrap_or(p.user_id().localpart()),
-                                    if old.is_some() { "changed" } else { "set" },
-                                    if avatar {
-                                        " and changed their avatar"
-                                    } else {
-                                        ""
-                                    }
+                                Some((old, Some(new))) => {
+                                    let who = old.unwrap_or(p.user_id().localpart());
+                                    let named = match old {
+                                        Some(_) => {
+                                            tf!("{who} changed their name to {new}", who, new)
+                                        }
+                                        None => tf!("{who} set their name to {new}", who, new),
+                                    };
+                                    named
+                                        + if avatar {
+                                            tr(" and changed their avatar")
+                                        } else {
+                                            ""
+                                        }
+                                }
+                                Some((old, None)) => tf!(
+                                    "{0} removed their name",
+                                    0 = old.unwrap_or(p.user_id().localpart())
                                 ),
-                                Some((old, None)) => format!(
-                                    "{} removed their name",
-                                    old.unwrap_or(p.user_id().localpart())
-                                ),
-                                None if avatar => format!("{sender} changed their avatar"),
-                                None => format!("{sender} changed their profile"),
+                                None if avatar => tf!("{sender} changed their avatar", sender),
+                                None => tf!("{sender} changed their profile", sender),
                             },
                         )
                     }
@@ -1552,7 +1570,7 @@ impl Sdk {
                                 .map(|m| strip_reply_fallback(m.body()))
                                 .unwrap_or_else(|| {
                                     if ev.content.is_redacted() {
-                                        "Message removed".to_owned()
+                                        tr("Message removed").to_owned()
                                     } else {
                                         "…".to_owned()
                                     }
@@ -1752,7 +1770,7 @@ pub(crate) fn thread_rows(service: &ThreadListService) -> Vec<ThreadRow> {
         let m = e.content.as_ref()?.as_message()?;
         let body = clip(m.body().lines().next().unwrap_or(""), 80);
         let who = if e.is_own {
-            "You".to_owned()
+            tr("You").to_owned()
         } else {
             match &e.sender_profile {
                 TimelineDetails::Ready(p) => p.display_name.clone(),
@@ -1800,7 +1818,7 @@ pub(crate) fn thread_rows(service: &ThreadListService) -> Vec<ThreadRow> {
                 first: full(&t.root_event),
                 latest: t.latest_event.as_ref().map(full),
                 name_rich: name.as_ref().and_then(|n| n.1.clone()),
-                name: name.map_or_else(|| "Thread".to_owned(), |n| n.0),
+                name: name.map_or_else(|| tr("Thread").to_owned(), |n| n.0),
                 rich: preview.as_ref().and_then(|p| p.1.clone()),
                 preview: preview.map(|p| p.0),
                 replies: t.num_replies,
@@ -2035,7 +2053,7 @@ pub(crate) async fn verify_flow(req: VerificationRequest, ui: UiSender, slot: Fl
                         SasState::KeysExchanged { emojis: None, .. } => {
                             let _ = sas.cancel().await;
                             set(Verify::Failed(
-                                "The other device doesn't support emoji verification.".into(),
+                                tr("The other device doesn't support emoji verification.").into(),
                             ));
                             return;
                         }
@@ -2044,7 +2062,7 @@ pub(crate) async fn verify_flow(req: VerificationRequest, ui: UiSender, slot: Fl
                             return;
                         }
                         SasState::Cancelled(c) => {
-                            set(Verify::Failed(format!("Cancelled: {}", c.reason())));
+                            set(Verify::Failed(tf!("Cancelled: {0}", 0 = c.reason())));
                             return;
                         }
                         _ => {}
@@ -2058,7 +2076,7 @@ pub(crate) async fn verify_flow(req: VerificationRequest, ui: UiSender, slot: Fl
             VerificationRequestState::Transitioned { .. } => {
                 let _ = req.cancel().await;
                 set(Verify::Failed(
-                    "Only emoji verification is supported.".into(),
+                    tr("Only emoji verification is supported.").into(),
                 ));
                 return;
             }
@@ -2067,7 +2085,7 @@ pub(crate) async fn verify_flow(req: VerificationRequest, ui: UiSender, slot: Fl
                 return;
             }
             VerificationRequestState::Cancelled(c) => {
-                set(Verify::Failed(format!("Cancelled: {}", c.reason())));
+                set(Verify::Failed(tf!("Cancelled: {0}", 0 = c.reason())));
                 return;
             }
             _ => {}

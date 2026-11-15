@@ -25,6 +25,7 @@ mod controls;
 mod cpd;
 mod emoji;
 mod geo;
+mod i18n;
 mod login;
 mod media;
 mod modals;
@@ -44,6 +45,7 @@ use {
 };
 
 use futures_util::{Stream, StreamExt};
+use i18n::tr;
 
 use matrix_sdk::{
     Client, Room, RoomMemberships,
@@ -207,12 +209,12 @@ struct Power {
 /// A power level as people say it.
 fn role(level: i64) -> String {
     match level {
-        i64::MAX => "Owner".into(),
-        150 => "Owner (150)".into(),
-        100 => "Admin (100)".into(),
-        50 => "Mod (50)".into(),
-        0 => "User (0)".into(),
-        n => format!("Custom ({n})"),
+        i64::MAX => tr("Owner").into(),
+        150 => tr("Owner (150)").into(),
+        100 => tr("Admin (100)").into(),
+        50 => tr("Mod (50)").into(),
+        0 => tr("User (0)").into(),
+        n => tf!("Custom ({n})", n),
     }
 }
 
@@ -355,6 +357,9 @@ struct Persisted {
     /// The light theme, not the dark.
     #[serde(default)]
     light: bool,
+    /// The interface's language ("en", "fr", "de"; empty: the system's).
+    #[serde(default)]
+    lang: String,
     /// How the room list is laid out.
     #[serde(default)]
     list: ListStyle,
@@ -633,7 +638,10 @@ fn dated(ts: u64) -> String {
     chrono::Local
         .timestamp_millis_opt(ts as i64)
         .single()
-        .map(|t| t.format("%-d %b %Y, %H:%M").to_string())
+        .map(|t| {
+            t.format_localized(tr("%-d %b %Y, %H:%M"), i18n::locale())
+                .to_string()
+        })
         .unwrap_or_default()
 }
 
@@ -645,12 +653,12 @@ fn brief(ts: u64) -> String {
         return String::new();
     };
     let days = (chrono::Local::now().date_naive() - t.date_naive()).num_days();
-    t.format(match days {
+    let how = match days {
         0 => "%H:%M",
         1..7 => "%a",
-        _ => "%-d %b",
-    })
-    .to_string()
+        _ => tr("%-d %b"),
+    };
+    t.format_localized(how, i18n::locale()).to_string()
 }
 
 enum Cmd {
@@ -1351,6 +1359,7 @@ fn main() {
             cc.egui_ctx
                 .options_mut(|o| o.max_passes = std::num::NonZeroUsize::new(4).unwrap());
             apply_theme(&cc.egui_ctx, saved.light);
+            i18n::set_lang(&saved.lang);
             cc.egui_ctx.all_styles_mut(|s| {
                 s.scroll_animation = egui::style::ScrollAnimation::none();
                 // No kinetic coasting or rubber band: a programmatic offset past the previous

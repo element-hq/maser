@@ -146,7 +146,10 @@ pub(crate) static LOGIN_CANCEL: tokio::sync::Notify = tokio::sync::Notify::const
 async fn cancellable(
     login: impl Future<Output = anyhow_lite::Result<Sdk>>,
 ) -> anyhow_lite::Result<Sdk> {
-    tokio::select! { r = login => r, _ = LOGIN_CANCEL.notified() => Err("Cancelled".to_owned()) }
+    tokio::select! {
+        r = login => r,
+        _ = LOGIN_CANCEL.notified() => Err(tr("Cancelled").to_owned()),
+    }
 }
 
 /// A login finished: one more account (unless that user already is one).
@@ -164,7 +167,7 @@ async fn add(
         {
             let _ = s.client.logout().await;
             let _ = s.sync.stop().await;
-            Err("That account is already logged in here".to_owned())
+            Err(tr("That account is already logged in here").to_owned())
         }
         r => r,
     };
@@ -246,7 +249,7 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                 m.status = s;
                 m.restoring = false;
             },
-            format!("Restore failed: {e}"),
+            tf!("Restore failed: {e}", e),
         );
     }
 
@@ -589,7 +592,7 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                             if !encrypted {
                                 ui.send(|m| {
                                     m.call = Some(rtc::CallState {
-                                        status: "Calls need an encrypted room".into(),
+                                        status: tr("Calls need an encrypted room").into(),
                                         ended: true,
                                         ..Default::default()
                                     })
@@ -1170,9 +1173,9 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                                     // server holds (asked of it: the SDK keeps only the former).
                                     Ok(e) if e.encryption_info().is_some() => {
                                         use ruma::api::client::room::get_room_event::v3::Request;
-                                        let clear = format!(
-                                            "Decrypted:\n\n{}\n\nAs sent (encrypted):\n\n",
-                                            pretty(e.raw().json().get())
+                                        let clear = tf!(
+                                            "Decrypted:\n\n{0}\n\nAs sent (encrypted):\n\n",
+                                            0 = pretty(e.raw().json().get())
                                         );
                                         show(format!("{clear}…"));
                                         let sent = match r
@@ -1181,12 +1184,12 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                                             .await
                                         {
                                             Ok(resp) => pretty(resp.event.json().get()),
-                                            Err(e) => format!("Could not load it: {e}"),
+                                            Err(e) => tf!("Could not load it: {e}", e),
                                         };
                                         show(format!("{clear}{sent}"));
                                     }
                                     Ok(e) => show(pretty(e.raw().json().get())),
-                                    Err(e) => show(format!("Could not load the event: {e}")),
+                                    Err(e) => show(tf!("Could not load the event: {e}", e)),
                                 }
                             });
                         }
@@ -1781,7 +1784,7 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                             tokio::spawn(async move {
                                 let v = match enc.recovery().recover(&key).await {
                                     Ok(()) => Verify::Done,
-                                    Err(e) => Verify::Failed(format!("Recovery failed: {e}")),
+                                    Err(e) => Verify::Failed(tf!("Recovery failed: {e}", e)),
                                 };
                                 ui.send(move |m| m.verify = v);
                             });
@@ -1798,10 +1801,9 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                                         .get_user_identity(me)
                                         .await
                                         .map_err(|e| e.to_string())?;
-                                    let id = id.ok_or(
-                                        "This account has no cross-signing identity \
-                                to verify against.",
-                                    )?;
+                                    let id = id
+                                        .ok_or(tr("This account has no cross-signing identity \
+                                to verify against."))?;
                                     id.request_verification().await.map_err(|e| e.to_string())
                                 }
                                 .await;
@@ -1911,7 +1913,7 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                                     std::mem::replace(&mut m.rx, std::sync::mpsc::channel().1),
                                 );
                                 *m = Maser {
-                                    status: "Logged out".into(),
+                                    status: tr("Logged out").into(),
                                     ..Maser::fresh(tx, rx)
                                 };
                             });

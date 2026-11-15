@@ -13,6 +13,7 @@
 /// The SFU calls publish on unless the settings name another.
 pub(crate) const SFU: &str = "cirrus.arasphere.net:4480";
 
+use crate::{i18n::tr, tf};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -191,7 +192,7 @@ pub fn start(
         .await
         {
             ui(Up::State(CallState {
-                status: format!("Call failed: {e}"),
+                status: tf!("Call failed: {e}", e),
                 ended: true,
                 ..Default::default()
             }));
@@ -303,7 +304,7 @@ async fn run(
     {
         Some(Ok(a)) => Some(a),
         Some(Err(e)) => {
-            state.status = format!("No audio: {e}");
+            state.status = tf!("No audio: {e}", e);
             None
         }
         None => None,
@@ -330,7 +331,7 @@ async fn run(
         Some(Err(e)) => {
             let _ = engine.set_local_muted(MediaStreamKind::Camera, true).await;
             state.video_muted = true;
-            state.status = format!("No camera: {e}");
+            state.status = tf!("No camera: {e}", e);
             None
         }
         None => None,
@@ -357,10 +358,12 @@ async fn run(
                 );
             }
             state.status = match status {
-                CallStatus::Connecting => "Connecting…".into(),
-                CallStatus::Calling { .. } => "Calling…".into(),
-                CallStatus::Connected { .. } => "In call".into(),
-                CallStatus::Ended { reason } => format!("Call ended ({reason:?})"),
+                CallStatus::Connecting => tr("Connecting…").into(),
+                CallStatus::Calling { .. } => tr("Calling…").into(),
+                CallStatus::Connected { .. } => tr("In call").into(),
+                CallStatus::Ended { reason } => {
+                    tf!("Call ended ({reason})", reason = format!("{:?}", reason))
+                }
             };
             if let Some(n) = &no_audio
                 && !n.is_empty()
@@ -456,7 +459,7 @@ async fn run(
                                 audio = Some(a);
                             }
                             Err(e) => {
-                                state.status = format!("No audio: {e}");
+                                state.status = tf!("No audio: {e}", e);
                                 ui(Up::State(state.clone()));
                             }
                         }
@@ -469,7 +472,7 @@ async fn run(
                         match Video::start(h.clone(), tone, ui.clone(), c.clone()) {
                             Ok(v) => video = Some(v),
                             Err(e) => {
-                                state.status = format!("No camera: {e}");
+                                state.status = tf!("No camera: {e}", e);
                                 ui(Up::State(state.clone()));
                             }
                         }
@@ -570,7 +573,7 @@ async fn run(
     room.close().await;
     state.ended = true;
     if !state.status.starts_with("Call ended") {
-        state.status = "Call ended".into();
+        state.status = tr("Call ended").into();
     }
     ui(Up::State(state));
     Ok(())

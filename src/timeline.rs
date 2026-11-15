@@ -8,21 +8,21 @@ pub(crate) fn day_of(ts: u64) -> (i32, String) {
     use chrono::{Datelike, TimeZone};
     // (Asked of every item every frame, and chrono's answer is not cheap: remembered by the
     // quarter of an hour, which every time zone's days begin on.)
-    type Seen = std::cell::RefCell<HashMap<u64, (i32, String)>>;
+    type Seen = std::cell::RefCell<HashMap<(u64, i18n::Lang), (i32, String)>>;
     thread_local! { static SEEN: Seen = Default::default(); }
-    if let Some(known) = SEEN.with_borrow(|s| s.get(&(ts / 900_000)).cloned()) {
+    if let Some(known) = SEEN.with_borrow(|s| s.get(&(ts / 900_000, i18n::lang())).cloned()) {
         return known;
     }
     let Some(t) = chrono::Local.timestamp_millis_opt(ts as i64).single() else {
         return (0, String::new());
     };
     let label = if t.year() == chrono::Local::now().year() {
-        t.format("%A, %-d %B")
+        t.format_localized(tr("%A, %-d %B"), i18n::locale())
     } else {
-        t.format("%A, %-d %B %Y")
+        t.format_localized(tr("%A, %-d %B %Y"), i18n::locale())
     };
     let out = (t.num_days_from_ce(), label.to_string());
-    SEEN.with_borrow_mut(|s| s.insert(ts / 900_000, out.clone()));
+    SEEN.with_borrow_mut(|s| s.insert((ts / 900_000, i18n::lang()), out.clone()));
     out
 }
 
@@ -230,7 +230,8 @@ impl Maser {
                         .map(|s| format!(":{s}:"))
                 }
                 .unwrap_or_else(|| key.clone());
-                chip = chip.on_hover_text(format!("{} reacted with {name}", listed(by)));
+                let who = listed(by);
+                chip = chip.on_hover_text(tf!("{who} reacted with {name}", who, name));
                 if chip.clicked() {
                     self.send(Cmd::React(room.clone(), i.id.clone(), key.clone()));
                 }
@@ -284,7 +285,7 @@ impl Maser {
                 more,
                 Color32::PLACEHOLDER,
             );
-            names.push(format!("and {} more", who.len() - shown));
+            names.push(tf!("and {0} more", 0 = who.len() - shown));
         }
         let resp = ui
             .interact(
@@ -293,12 +294,12 @@ impl Maser {
                 Sense::click(),
             )
             .on_hover_cursor(egui::CursorIcon::PointingHand)
-            .on_hover_text(format!("Read by {}", names.join(", ")));
+            .on_hover_text(tf!("Read by {0}", 0 = names.join(", ")));
         egui::Popup::menu(&resp)
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
             .show(|ui| {
                 ui.set_width(260.0);
-                ui.label(bold(format!("Read by {}", who.len())));
+                ui.label(bold(tf!("Read by {0}", 0 = who.len())));
                 egui::ScrollArea::vertical()
                     .max_height(320.0)
                     .show(ui, |ui| {
@@ -570,10 +571,10 @@ impl Maser {
                 if many && !opened {
                     let (r, hit) = system(
                         ui,
-                        &format!("{}, and {} more changes", run[0].0, run.len() - 1),
+                        &tf!("{0}, and {1} more changes", 0 = run[0].0, 1 = run.len() - 1),
                         run[0].1,
                         run[run.len() - 1].2,
-                        "(show\u{a0}all)",
+                        tr("(show\u{a0}all)"),
                     );
                     (row, toggled) = (Some(r), hit);
                 } else {
@@ -583,7 +584,7 @@ impl Maser {
                             t,
                             *ts,
                             *last,
-                            if many && n == 0 { "(collapse)" } else { "" },
+                            if many && n == 0 { tr("(collapse)") } else { "" },
                         );
                         (row, toggled) = (Some(r), toggled || hit);
                     }
@@ -680,7 +681,7 @@ impl Maser {
                                 .leading(LINE)
                             };
                         let text = if i.edited {
-                            text.note("(edited)", &format!("maser:edits/{}", i.id))
+                            text.note(tr("(edited)"), &format!("maser:edits/{}", i.id))
                         } else {
                             text
                         };
@@ -862,7 +863,7 @@ impl Maser {
                                                     ));
                                                 if self
                                                     .icon_button(&mut side, "close")
-                                                    .on_hover_text("Cancel upload")
+                                                    .on_hover_text(tr("Cancel upload"))
                                                     .clicked()
                                                     && let Some(room) = self.selected.clone()
                                                 {
@@ -996,11 +997,11 @@ impl Maser {
                             && self.edit.as_ref().is_none_or(|e| e.0 != i.id)
                         {
                             let acts: Vec<(&'static str, &str)> = [
-                                ("react", "React"),
-                                ("reply", "Reply"),
-                                ("threads", "Reply in thread"),
-                                ("edit", "Edit"),
-                                ("more", "Options"),
+                                ("react", tr("React")),
+                                ("reply", tr("Reply")),
+                                ("threads", tr("Reply in thread")),
+                                ("edit", tr("Edit")),
+                                ("more", tr("Options")),
                             ]
                             .into_iter()
                             .filter(|(a, _)| match *a {
@@ -1094,7 +1095,7 @@ impl Maser {
                             if ui
                                 .interact(at, ui.id().with("root stamp"), Sense::click())
                                 .on_hover_cursor(egui::CursorIcon::PointingHand)
-                                .on_hover_text("Show in the room")
+                                .on_hover_text(tr("Show in the room"))
                                 .clicked()
                             {
                                 self.pending_goto = Some(i.id.clone());
@@ -1274,7 +1275,7 @@ impl Maser {
             let b = ui
                 .interact(r, ui.scope_id().with("to bottom"), Sense::click())
                 .on_hover_cursor(egui::CursorIcon::PointingHand)
-                .on_hover_text("Jump to bottom");
+                .on_hover_text(tr("Jump to bottom"));
             ui.painter().circle(
                 r.center(),
                 18.0,
@@ -1333,13 +1334,10 @@ const READ_LINE: f64 = 5.0;
 fn typing_text(names: &[String]) -> String {
     match names {
         [] => String::new(),
-        [a] => format!("{a} is typing"),
-        [a, b] => format!("{a} and {b} are typing"),
-        [a, b, rest @ ..] => format!(
-            "{a}, {b} and {} other{} are typing",
-            rest.len(),
-            if rest.len() == 1 { "" } else { "s" }
-        ),
+        [a] => tf!("{a} is typing", a),
+        [a, b] => tf!("{a} and {b} are typing", a, b),
+        [a, b, _] => tf!("{a}, {b} and 1 other are typing", a, b),
+        [a, b, rest @ ..] => tf!("{a}, {b} and {0} others are typing", a, b, 0 = rest.len()),
     }
 }
 
@@ -1375,9 +1373,9 @@ impl Maser {
                             .tint(c(TEXT_SECONDARY)),
                     );
                     let count = match replies {
-                        0 => "Thread".to_owned(),
-                        1 => "1 reply".to_owned(),
-                        n => format!("{n} replies"),
+                        0 => tr("Thread").to_owned(),
+                        1 => tr("1 reply").to_owned(),
+                        n => tf!("{n} replies", n),
                     };
                     ui.add(Label::new(quiet(bold(count))).selectable(false));
                     if let Some(l) = latest {
@@ -1407,8 +1405,8 @@ fn listed(names: &[String]) -> String {
     match (shown, more) {
         ([], _) => String::new(),
         ([one], 0) => one.clone(),
-        ([most @ .., last], 0) => format!("{} and {last}", most.join(", ")),
-        (all, n) => format!("{} and {n} others", all.join(", ")),
+        ([most @ .., last], 0) => tf!("{0} and {last}", 0 = most.join(", "), last),
+        (all, n) => tf!("{0} and {n} others", 0 = all.join(", "), n),
     }
 }
 

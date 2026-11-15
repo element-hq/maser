@@ -79,23 +79,23 @@ impl Maser {
         let enabled = ui.is_enabled();
         resp.widget_info(|| {
             let label = match name {
-                "close" => "Close",
-                "react" => "Emoji",
-                "reply" => "Reply",
-                "edit" => "Edit",
-                "more" => "More",
-                "back" => "Back",
-                "members" => "Members",
-                "video-call" => "Video call",
-                "plus" => "Add",
-                "explore" => "Explore rooms",
-                "settings" => "Settings",
-                "threads" => "Threads",
-                "info" => "Room info",
-                "search" => "Search",
-                "user-add" => "Invite",
-                "download" => "Download",
-                "send" => "Send",
+                "close" => tr("Close"),
+                "react" => tr("Emoji"),
+                "reply" => tr("Reply"),
+                "edit" => tr("Edit"),
+                "more" => tr("More"),
+                "back" => tr("Back"),
+                "members" => tr("Members"),
+                "video-call" => tr("Video call"),
+                "plus" => tr("Add"),
+                "explore" => tr("Explore rooms"),
+                "settings" => tr("Settings"),
+                "threads" => tr("Threads"),
+                "info" => tr("Room info"),
+                "search" => tr("Search"),
+                "user-add" => tr("Invite"),
+                "download" => tr("Download"),
+                "send" => tr("Send"),
                 other => other,
             };
             egui::WidgetInfo::labeled(egui::Role::Button, enabled, label)
@@ -154,7 +154,7 @@ impl Maser {
     pub(crate) fn call(&mut self, id: OwnedRoomId) {
         (self.call, self.call_room) = (
             Some(rtc::CallState {
-                status: "Joining…".into(),
+                status: tr("Joining…").into(),
                 ..Default::default()
             }),
             Some(id.clone()),
@@ -218,9 +218,9 @@ impl Maser {
                                     ui.set_width(220.0);
                                     ui.add(
                                         Label::new(bold(&if ring.ring {
-                                            format!("{} is calling", ring.who)
+                                            tf!("{0} is calling", 0 = ring.who)
                                         } else {
-                                            format!("{} started a call", ring.who)
+                                            tf!("{0} started a call", 0 = ring.who)
                                         }))
                                         .wrap(),
                                     );
@@ -244,7 +244,7 @@ impl Maser {
                                 if ui
                                     .add(
                                         egui::Button::new(
-                                            RichText::new("Accept").color(Color32::WHITE),
+                                            RichText::new(tr("Accept")).color(Color32::WHITE),
                                         )
                                         .fill(c(ACCENT)),
                                     )
@@ -252,7 +252,7 @@ impl Maser {
                                 {
                                     self.answer(&ring, true);
                                 }
-                                if ui.button("Decline").clicked() {
+                                if ui.button(tr("Decline")).clicked() {
                                     self.answer(&ring, false);
                                 }
                             });
@@ -298,14 +298,14 @@ impl Maser {
                                 (self.call, self.call_room) = (None, None);
                             }
                         } else {
-                            if ui.button("Hang up").clicked() {
+                            if ui.button(tr("Hang up")).clicked() {
                                 self.send(Cmd::Hangup);
                                 (self.call, self.call_room) = (None, None);
                             }
                             // Which microphone and camera: remembered, and switched under the call.
                             let (mics, cams) = self.call_devices.clone();
                             for (what, list, cam) in
-                                [("Camera", cams, true), ("Microphone", mics, false)]
+                                [(tr("Camera"), cams, true), (tr("Microphone"), mics, false)]
                             {
                                 if list.len() < 2 {
                                     continue;
@@ -345,7 +345,7 @@ impl Maser {
                                 }
                             }
                             if ui
-                                .button(if call.muted { "Unmute" } else { "Mute" })
+                                .button(if call.muted { tr("Unmute") } else { tr("Mute") })
                                 .clicked()
                             {
                                 self.send(Cmd::Mute(!call.muted));
@@ -355,9 +355,9 @@ impl Maser {
                             }
                             if ui
                                 .button(if call.video_muted {
-                                    "Video on"
+                                    tr("Video on")
                                 } else {
-                                    "Video off"
+                                    tr("Video off")
                                 })
                                 .clicked()
                             {
@@ -526,7 +526,7 @@ impl Maser {
                 Panel::Threads => {
                     Self::header(ui, |ui| {
                         self.back_button(ui);
-                        ui.label(bold("Threads"));
+                        ui.label(bold(tr("Threads")));
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             if self.icon_button(ui, "close").clicked() {
                                 self.panel = Panel::None;
@@ -548,9 +548,9 @@ impl Maser {
                         }
                         Some(rows) if rows.is_empty() => {
                             ui.label(
-                                RichText::new(
+                                RichText::new(tr(
                                     "No threads in this room yet. Start one from a message's menu.",
-                                )
+                                ))
                                 .color(c(TEXT_SECONDARY)),
                             );
                         }
@@ -610,8 +610,8 @@ impl Maser {
                                                     // How many replies, between the root and
                                                     // the newest of them.
                                                     let n = match t.replies {
-                                                        1 => "1 reply".to_owned(),
-                                                        n => format!("{n} replies"),
+                                                        1 => tr("1 reply").to_owned(),
+                                                        n => tf!("{n} replies", n),
                                                     };
                                                     ui.horizontal(|ui| {
                                                         ui.add_space(AVATAR + SPACE_2X);
@@ -674,12 +674,16 @@ impl Maser {
                         .show(ui, |ui| {
                             Self::header(ui, |ui| {
                                 // Back is to where we came from, else the room's threads.
-                                if self.icon_button(ui, "back").on_hover_text("Back").clicked() {
+                                if self
+                                    .icon_button(ui, "back")
+                                    .on_hover_text(tr("Back"))
+                                    .clicked()
+                                {
                                     let to = self.panel_stack.pop().unwrap_or(Panel::Threads);
                                     self.panel_back = true;
                                     self.close_thread(to);
                                 }
-                                ui.label(bold("Thread"));
+                                ui.label(bold(tr("Thread")));
                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                     if self.icon_button(ui, "close").clicked() {
                                         self.close_thread(Panel::None);
@@ -735,7 +739,7 @@ impl Maser {
                         if !self.panel_stack.is_empty() {
                             self.back_button(ui);
                         }
-                        ui.label(bold("Room info"));
+                        ui.label(bold(tr("Room info")));
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             if self.icon_button(ui, "close").clicked() {
                                 self.panel = Panel::None;
@@ -793,10 +797,10 @@ impl Maser {
                                 ui.add_space(SPACE_4X);
                                 // On to the other panels, and the room's settings.
                                 for (icon, label) in [
-                                    ("members", "People"),
-                                    ("threads", "Threads"),
-                                    ("files", "Files"),
-                                    ("settings", "Settings"),
+                                    ("members", tr("People")),
+                                    ("threads", tr("Threads")),
+                                    ("files", tr("Files")),
+                                    ("settings", tr("Settings")),
                                 ] {
                                     let (rect, row) = ui.allocate_exact_size(
                                         Vec2::new(ui.available_width(), 40.0),
@@ -843,7 +847,7 @@ impl Maser {
                 Panel::Files => {
                     Self::header(ui, |ui| {
                         self.back_button(ui);
-                        ui.label(bold("Files"));
+                        ui.label(bold(tr("Files")));
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             if self.icon_button(ui, "close").clicked() {
                                 self.panel = Panel::None;
@@ -873,7 +877,7 @@ impl Maser {
                         }
                         Some(files) if files.is_empty() => {
                             ui.label(
-                                RichText::new("No files in this room's recent history.")
+                                RichText::new(tr("No files in this room's recent history."))
                                     .color(c(TEXT_SECONDARY)),
                             );
                         }
@@ -926,7 +930,7 @@ impl Maser {
                                                         .sense(Sense::click()),
                                                     )
                                                     .on_hover_cursor(egui::CursorIcon::PointingHand)
-                                                    .on_hover_text("Show in the room");
+                                                    .on_hover_text(tr("Show in the room"));
                                                 if when.hovered() {
                                                     ui.painter().hline(
                                                         when.rect.x_range(),
@@ -987,9 +991,9 @@ impl Maser {
                 Panel::Members => {
                     Self::header(ui, |ui| {
                         self.back_button(ui);
-                        ui.label(bold(format!(
-                            "Members ({})",
-                            self.members.len() - self.invited.len()
+                        ui.label(bold(tf!(
+                            "Members ({0})",
+                            0 = self.members.len() - self.invited.len()
                         )));
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             if self.icon_button(ui, "close").clicked() {
@@ -1004,7 +1008,7 @@ impl Maser {
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             if self
                                 .icon_button(ui, "user-add")
-                                .on_hover_text("Invite people")
+                                .on_hover_text(tr("Invite people"))
                                 .clicked()
                                 && let Some(room) = self.selected.clone()
                             {
@@ -1013,7 +1017,7 @@ impl Maser {
                             ui.add(
                                 TextEdit::singleline(&mut self.member_filter)
                                     .margin(FIELD)
-                                    .hint_text("Filter members")
+                                    .hint_text(tr("Filter members"))
                                     .desired_width(ui.available_width()),
                             );
                         })
@@ -1077,7 +1081,7 @@ impl Maser {
                                     ui.allocate_ui_with_layout(
                                         Vec2::new(ui.available_width(), MEMBER_ROW),
                                         Layout::left_to_right(Align::Max),
-                                        |ui| ui.label(bold(format!("Invited ({pending})"))),
+                                        |ui| ui.label(bold(tf!("Invited ({pending})", pending))),
                                     );
                                     continue;
                                 };
@@ -1115,9 +1119,9 @@ impl Maser {
                                             .unwrap_or(self.powers.1)
                                         {
                                             0 => None,
-                                            i64::MAX | 150 => Some("Owner".to_owned()),
-                                            100 => Some("Admin".to_owned()),
-                                            50 => Some("Mod".to_owned()),
+                                            i64::MAX | 150 => Some(tr("Owner").to_owned()),
+                                            100 => Some(tr("Admin").to_owned()),
+                                            50 => Some(tr("Mod").to_owned()),
                                             n => Some(format!("PL {n}")),
                                         };
                                         let under = role
@@ -1223,7 +1227,7 @@ impl Maser {
                             }
                         }
                         if ui
-                            .selectable_label(self.custom_level.is_some(), "Custom…")
+                            .selectable_label(self.custom_level.is_some(), tr("Custom…"))
                             .clicked()
                         {
                             self.custom_level = Some(if p.level == i64::MAX { 0 } else { p.level });
@@ -1236,7 +1240,7 @@ impl Maser {
                         |ui| {
                             ui.add(egui::DragValue::new(&mut l).range(-1000..=p.mine.min(1000)));
                             self.custom_level = Some(l);
-                            if ui.button("Set level").clicked() {
+                            if ui.button(tr("Set level")).clicked() {
                                 self.dialog_err = None;
                                 if let Some(x) = &mut self.power {
                                     x.level = l;
@@ -1326,7 +1330,7 @@ impl Maser {
             };
             if t.verified {
                 ui.add_space(SPACE_2X);
-                line(self, ui, "verified", ACCENT, "Verified".into(), None);
+                line(self, ui, "verified", ACCENT, tr("Verified").into(), None);
             }
             // The devices: lines that start together, the block of them centred (as wide as its
             // widest line).
@@ -1346,11 +1350,7 @@ impl Maser {
                     })
                     .collect();
                 (
-                    format!(
-                        "{} {kind} device{}",
-                        names.len(),
-                        if names.len() == 1 { "" } else { "s" }
-                    ),
+                    i18n::devices(names.len(), kind == "verified"),
                     names,
                     icon,
                     colour,
@@ -1424,8 +1424,8 @@ impl Maser {
         ui.add_space(SPACE_3X);
         if self.acting.as_ref() != Some(&user)
             && ui
-                .button("Message")
-                .on_hover_text("Open a chat with them")
+                .button(tr("Message"))
+                .on_hover_text(tr("Open a chat with them"))
                 .clicked()
         {
             self.dialog_err = None;
@@ -1433,10 +1433,10 @@ impl Maser {
         }
         if let Some(p) = &power {
             let danger = |t: &str| RichText::new(t).color(c(CRITICAL));
-            if p.kick && ui.button(danger("Remove from room")).clicked() {
+            if p.kick && ui.button(danger(tr("Remove from room"))).clicked() {
                 self.moderate = Some((false, user.clone(), String::new()));
             }
-            if p.ban && ui.button(danger("Ban from room")).clicked() {
+            if p.ban && ui.button(danger(tr("Ban from room"))).clicked() {
                 self.moderate = Some((true, user.clone(), String::new()));
             }
         }
@@ -1534,7 +1534,7 @@ impl Maser {
                         }
                         None if self.restoring || self.restore_room.is_some() => {}
                         None => {
-                            ui.label(RichText::new("Pick a room").color(c(TEXT_SECONDARY)));
+                            ui.label(RichText::new(tr("Pick a room")).color(c(TEXT_SECONDARY)));
                         }
                     }
                     self.centre = ui.clip_rect();
@@ -1550,7 +1550,7 @@ impl Maser {
                             };
                         }
                         if let Some(r) = &room {
-                            let b = self.icon_button(ui, "threads").on_hover_text("Threads");
+                            let b = self.icon_button(ui, "threads").on_hover_text(tr("Threads"));
                             // What is unread in its threads, on the button: notifications missed
                             // (green), else how many threads have something new (grey).
                             let (notifs, unread) = (
@@ -1592,7 +1592,7 @@ impl Maser {
                         if room.is_some()
                             && self
                                 .icon_button(ui, "search")
-                                .on_hover_text("Search messages")
+                                .on_hover_text(tr("Search messages"))
                                 .clicked()
                         {
                             self.search = Some(Search::default());
@@ -1600,7 +1600,7 @@ impl Maser {
                         if room.is_some()
                             && self
                                 .icon_button(ui, "info")
-                                .on_hover_text("Room info")
+                                .on_hover_text(tr("Room info"))
                                 .clicked()
                         {
                             self.panel = if self.panel == Panel::Info {
@@ -1622,7 +1622,11 @@ impl Maser {
 impl Maser {
     /// Back, in a right panel's header: to the view it was showing before, else the room's info.
     fn back_button(&mut self, ui: &mut egui::Ui) {
-        if self.icon_button(ui, "back").on_hover_text("Back").clicked() {
+        if self
+            .icon_button(ui, "back")
+            .on_hover_text(tr("Back"))
+            .clicked()
+        {
             self.panel = self.panel_stack.pop().unwrap_or(Panel::Info);
             self.panel_back = true;
         }
