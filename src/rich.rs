@@ -993,7 +993,7 @@ pub(crate) struct Rich {
     link: Option<Link>,
     /// For how many more frames the input is to be given the keyboard back: the dialog that
     /// had it keeps it from what is under it until a frame or two after it has gone.
-    refocus: u8,
+    pub(crate) refocus: u8,
     /// A toolbar button pressed, for when the keys are seen to.
     act: Option<A>,
     /// The model was changed from outside the input: the input's cursor is to be the model's.

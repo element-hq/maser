@@ -60,9 +60,9 @@ impl Maser {
     }
 
     /// The box a message being edited is in the timeline, where its text was: the composer's
-    /// input (mentions completed, pills). Enter sends the new version, Esc gives up (both back to
-    /// the composer); Up off its first line and Down off its last go to the message before and
-    /// after.
+    /// input (mentions completed, pills) and its buttons. Enter (or the button) sends the new
+    /// version, Esc gives up (both back to the composer); Up off its first line and Down off its
+    /// last go to the message before and after.
     pub(crate) fn edit_box(&mut self, ui: &mut egui::Ui) {
         let Some((id, mut text, focus, mut pills)) = self.edit.take() else {
             return;
@@ -147,7 +147,27 @@ impl Maser {
                 self.edit_swap(&mut text, &mut pills);
             }
         }
-        let mut around = out.response.rect;
+        // Under it, the composer's buttons: an emoji, between rich text and plain, and sending
+        // (which Enter does not do from inside a list, quote or code block).
+        let for_edit = egui::Id::unique("emoji for edit");
+        let size = Vec2::new(width, SPACE_8X);
+        let buttons =
+            ui.allocate_ui_with_layout(size, Layout::right_to_left(Align::Center), |ui| {
+                let filled = !text.trim().is_empty();
+                let send = ui.add_enabled_ui(filled, |ui| self.icon_button(ui, "send").clicked());
+                if self.rich_button(ui) {
+                    // (The keyboard stays here: `toggle_rich` would give it to the composer.)
+                    (self.layout.rich, self.rich.refocus) = (!self.layout.rich, 3);
+                }
+                let b = self.icon_button(ui, "react").on_hover_text(tr("Emoji"));
+                if b.clicked() {
+                    self.emoji = Some((None, b.rect.left_top()));
+                    ui.ctx().data_mut(|d| d.insert_temp(for_edit, true));
+                }
+                send.inner
+            });
+        let enter = enter || buttons.inner;
+        let mut around = out.response.rect.union(buttons.response.rect);
         around.min.y = around.min.y.min(top);
         let around = around.expand2(Vec2::new(SPACE_2X, 3.0));
         ui.painter().set(
@@ -1070,6 +1090,8 @@ impl Maser {
                         let b = self.icon_button(ui, "react").on_hover_text(tr("Emoji"));
                         if b.clicked() {
                             self.emoji = Some((None, b.rect.left_top()));
+                            let for_edit = egui::Id::unique("emoji for edit");
+                            ui.ctx().data_mut(|d| d.insert_temp(for_edit, false));
                         }
                     }
                     // The input, as an edit's is: mentions completed over it, pills in it (the
