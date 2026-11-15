@@ -1499,6 +1499,10 @@ impl eframe::App for Maser {
                             ctx.request_repaint();
                         }
                     }
+                    // draft:<text> puts that in the composer (_ a space, | a line break).
+                    Some(("draft", text)) => {
+                        self.draft = text.replace('_', " ").replace('|', "\n");
+                    }
                     Some(("type", text)) => {
                         self.inject.push(egui::Event::Text(text.replace('_', " ")));
                         ctx.request_repaint();
