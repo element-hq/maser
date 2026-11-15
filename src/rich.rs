@@ -1128,6 +1128,10 @@ impl Maser {
             return;
         };
         let mut picked = None;
+        // (A format is on where pressing its button would take it off.)
+        let on = BAR.map(|(what, _)| {
+            what != "link" && marked_up(&self.draft, from, to, what).0.len() < self.draft.len()
+        });
         let bar = egui::Area::new(id)
             .order(egui::Order::Foreground)
             .pivot(egui::Align2::LEFT_BOTTOM)
@@ -1138,9 +1142,9 @@ impl Maser {
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = SPACE_1X;
-                            for (icon, hint) in BAR {
+                            for ((icon, hint), on) in BAR.into_iter().zip(on) {
                                 let tex = self.icon(ui.ctx(), icon);
-                                if tool(ui, tex, tr(hint), false).clicked() {
+                                if tool(ui, tex, tr(hint), on).clicked() {
                                     picked = Some(icon);
                                 }
                             }
