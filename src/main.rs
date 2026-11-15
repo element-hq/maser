@@ -1327,6 +1327,7 @@ fn main() {
             }
         }
     }
+    t(); // (The clock launch is timed by starts here.)
     note(&format!("started, version {}", update::VERSION));
     rustls::crypto::ring::default_provider()
         .install_default()
