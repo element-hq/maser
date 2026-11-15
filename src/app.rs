@@ -611,8 +611,10 @@ impl Maser {
     pub(crate) fn persist(&mut self, ctx: &egui::Context) {
         // Outer position (what `with_position` takes) and inner size (what `with_inner_size`
         // takes).
+        // (Not a test run's, which is put off the screen.)
         self.layout.win = ctx
             .input(|i| i.viewport().outer_rect.zip(i.viewport().inner_rect))
+            .filter(|_| self.shot.is_none())
             .map(|(o, r)| [o.min.x, o.min.y, r.width(), r.height()])
             .or(self.layout.win);
         self.layout.panel = match &self.panel {
@@ -820,6 +822,17 @@ impl eframe::App for Maser {
         let ctx = &ctx;
         track_keys(ctx);
         self.edit_moved(ctx);
+        // A test run's window sits off the right of the screen but for a strip, out of the way of
+        // whoever is at the machine (wholly off, macOS would stop painting it and stall the
+        // steps). How far down varies by process, so two of them do not cover each other.
+        if self.shot.is_some()
+            && ctx.cumulative_frame_nr() < 5
+            && let Some(screen) = ctx.input(|i| i.viewport().monitor_size)
+        {
+            let down = 40.0 + (std::process::id() % 6) as f32 * 50.0;
+            let at = pos2(screen.x - 60.0, down);
+            ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(at));
+        }
         // Only on the first pass: a snapshot landing between passes would need yet another re-run.
         if ui.ctx().current_pass_index() == 0 {
             while let Ok(f) = self.rx.try_recv() {
