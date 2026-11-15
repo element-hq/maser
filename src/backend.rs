@@ -1153,11 +1153,11 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                         }
                     }
                     Cmd::Source(room, event) => {
-                        if let Some(s) = accounts.get(cur)
+                        if let Some(s) = accounts.get_mut(cur)
                             && let Some(r) = s.client.get_room(&room)
                             && let Ok(ev) = ruma::OwnedEventId::try_from(event.as_str())
                         {
-                            let ui = ui.clone();
+                            let (ui, tl) = (ui.clone(), s.timeline(&room).await);
                             tokio::spawn(async move {
                                 let pretty = |raw: &str| {
                                     serde_json::from_str::<serde_json::Value>(raw)
@@ -1165,7 +1165,20 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                                         .and_then(|v| serde_json::to_string_pretty(&v).ok())
                                         .unwrap_or_else(|| raw.to_owned())
                                 };
+                                // An edited message is what its latest edit says: that first.
+                                let edit = match &tl {
+                                    Some(tl) => tl.item_by_event_id(&ev).await,
+                                    None => None,
+                                }
+                                .and_then(|i| {
+                                    Some(tf!(
+                                        "Latest edit:\n\n{0}\n\nOriginal:\n\n",
+                                        0 = pretty(i.latest_edit_json()?.json().get())
+                                    ))
+                                })
+                                .unwrap_or_default();
                                 let show = |json: String| {
+                                    let json = format!("{edit}{json}");
                                     let (ui, event) = (ui.clone(), event.clone());
                                     ui.send(move |m| {
                                         if let Some((id, s)) = &mut m.source
