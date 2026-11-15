@@ -67,6 +67,9 @@ mime_guess2 = "2"
 mime = "0.3"
 # The Unicode emoji and their names, for the picker (already in the graph via matrix-sdk-ui).
 emojis = "0.9"
+# The rich text composer (a spike): Element's editor model, from a sibling checkout.
+wysiwyg = { path = "../matrix-rich-text-editor/crates/wysiwyg" }
+widestring = "1"
 ogg = "0.9"
 audiopus = "0.2"
 

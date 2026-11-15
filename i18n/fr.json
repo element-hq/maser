@@ -422,5 +422,12 @@
   "Waiting for {who}…": "En attente de {who}…",
   "Waiting for {who} to accept…": "En attente de l’acceptation de {who}…",
   "Verify": "Vérifier",
-  "Send voice message": "Envoyer un message vocal"
+  "Send voice message": "Envoyer un message vocal",
+  "Rich text composer": "Éditeur de texte enrichi",
+  "Format messages as you type them (experimental).": "Mettez en forme vos messages pendant la saisie (expérimental).",
+  "Bold": "Gras",
+  "Italic": "Italique",
+  "Underline": "Souligné",
+  "Strikethrough": "Barré",
+  "Code": "Code"
 }

@@ -123,6 +123,7 @@ impl Maser {
             share_ask: None,
             shares: Vec::new(),
             voice: Default::default(),
+            rich: Default::default(),
             topic: None,
             topic_open: false,
             panel: Panel::None,
@@ -1511,6 +1512,20 @@ impl eframe::App for Maser {
                             }));
                             ctx.request_repaint();
                         }
+                    }
+                    // rich turns the rich text composer on; richtype:<text> types into it (_ a
+                    // space) and richfmt:<bold|italic|underline|strike|code> toggles a format.
+                    None if k == "rich" => self.layout.rich = true,
+                    Some(("richtype", text)) => self.rich_type(&text.replace('_', " ")),
+                    Some(("richfmt", name)) => {
+                        use wysiwyg::ComposerAction as A;
+                        self.rich.toggle(&match name {
+                            "bold" => A::Bold,
+                            "italic" => A::Italic,
+                            "underline" => A::Underline,
+                            "strike" => A::StrikeThrough,
+                            _ => A::InlineCode,
+                        });
                     }
                     // draft:<text> puts that in the composer (_ a space, | a line break).
                     Some(("draft", text)) => {

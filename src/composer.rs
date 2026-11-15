@@ -949,7 +949,10 @@ impl Maser {
                 );
                 ui.add_space(SPACE_1X);
             }
-            if !self.in_thread && self.voice_row(ui, indent + AVATAR + gap) {
+            if !self.in_thread
+                && (self.voice_row(ui, indent + AVATAR + gap)
+                    || self.rich_row(ui, indent + AVATAR + gap))
+            {
                 ui.add_space(SPACE_1_5X);
                 return;
             }
