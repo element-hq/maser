@@ -185,7 +185,10 @@ fn form_style(ui: &mut Ui) {
 /// (so add that first).
 pub(crate) fn buttons<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
     ui.add_space(SPACE_6X);
-    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+    // (A row as tall as its buttons: `with_layout` would take all the height the dialog has ever
+    // had, and so keep it once what was above the buttons has gone.)
+    let row = Vec2::new(ui.available_width(), SPACE_9X);
+    ui.allocate_ui_with_layout(row, Layout::right_to_left(Align::Center), |ui| {
         ui.spacing_mut().item_spacing.x = SPACE_3X;
         add(ui)
     })
