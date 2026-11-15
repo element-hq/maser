@@ -1043,15 +1043,6 @@ impl Maser {
                         self.edit_step(-1);
                     }
                     let width = ui.available_width() - indent - AVATAR - gap + inset;
-                    // Round ended, as the buttons beside it are (and, a line tall, as tall).
-                    let widgets = &mut ui.visuals_mut().widgets;
-                    for w in [
-                        &mut widgets.inactive,
-                        &mut widgets.hovered,
-                        &mut widgets.active,
-                    ] {
-                        w.corner_radius = (SPACE_4X as u8).into();
-                    }
                     let out = self.mention_field(
                         ui,
                         input,
@@ -1066,6 +1057,9 @@ impl Maser {
                                 .hint_text(hint)
                                 .desired_width(width)
                                 .interactive(enabled)
+                                // (No box around it, nor a ring when it has the focus: the
+                                // panel is the input.)
+                                .frame(egui::Frame::NONE.inner_margin(FIELD))
                                 .min_size(Vec2::new(0.0, SPACE_8X))
                                 .vertical_align(Align::Center)
                         },
