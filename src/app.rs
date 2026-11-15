@@ -1383,6 +1383,10 @@ impl eframe::App for Maser {
                             "left" => Some(egui::Key::ArrowLeft),
                             "right" => Some(egui::Key::ArrowRight),
                             "backspace" => Some(egui::Key::Backspace),
+                            "pgup" => Some(egui::Key::PageUp),
+                            "pgdn" => Some(egui::Key::PageDown),
+                            "home" => Some(egui::Key::Home),
+                            "end" => Some(egui::Key::End),
                             _ => None,
                         } {
                             ctx.input_mut(|i| {
