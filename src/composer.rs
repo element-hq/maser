@@ -953,8 +953,14 @@ impl Maser {
                 ui.add_space(SPACE_1_5X);
                 return;
             }
-            ui.horizontal(|ui| {
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            // The row is as tall as the input (which grows with its lines), and all in it is
+            // centred on that: the height is last frame's, since the buttons are placed before
+            // the input is, and where that proves wrong the frame is laid out again unseen.
+            let tall = egui::Id::unique(("composer height", self.in_thread));
+            let was: f32 = ui.ctx().data(|d| d.get_temp(tall)).unwrap_or(SPACE_8X);
+            let row = Vec2::new(ui.available_width(), was);
+            let row = ui.allocate_ui_with_layout(row, Layout::right_to_left(Align::Center), {
+                |ui| {
                     let enabled = self.selected.is_some();
                     ui.add_enabled_ui(enabled, |ui| {
                         if !self.draft.trim().is_empty() {
@@ -1148,8 +1154,13 @@ impl Maser {
                     if send {
                         self.send_draft();
                     }
-                })
+                }
             });
+            let now = row.response.rect.height();
+            if (now - was).abs() > 0.5 {
+                ui.ctx().data_mut(|d| d.insert_temp(tall, now));
+                ui.ctx().request_discard("the composer's height changed");
+            }
             ui.add_space(SPACE_1_5X);
         });
     }
