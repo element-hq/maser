@@ -213,6 +213,7 @@ impl Maser {
             typing_hole,
             draft,
             draft_pills,
+            rich,
             compose,
             edit,
             focus_composer,
@@ -1521,6 +1522,14 @@ impl eframe::App for Maser {
                     None if k == "richtoggle" => self.toggle_rich(),
                     Some((what @ ("richtype" | "richfmt" | "richkey"), arg)) => {
                         self.rich_hook(what, arg)
+                    }
+                    // (And the same in the open thread's composer, with its draft.)
+                    Some((what @ ("threadrichtype" | "threadrichfmt" | "threadrichkey"), arg)) => {
+                        self.within(true, |m| m.rich_hook(&what[6..], arg))
+                    }
+                    Some(("threaddraft", text)) => {
+                        let text = text.replace('_', " ").replace('|', "\n");
+                        self.within(true, |m| m.draft = text);
                     }
                     // draft:<text> puts that in the composer (_ a space, | a line break).
                     Some(("draft", text)) => {

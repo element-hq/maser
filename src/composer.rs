@@ -898,9 +898,8 @@ impl Maser {
     }
 
     pub(crate) fn composer(&mut self, ui: &mut egui::Ui) {
-        if !self.in_thread {
-            self.link_modal(ui.ctx());
-        }
+        self.rich_adopt();
+        self.link_modal(ui.ctx());
         let (indent, gap) = columns(self.in_thread);
         // The input's box starts its own margin left of the body column (where the gap allows), so
         // what is typed, in the timeline's font, starts where the timeline's text does.
@@ -1000,8 +999,7 @@ impl Maser {
                             });
                         }
                     });
-                    // (Rich text is the room's composer's: a thread's is plain.)
-                    if enabled && !self.in_thread && self.rich_button(ui) {
+                    if enabled && self.rich_button(ui) {
                         self.toggle_rich();
                     }
                     if enabled {
@@ -1123,8 +1121,7 @@ impl Maser {
                     ui.ctx().data_mut(|d| d.insert_temp(input, on_top));
                     match &doc {
                         Some(doc) => crate::rich::marks(ui, doc, &out),
-                        None if !self.in_thread => self.format_bar(ui, input, &out),
-                        None => {}
+                        None => self.format_bar(ui, input, &out),
                     }
                     let edit = out.response.response;
                     now = edit.rect.height().max(SPACE_8X);

@@ -286,6 +286,7 @@ struct View {
     typing_hole: bool,
     draft: String,
     draft_pills: Vec<(String, String)>,
+    rich: rich::Rich,
     compose: Compose,
     edit: Option<(String, String, bool, Vec<(String, String)>)>,
     focus_composer: bool,
