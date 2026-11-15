@@ -64,6 +64,10 @@ impl Maser {
     /// version, Esc gives up (both back to the composer); Up off its first line and Down off its
     /// last go to the message before and after.
     pub(crate) fn edit_box(&mut self, ui: &mut egui::Ui) {
+        /// Room for the three buttons beside the text.
+        const BUTTONS: f32 = SPACE_8X * 3.0 + SPACE_4X;
+        /// Between the text and the box around it, above and below.
+        const PAD: f32 = 3.0;
         let Some((id, mut text, focus, mut pills)) = self.edit.take() else {
             return;
         };
@@ -99,9 +103,9 @@ impl Maser {
         } else {
             (false, false, false, false)
         };
-        // The text goes exactly where the message's was (same font, line height and width), so
-        // nothing moves as editing starts or walks on; the box is painted around it, over the
-        // margins.
+        // The text goes where the message's was (same font and line height), a little down: the
+        // box painted around it starts where the message did, as the row above is painted after
+        // this one (its code's background would be over a box that reached into it).
         let bg = ui.painter().add(egui::Shape::Noop);
         let fmt = TextFormat {
             font_id: FontId::proportional(BODY),
@@ -111,6 +115,8 @@ impl Maser {
         };
         let width = ui.available_width();
         // (Rich text's formats are over it, in its box.)
+        // (Clear of a code background in the row above, which hangs a little under its line.)
+        ui.add_space(2.0);
         let top = ui.cursor().top();
         if rich {
             self.rich_bar(ui, SPACE_1X);
@@ -123,6 +129,7 @@ impl Maser {
         // (A text field is at least as tall as a control: not this one, which is as tall as its
         // lines, as the message was.)
         let control = std::mem::take(&mut ui.spacing_mut().interact_size.y);
+        ui.add_space(PAD);
         let out = self.mention_field(
             ui,
             input,
@@ -135,10 +142,13 @@ impl Maser {
             |t| {
                 t.frame(egui::Frame::NONE)
                     .margin(egui::Margin::ZERO)
-                    .desired_width(width)
+                    .min_size(Vec2::new(0.0, SPACE_8X))
+                    .vertical_align(Align::Center)
+                    .desired_width(width - BUTTONS)
             },
         );
         ui.spacing_mut().interact_size.y = control;
+        ui.add_space(PAD);
         match &doc {
             Some(doc) => crate::rich::marks(ui, doc, &out),
             None => {
@@ -147,12 +157,19 @@ impl Maser {
                 self.edit_swap(&mut text, &mut pills);
             }
         }
-        // Under it, the composer's buttons: an emoji, between rich text and plain, and sending
+        // Beside it, the composer's buttons: an emoji, between rich text and plain, and sending
         // (which Enter does not do from inside a list, quote or code block).
         let for_edit = egui::Id::unique("emoji for edit");
-        let size = Vec2::new(width, SPACE_8X);
-        let buttons =
-            ui.allocate_ui_with_layout(size, Layout::right_to_left(Align::Center), |ui| {
+        let field = out.response.rect;
+        let beside = Rect::from_min_max(
+            pos2(field.right(), field.top()),
+            pos2(field.left() + width, field.bottom()),
+        );
+        let buttons = ui.scope_builder(
+            egui::UiBuilder::new()
+                .max_rect(beside)
+                .layout(Layout::right_to_left(Align::Center)),
+            |ui| {
                 let filled = !text.trim().is_empty();
                 let send = ui.add_enabled_ui(filled, |ui| self.icon_button(ui, "send").clicked());
                 if self.rich_button(ui) {
@@ -165,11 +182,12 @@ impl Maser {
                     ui.ctx().data_mut(|d| d.insert_temp(for_edit, true));
                 }
                 send.inner
-            });
+            },
+        );
         let enter = enter || buttons.inner;
-        let mut around = out.response.rect.union(buttons.response.rect);
+        let mut around = field.union(beside);
         around.min.y = around.min.y.min(top);
-        let around = around.expand2(Vec2::new(SPACE_2X, 3.0));
+        let around = around.expand2(Vec2::new(SPACE_2X, PAD));
         ui.painter().set(
             bg,
             egui::Shape::Vec(vec![
