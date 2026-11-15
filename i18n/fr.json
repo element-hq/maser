@@ -316,6 +316,7 @@
   "Remove {user}?": "Retirer {user} ?",
   "Restore failed: {e}": "Échec de la restauration : {e}",
   "Decrypted:\n\n{0}\n\nAs sent (encrypted):\n\n": "Déchiffré :\n\n{0}\n\nTel qu'envoyé (chiffré) :\n\n",
+  "Latest edit:\n\n{0}\n\nOriginal:\n\n": "Dernière modification :\n\n{0}\n\nOriginal :\n\n",
   "Could not load it: {e}": "Chargement impossible : {e}",
   "Could not load the event: {e}": "Impossible de charger l'évènement : {e}",
   "Recovery failed: {e}": "Échec de la récupération : {e}",

@@ -116,7 +116,7 @@ impl Maser {
         let width = ui.available_width();
         // (Rich text's formats are over it, in its box.)
         // (Clear of a code background in the row above, which hangs a little under its line.)
-        ui.add_space(2.0);
+        ui.add_space(SPACE_0_5X);
         let top = ui.cursor().top();
         if rich {
             self.rich_bar(ui, SPACE_1X);

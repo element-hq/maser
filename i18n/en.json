@@ -316,6 +316,7 @@
   "Remove {user}?": "Remove {user}?",
   "Restore failed: {e}": "Restore failed: {e}",
   "Decrypted:\n\n{0}\n\nAs sent (encrypted):\n\n": "Decrypted:\n\n{0}\n\nAs sent (encrypted):\n\n",
+  "Latest edit:\n\n{0}\n\nOriginal:\n\n": "Latest edit:\n\n{0}\n\nOriginal:\n\n",
   "Could not load it: {e}": "Could not load it: {e}",
   "Could not load the event: {e}": "Could not load the event: {e}",
   "Recovery failed: {e}": "Recovery failed: {e}",
