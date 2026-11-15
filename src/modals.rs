@@ -348,7 +348,18 @@ impl Maser {
         if self.logging_out.is_some() {
             return;
         } // being asked about, from here
-        if self.verified == Some(true) && matches!(self.verify, Verify::Idle | Verify::Done) {
+        // Of someone else: their id and name (and with it over, their trust is asked for anew).
+        if self.verify == Verify::Idle
+            && let Some((_, id, _)) = self.verify_user.take()
+        {
+            self.trust.remove(&id);
+        }
+        let them = self.verify_user.clone();
+        let who = them.as_ref().map(|t| t.2.clone());
+        if self.verified == Some(true)
+            && matches!(self.verify, Verify::Idle | Verify::Done)
+            && them.is_none()
+        {
             self.verify = Verify::Idle;
             self.recovery_key.clear(); // used: not there for the next account's
             // On to the next account left unverified: none gets by.
@@ -366,6 +377,7 @@ impl Maser {
                 t(),
                 match &self.verify {
                     Verify::Idle => "idle",
+                    Verify::Asked => "asked",
                     Verify::Busy(_) => "busy",
                     Verify::Emoji(_) => "emoji",
                     Verify::Done => "done",
@@ -378,9 +390,13 @@ impl Maser {
             ui.set_width(MEDIUM);
             ui.vertical_centered(|ui| {
                 ui.add_space(SPACE_2X);
-                ui.label(bold(tr("Verify this session")).size(FONT_SIZE_HEADING_SM));
+                let title = match &who {
+                    Some(who) => tf!("Verify {who}", who),
+                    None => tr("Verify this session").to_owned(),
+                };
+                ui.label(bold(title).size(FONT_SIZE_HEADING_SM));
                 if self.accounts.len() > 1
-                    && let Some(u) = &self.verify_as
+                    && let Some(u) = them.as_ref().map_or(&self.verify_as, |t| &t.0)
                 {
                     ui.label(
                         RichText::new(u.as_str())
@@ -424,6 +440,29 @@ impl Maser {
                             self.logging_out = self.verify_as.clone();
                         }
                     }
+                    Verify::Asked => {
+                        let who = who.clone().unwrap_or_default();
+                        ui.label(
+                            RichText::new(tf!(
+                                "{who} wants to verify with you: you will each be shown some \
+                                emoji to compare.",
+                                who
+                            ))
+                            .color(c(TEXT_SECONDARY)),
+                        );
+                        ui.add_space(SPACE_3X);
+                        ui.horizontal(|ui| {
+                            ui.add_space((ui.available_width() - 200.0).max(0.0) / 2.0);
+                            if confirmed(ui.add(action(tr("Accept"), Act::Primary))) {
+                                self.verify = Verify::Busy(tr("Starting…").into());
+                                send = Some(Cmd::VerifyAccept);
+                            }
+                            if ui.add(action(tr("Decline"), Act::Secondary)).clicked() {
+                                self.verify = Verify::Idle;
+                                send = Some(Cmd::VerifyCancel);
+                            }
+                        });
+                    }
                     Verify::Busy(what) => {
                         ui.spinner();
                         ui.add_space(SPACE_2X);
@@ -435,11 +474,16 @@ impl Maser {
                         }
                     }
                     Verify::Emoji(emoji) => {
-                        ui.label(
-                            RichText::new(tr("Confirm that the same emoji show on your other \
-                            device, in the same order."))
-                            .color(c(TEXT_SECONDARY)),
-                        );
+                        let ask = match &who {
+                            Some(who) => tf!(
+                                "Confirm that {who} sees the same emoji, in the same order.",
+                                who
+                            ),
+                            None => tr("Confirm that the same emoji show on your other \
+                            device, in the same order.")
+                            .to_owned(),
+                        };
+                        ui.label(RichText::new(ask).color(c(TEXT_SECONDARY)));
                         ui.add_space(SPACE_3X);
                         // A row of four and a row of three, each centred.
                         for row in emoji.chunks(4) {
@@ -469,8 +513,10 @@ impl Maser {
                         ui.horizontal(|ui| {
                             ui.add_space((ui.available_width() - 280.0).max(0.0) / 2.0);
                             if confirmed(ui.add(action(tr("They match"), Act::Primary))) {
-                                self.verify =
-                                    Verify::Busy(tr("Waiting for your other device…").into());
+                                self.verify = Verify::Busy(match &who {
+                                    Some(who) => tf!("Waiting for {who}…", who),
+                                    None => tr("Waiting for your other device…").into(),
+                                });
                                 send = Some(Cmd::Sas(true));
                             }
                             if ui
@@ -492,7 +538,7 @@ impl Maser {
                     Verify::Failed(e) => {
                         ui.label(RichText::new(e).color(c(CRITICAL)));
                         ui.add_space(SPACE_3X);
-                        let again = self.verified != Some(true);
+                        let again = self.verified != Some(true) && who.is_none();
                         if ui
                             .add(action(
                                 if again { tr("Try again") } else { tr("Close") },
@@ -508,7 +554,19 @@ impl Maser {
             });
         });
         if let Some(cmd) = send {
-            self.send_as(self.verify_as.clone(), cmd);
+            let via = them.map_or_else(|| self.verify_as.clone(), |t| t.0);
+            self.send_as(via, cmd);
+        }
+    }
+
+    /// Ask someone to verify with us by comparing emoji.
+    pub(crate) fn verify_with(&mut self, id: &str, name: &str) {
+        if self.verify == Verify::Idle
+            && let Ok(user) = id.parse()
+        {
+            self.verify_user = Some((self.acting.clone(), id.to_owned(), name.to_owned()));
+            self.verify = Verify::Busy(tf!("Waiting for {who} to accept…", who = name));
+            self.send(Cmd::VerifyUser(user));
         }
     }
 }

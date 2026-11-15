@@ -1927,8 +1927,43 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                                     );
                                 }
                                 match r {
-                                    Ok(req) => verify_flow(req, ui, slot).await,
+                                    Ok(req) => verify_flow(client.clone(), req, ui, slot).await,
                                     Err(e) => ui.send(move |m| m.verify = Verify::Failed(e)),
+                                }
+                            });
+                        }
+                    }
+                    Cmd::VerifyUser(user) => {
+                        if let Some(s) = accounts.get(cur) {
+                            let (client, ui, slot) = (s.client.clone(), ui.clone(), s.sas.clone());
+                            tokio::spawn(async move {
+                                let r: anyhow_lite::Result<VerificationRequest> = async {
+                                    let e = client.encryption();
+                                    let id = e.request_user_identity(&user).await;
+                                    let id = id
+                                        .map_err(|e| e.to_string())?
+                                        .ok_or(tr("They have not set up verification."))?;
+                                    id.request_verification().await.map_err(|e| e.to_string())
+                                }
+                                .await;
+                                match r {
+                                    Ok(req) => verify_flow(client.clone(), req, ui, slot).await,
+                                    Err(e) => ui.send(move |m| m.verify = Verify::Failed(e)),
+                                }
+                            });
+                        }
+                    }
+                    Cmd::VerifyAccept => {
+                        if let Some(s) = accounts.get(cur)
+                            && let Some(req) = s.sas.lock().unwrap().0.clone()
+                        {
+                            let (client, ui, slot) = (s.client.clone(), ui.clone(), s.sas.clone());
+                            tokio::spawn(async move {
+                                match req.accept().await {
+                                    Ok(()) => verify_flow(client.clone(), req, ui, slot).await,
+                                    Err(e) => {
+                                        ui.send(move |m| m.verify = Verify::Failed(e.to_string()))
+                                    }
                                 }
                             });
                         }
