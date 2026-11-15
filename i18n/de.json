@@ -429,5 +429,14 @@
   "Italic": "Kursiv",
   "Underline": "Unterstrichen",
   "Strikethrough": "Durchgestrichen",
-  "Code": "Code"
+  "Code": "Code",
+  "Bulleted list": "Aufzählung",
+  "Numbered list": "Nummerierte Liste",
+  "Indent": "Einrücken",
+  "Unindent": "Ausrücken",
+  "Quote": "Zitat",
+  "Code block": "Codeblock",
+  "Link": "Link",
+  "Text": "Text",
+  "Address": "Adresse"
 }
