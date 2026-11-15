@@ -1735,7 +1735,6 @@ impl eframe::App for Maser {
             self.settings_modal(ctx);
             self.share_modal(ctx);
             self.share_tick(ctx);
-            self.voice_modal(ctx);
             gallery(ctx);
             shortcuts(ctx);
             self.pack_modal(ctx);

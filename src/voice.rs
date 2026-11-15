@@ -229,7 +229,7 @@ impl Player {
     }
 }
 
-/// A recording, in its dialog: being made, then (stopped) ready to hear and send.
+/// A recording, in the composer: being made, then (stopped) ready to hear and send.
 pub(crate) struct Recording {
     /// The microphone and what it has heard, until stopped.
     live: Option<(cpal::Stream, Arc<Mutex<Vec<i16>>>)>,
@@ -238,7 +238,7 @@ pub(crate) struct Recording {
     error: Option<String>,
 }
 
-/// The voice messages' state: the recording there is a dialog for, the one playing (its key, and
+/// The voice messages' state: the recording in the composer, the one playing (its key, and
 /// its player once its sound is here), and the speed (an index into `SPEEDS`).
 #[derive(Default)]
 pub(crate) struct Voice {
@@ -248,7 +248,7 @@ pub(crate) struct Voice {
 }
 
 impl Maser {
-    /// "Record voice message" was chosen: start, in a dialog.
+    /// "Record voice message" was chosen: start.
     pub(crate) fn record_voice(&mut self) {
         let heard = Arc::new(Mutex::new(Vec::new()));
         let sink = heard.clone();
@@ -289,7 +289,7 @@ impl Maser {
         self.voice.playing = Some((PREVIEW.to_owned(), player.ok()));
     }
 
-    /// Send the recording in the dialog to the open room.
+    /// Send the recording to the open room.
     pub(crate) fn send_voice(&mut self) {
         if let (Some(rec), Some(room)) = (self.voice.recording.take(), self.selected.clone()) {
             self.voice.playing = None;
@@ -297,53 +297,55 @@ impl Maser {
         }
     }
 
-    pub(crate) fn voice_modal(&mut self, ctx: &egui::Context) {
+    /// The composer's row while there is a recording: it being made (the time and the last few
+    /// seconds' sound, with Stop), then its preview, with send; either can be abandoned. False
+    /// when there is none (and the composer is the usual one). `left` is where the timeline's
+    /// message bodies start.
+    pub(crate) fn voice_row(&mut self, ui: &mut egui::Ui, left: f32) -> bool {
         let Some(mut rec) = self.voice.recording.take() else {
-            return;
+            return false;
         };
         let (mut stop, mut send, mut close) = (false, false, false);
-        let resp = dialog(egui::Id::unique("voice message"), ctx).show(ctx, |ui| {
-            ui.set_width(NARROW);
-            ui.label(bold(tr("Voice message")).size(FONT_SIZE_HEADING_SM));
-            ui.add_space(SPACE_4X);
-            if let Some(e) = &rec.error {
-                let text = tf!("The microphone could not be opened: {error}", error = e);
-                ui.label(RichText::new(text).color(c(TEXT_CRITICAL_PRIMARY)));
-            } else if let Some((_, heard)) = &rec.live {
-                // The time so far, and the last three seconds' sound.
-                let (secs, wave) = {
-                    let pcm = heard.lock().unwrap();
-                    stop = pcm.len() >= LONGEST;
-                    let recent = &pcm[pcm.len().saturating_sub(3 * RATE)..];
-                    (pcm.len() as f64 / RATE as f64, waveform(recent, 60))
-                };
-                ui.horizontal(|ui| {
-                    ui.set_height(SPACE_8X);
-                    let red = c(TEXT_CRITICAL_PRIMARY);
-                    ui.label(RichText::new("●").color(red));
-                    ui.label(tf!("Recording… {time}", time = clock(secs)));
-                    let size = Vec2::new(ui.available_width(), SPACE_8X);
-                    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
-                    bars(ui, rect, &wave, 1.0);
-                });
-                ctx.request_repaint_after(Duration::from_millis(50));
-            } else {
-                let secs = rec.pcm.len() as f64 / RATE as f64;
-                self.voice_controls(ui, PREVIEW, &rec.wave, secs);
-            }
-            buttons(ui, |ui| {
+        ui.horizontal(|ui| {
+            ui.add_space(left - ui.spacing().item_spacing.x);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if rec.live.is_some() {
-                    stop |= confirmed(ui.add(action(tr("Stop"), Act::Primary)));
+                    stop = ui.add(action(tr("Stop"), Act::Primary)).clicked();
                 } else if rec.error.is_none() {
-                    send = confirmed(ui.add(action(tr("Send"), Act::Primary)));
+                    send = self.icon_button(ui, "send").clicked();
                 }
-                close = ui.add(action(tr("Cancel"), Act::Secondary)).clicked();
+                let cancel = self.icon_button(ui, "close");
+                close = cancel.on_hover_text(tr("Cancel")).clicked();
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                    if let Some(e) = &rec.error {
+                        let text = tf!("The microphone could not be opened: {error}", error = e);
+                        ui.label(RichText::new(text).color(c(TEXT_CRITICAL_PRIMARY)));
+                    } else if let Some((_, heard)) = &rec.live {
+                        // The time so far, and the last three seconds' sound.
+                        let (secs, wave) = {
+                            let pcm = heard.lock().unwrap();
+                            stop |= pcm.len() >= LONGEST;
+                            let recent = &pcm[pcm.len().saturating_sub(3 * RATE)..];
+                            (pcm.len() as f64 / RATE as f64, waveform(recent, 60))
+                        };
+                        ui.label(RichText::new("●").color(c(TEXT_CRITICAL_PRIMARY)));
+                        ui.label(tf!("Recording… {time}", time = clock(secs)));
+                        let size = Vec2::new(ui.available_width().min(340.0), SPACE_8X);
+                        let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+                        bars(ui, rect, &wave, 1.0);
+                        ui.ctx().request_repaint_after(Duration::from_millis(50));
+                    } else {
+                        ui.set_max_width(ui.available_width().min(480.0));
+                        let secs = rec.pcm.len() as f64 / RATE as f64;
+                        self.voice_controls(ui, PREVIEW, &rec.wave, secs);
+                    }
+                });
             });
         });
         if stop {
             self.stop_recording(&mut rec);
         }
-        if close || resp.should_close() {
+        if close {
             self.voice.playing = None;
         } else {
             self.voice.recording = Some(rec);
@@ -351,6 +353,7 @@ impl Maser {
                 self.send_voice();
             }
         }
+        true
     }
 
     /// A voice message in the timeline.
@@ -392,8 +395,8 @@ impl Maser {
         }
     }
 
-    /// Play or pause the newest voice message in the timeline (or the preview, with its dialog
-    /// up), as its button does: for tests.
+    /// Play or pause the newest voice message in the timeline (or the preview, with
+    /// one), as its button does: for tests.
     pub(crate) fn voice_toggle(&mut self) {
         let newest = self.items.iter().rev().find_map(|i| match &i.kind {
             Kind::Msg { media: Some(m), .. } if m.voice.is_some() => Some(m.clone()),
