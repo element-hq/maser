@@ -113,8 +113,10 @@ fn clock(secs: f64) -> String {
 
 /// The stretch of sound laid down at a time: 10 ms, half of a grain.
 const HOP: usize = 480;
-/// How far either side of where a grain should start one that fits better is looked for.
-const SEEK: usize = 240;
+/// How far either side of where a grain should start one that fits better is looked for: 10 ms,
+/// so a whole period of the lowest voice (some 80 Hz) is in reach. Less, and grains of a deep
+/// voice join out of step, which is heard as an echo (worst slowed down, where they repeat).
+const SEEK: usize = 480;
 
 /// What the speaker's thread and the interface share of a message being played.
 struct Play {
@@ -139,15 +141,23 @@ impl Play {
         let pcm = self.pcm.clone();
         let s = |i: usize| pcm.get(i).copied().unwrap_or(0) as f32;
         let (due, carry) = (self.at as usize, self.carry);
+        // How alike a grain from there is to what the last carries on with, whatever its
+        // loudness (else the loudest place nearby wins, in step or not).
         let fit = |from: &usize| {
-            let both = |i: usize| s(from + i) * s(carry + i);
-            (0..HOP).step_by(4).map(both).sum::<f32>() as i64
+            let at = |i: usize| (s(from + i), s(carry + i));
+            let (both, own) = (0..HOP)
+                .step_by(2)
+                .map(at)
+                .fold((0.0, 1.0), |(both, own), (a, b)| {
+                    (both + a * b, own + a * a)
+                });
+            both / own.sqrt()
         };
         let from = match due == carry {
             true => due,
             false => (due.saturating_sub(SEEK)..due + SEEK)
                 .step_by(2)
-                .max_by_key(fit)
+                .max_by(|a, b| fit(a).total_cmp(&fit(b)))
                 .unwrap_or(due),
         };
         for i in 0..HOP {
@@ -553,6 +563,30 @@ fn ogg_opus_round_trip() {
     let back = decode(&encode(&pcm).unwrap()).unwrap();
     assert_eq!(back.len(), pcm.len());
     assert!(waveform(&back, 10).iter().all(|v| *v > 0.5));
+}
+
+#[test]
+fn slowed_down_keeps_a_deep_voice_in_step() {
+    // A buzz at 85 Hz, at half speed: what comes out still repeats every period of it (grains
+    // joined out of step would not).
+    let period = RATE / 85;
+    let buzz = |i: usize| ((i % period) as f32 / period as f32 - 0.5) * 16000.0;
+    let mut p = Play {
+        pcm: Arc::new((0..RATE).map(|i| buzz(i) as i16).collect()),
+        playing: true,
+        speed: 0.5,
+        at: 0.0,
+        carry: 0,
+        tail: [0.0; HOP],
+        out: VecDeque::new(),
+    };
+    while p.out.len() < RATE {
+        p.hop();
+    }
+    let out: Vec<f32> = p.out.into_iter().skip(HOP).collect();
+    let pairs = || out.iter().zip(&out[period..]);
+    let alike = pairs().map(|(a, b)| a * b).sum::<f32>() / pairs().map(|(a, _)| a * a).sum::<f32>();
+    assert!(alike > 0.9, "{alike}");
 }
 
 #[test]
