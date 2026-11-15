@@ -260,6 +260,8 @@ pub(crate) struct Sdk {
     /// Threads per room for the room list, and the (activity, unread count) each was listed at.
     pub(crate) thread_rows: Arc<std::sync::Mutex<HashMap<OwnedRoomId, Vec<ThreadRow>>>>,
     pub(crate) listed: HashMap<OwnedRoomId, (u64, u64)>,
+    /// The pass reading their unread state, while it runs.
+    pub(crate) thread_poll: Option<tokio::task::JoinHandle<()>>,
     /// The threads panel's list, of the room it is open on: kept to page on through (and it
     /// follows new replies).
     pub(crate) thread_list: Option<(OwnedRoomId, Arc<ThreadListService>)>,
@@ -674,6 +676,7 @@ impl Sdk {
             in_thread: false,
             thread_rows: Default::default(),
             listed: HashMap::new(),
+            thread_poll: None,
             thread_list: None,
             reacted: Default::default(),
             senders: HashMap::new(),
@@ -1239,7 +1242,8 @@ impl Sdk {
                 self.listed.insert(r.id.clone(), (r.ts, r.unread));
                 let (cache, id, room) = (self.thread_rows.clone(), r.id.clone(), room.clone());
                 tokio::spawn(async move {
-                    let rows = list_threads(&room).await;
+                    let mut rows = list_threads(&room).await;
+                    thread_unread(&room, &mut rows).await;
                     cache.lock().unwrap().insert(id, rows);
                 });
             }
@@ -1250,11 +1254,40 @@ impl Sdk {
                 .get(&r.id)
                 .cloned()
                 .unwrap_or_default();
-            thread_unread(&room, &mut rows).await;
             // (Only those with something unread, and active in the last week.)
             rows.retain(|t| (t.unread > 0 || t.notifs > 0) && t.ts >= day.saturating_sub(6 * DAY));
             rows.sort_by(|a, b| b.ts.cmp(&a.ts)); // the most recently active first
             r.threads = rows;
+        }
+        // Their unread state is read off to the side, one pass at a time (never holding up the
+        // tick, and so what is typed: the event cache is waited on, behind a sync, per thread), so
+        // it shows a tick or so late.
+        if self.thread_poll.as_ref().is_none_or(|h| h.is_finished()) {
+            let (cache, client) = (self.thread_rows.clone(), self.client.clone());
+            self.thread_poll = Some(tokio::spawn(async move {
+                let all: Vec<_> = cache
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .map(|(id, rows)| (id.clone(), rows.clone()))
+                    .collect();
+                for (id, mut rows) in all {
+                    // (Only those the list could show.)
+                    rows.retain(|t| t.ts >= day.saturating_sub(6 * DAY));
+                    let Some(room) = client.get_room(&id).filter(|_| !rows.is_empty()) else {
+                        continue;
+                    };
+                    thread_unread(&room, &mut rows).await;
+                    // (By root: the room's threads may have been listed again meanwhile.)
+                    if let Some(now) = cache.lock().unwrap().get_mut(&id) {
+                        for t in now {
+                            if let Some(n) = rows.iter().find(|n| n.root == t.root) {
+                                (t.unread, t.notifs) = (n.unread, n.notifs);
+                            }
+                        }
+                    }
+                }
+            }));
         }
     }
 
