@@ -1102,6 +1102,7 @@ impl Maser {
                             egui::Popup::menu(
                                 &resp.on_hover_cursor(egui::CursorIcon::PointingHand),
                             )
+                            .style(menu_style)
                             .show(|ui| {
                                 for u in &who {
                                     if ui

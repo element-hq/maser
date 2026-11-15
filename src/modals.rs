@@ -233,8 +233,8 @@ impl Maser {
                         });
                         ui.add_space(SPACE_1X);
                         ui.horizontal(|ui| {
-                            ui.radio_value(&mut s.all, false, tr("This room"));
-                            ui.radio_value(&mut s.all, true, tr("All rooms"));
+                            radio(ui, &mut s.all, false, tr("This room"));
+                            radio(ui, &mut s.all, true, tr("All rooms"));
                             if s.busy {
                                 ui.spinner();
                             }
