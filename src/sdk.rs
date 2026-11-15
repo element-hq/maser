@@ -144,18 +144,14 @@ pub(crate) async fn build_client(hs: &str, dir: &std::path::Path) -> anyhow_lite
     // Persist state, crypto, the event cache and media (avatars, thumbnails, originals).
     let dir = dir.to_owned();
     let _ = std::fs::create_dir_all(&dir);
-    let media = matrix_sdk_sqlite::SqliteMediaStore::open(&dir, None)
-        .await
-        .map_err(|e| e.to_string())?;
-    let state = matrix_sdk_sqlite::SqliteStateStore::open(&dir, None)
-        .await
-        .map_err(|e| e.to_string())?;
-    let crypto = matrix_sdk_sqlite::SqliteCryptoStore::open(&dir, None)
-        .await
-        .map_err(|e| e.to_string())?;
-    let events = matrix_sdk_sqlite::SqliteEventCacheStore::open(&dir, None)
-        .await
-        .map_err(|e| e.to_string())?;
+    // (Opened together: each takes tens of milliseconds, and launch waits for them all.)
+    let (media, state, crypto, events) = tokio::try_join!(
+        matrix_sdk_sqlite::SqliteMediaStore::open(&dir, None),
+        matrix_sdk_sqlite::SqliteStateStore::open(&dir, None),
+        matrix_sdk_sqlite::SqliteCryptoStore::open(&dir, None),
+        matrix_sdk_sqlite::SqliteEventCacheStore::open(&dir, None),
+    )
+    .map_err(|e| e.to_string())?;
     let client = Client::builder()
         .server_name_or_homeserver_url(hs)
         .store_config(
