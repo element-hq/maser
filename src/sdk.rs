@@ -2132,6 +2132,13 @@ pub(crate) async fn verify_flow(
                             return;
                         }
                         SasState::Done { .. } => {
+                            // Our signature of them goes up now, and their keys are asked for
+                            // again, so they show as verified at once.
+                            let e = client.encryption();
+                            let _ = e.send_queued_requests().await;
+                            if !req.is_self_verification() {
+                                let _ = e.request_user_identity(req.other_user_id()).await;
+                            }
                             set(Verify::Done);
                             return;
                         }
