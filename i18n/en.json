@@ -408,5 +408,14 @@
   "Share live location": "Share live location",
   "Sharing your live location": "Sharing your live location",
   "Stop sharing": "Stop sharing",
-  "Live location": "Live location"
+  "Live location": "Live location",
+  "Record voice message": "Record voice message",
+  "Voice message": "Voice message",
+  "The microphone could not be opened: {error}": "The microphone could not be opened: {error}",
+  "Recording… {time}": "Recording… {time}",
+  "Stop": "Stop",
+  "Play": "Play",
+  "Pause": "Pause",
+  "Playback speed": "Playback speed",
+  "Position in the message": "Position in the message"
 }

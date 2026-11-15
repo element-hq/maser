@@ -96,6 +96,8 @@ impl Maser {
                 "user-add" => tr("Invite"),
                 "download" => tr("Download"),
                 "send" => tr("Send"),
+                "play" => tr("Play"),
+                "pause" => tr("Pause"),
                 other => other,
             };
             egui::WidgetInfo::labeled(egui::Role::Button, enabled, label)

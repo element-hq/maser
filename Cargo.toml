@@ -71,6 +71,9 @@ mime_guess2 = "2"
 mime = "0.3"
 # The Unicode emoji and their names, for the picker (already in the graph via matrix-sdk-ui).
 emojis = "0.9"
+# Voice messages: Opus (already in the graph via csfu) in Ogg.
+ogg = "0.9"
+audiopus = "0.2"
 
 # Video playback where the OS has no decoder to lend (Linux): FFmpeg, static (cross.sh builds it
 # and names it in FFMPEG_INCLUDE_DIR / FFMPEG_LIBS_DIR). Behind the `ffmpeg` feature.

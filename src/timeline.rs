@@ -840,7 +840,9 @@ impl Maser {
                                                             ui.available_width() - SPACE_10X,
                                                         );
                                                     }
-                                                    if m.file {
+                                                    if m.voice.is_some() {
+                                                        self.voice_tile(ui, m)
+                                                    } else if m.file {
                                                         self.file_card(ui, m)
                                                     } else {
                                                         self.media(ui, m)

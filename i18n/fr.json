@@ -408,5 +408,14 @@
   "Share live location": "Partager la position en direct",
   "Sharing your live location": "Vous partagez votre position en direct",
   "Stop sharing": "Arrêter le partage",
-  "Live location": "Position en direct"
+  "Live location": "Position en direct",
+  "Record voice message": "Enregistrer un message vocal",
+  "Voice message": "Message vocal",
+  "The microphone could not be opened: {error}": "Impossible d’ouvrir le microphone : {error}",
+  "Recording… {time}": "Enregistrement… {time}",
+  "Stop": "Arrêter",
+  "Play": "Lire",
+  "Pause": "Pause",
+  "Playback speed": "Vitesse de lecture",
+  "Position in the message": "Position dans le message"
 }

@@ -2313,6 +2313,7 @@ pub(crate) fn attachment(
             mime: String::new(),
             caption,
             name: filename.cloned().unwrap_or_else(|| body.to_owned()),
+            voice: None,
         }
     };
     match m {
@@ -2369,10 +2370,19 @@ pub(crate) fn attachment(
         }
         MessageType::Audio(c) => {
             let i = c.info.as_deref();
+            // A voice message (or any audio that says how it sounds): its length and waveform.
+            let voice = (c.voice.is_some() || c.audio.is_some()).then(|| {
+                let length = c.audio.as_ref().map(|a| a.duration);
+                let length = length.or(i.and_then(|i| i.duration)).unwrap_or_default();
+                let bars = c.audio.iter().flat_map(|a| &a.waveform);
+                let wave = bars.map(|b| u64::from(b.get()) as f32 / 1024.0).collect();
+                (length.as_secs_f64(), wave)
+            });
             Some(Media {
                 video: false,
                 file: true,
                 mime: i.and_then(|i| i.mimetype.clone()).unwrap_or_default(),
+                voice,
                 ..media(
                     &c.source,
                     None,

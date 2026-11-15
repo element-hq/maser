@@ -2725,33 +2725,14 @@ pub(crate) mod devices {
                 }
             });
         } else {
-            let input = mic
-                .and_then(|n| {
-                    host.input_devices()
-                        .ok()?
-                        .find(|d| d.name().ok().as_deref() == Some(n))
-                })
-                .or_else(|| host.default_input_device())
-                .ok_or("no microphone")?;
-            let icfg = input.default_input_config().map_err(|e| e.to_string())?;
-            let (ich, irate) = (icfg.channels() as usize, icfg.sample_rate().0);
-            let mut rs = Resampler::new(irate, 48_000);
             let mut acc: Vec<i16> = Vec::new();
-            let sink = move |mono: Vec<i16>| {
-                acc.extend(rs.run(&mono));
+            streams.push(microphone(mic, move |pcm| {
+                acc.extend(pcm);
                 while acc.len() >= OPUS_FRAME_SAMPLES {
                     // full: the sender is behind, drop
                     let _ = tx.try_send(acc.drain(..OPUS_FRAME_SAMPLES).collect());
                 }
-            };
-            let i = match icfg.sample_format() {
-                cpal::SampleFormat::F32 => capture::<f32>(&input, &icfg.into(), ich, sink),
-                cpal::SampleFormat::I16 => capture::<i16>(&input, &icfg.into(), ich, sink),
-                cpal::SampleFormat::U16 => capture::<u16>(&input, &icfg.into(), ich, sink),
-                f => return Err(format!("unsupported microphone sample format {f:?}")),
-            }?;
-            i.play().map_err(|e| e.to_string())?;
-            streams.push(i);
+            })?);
         }
 
         // Pull-side resampling from the 48 kHz mix to the device rate.
@@ -2775,6 +2756,35 @@ pub(crate) mod devices {
         let o = speaker(&output, ocfg, source)?;
         streams.push(o);
         Ok(streams)
+    }
+
+    /// The microphone of that name (else the default), started: `sink` gets what it hears as
+    /// 48 kHz mono.
+    pub(crate) fn microphone(
+        mic: Option<&str>,
+        mut sink: impl FnMut(Vec<i16>) + Send + 'static,
+    ) -> Result<Stream, String> {
+        let host = cpal::default_host();
+        let input = mic
+            .and_then(|n| {
+                host.input_devices()
+                    .ok()?
+                    .find(|d| d.name().ok().as_deref() == Some(n))
+            })
+            .or_else(|| host.default_input_device())
+            .ok_or("no microphone")?;
+        let icfg = input.default_input_config().map_err(|e| e.to_string())?;
+        let (ich, irate) = (icfg.channels() as usize, icfg.sample_rate().0);
+        let mut rs = Resampler::new(irate, 48_000);
+        let sink = move |mono: Vec<i16>| sink(rs.run(&mono));
+        let i = match icfg.sample_format() {
+            cpal::SampleFormat::F32 => capture::<f32>(&input, &icfg.into(), ich, sink),
+            cpal::SampleFormat::I16 => capture::<i16>(&input, &icfg.into(), ich, sink),
+            cpal::SampleFormat::U16 => capture::<u16>(&input, &icfg.into(), ich, sink),
+            f => return Err(format!("unsupported microphone sample format {f:?}")),
+        }?;
+        i.play().map_err(|e| e.to_string())?;
+        Ok(i)
     }
 
     /// A started stream on that speaker, which `source` fills (floats, whatever the device takes).
