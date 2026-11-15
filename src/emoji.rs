@@ -546,7 +546,7 @@ impl Maser {
             }
             ui.add(
                 TextEdit::singleline(&mut p.name)
-                    .margin(FIELD)
+                    .margin(INPUT)
                     .hint_text("Pack name")
                     .desired_width(f32::INFINITY),
             );
@@ -604,14 +604,17 @@ impl Maser {
             });
             if p.room.is_some() {
                 ui.add_space(SPACE_2X);
-                ui.checkbox(&mut p.everywhere, "Use this pack in every room (for you)");
+                checkbox(
+                    ui,
+                    &mut p.everywhere,
+                    "Use this pack in every room (for you)",
+                );
             }
             if let Some(e) = &p.err {
                 ui.add_space(SPACE_2X);
                 ui.label(RichText::new(e).color(c(CRITICAL)));
             }
-            ui.add_space(SPACE_3X);
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            buttons(ui, |ui| {
                 let ready = !p.busy && p.uploading == 0;
                 if confirmed(ui.add_enabled(ready, action("Save", Act::Primary))) {
                     save = true;

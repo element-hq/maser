@@ -93,20 +93,15 @@ impl Maser {
                 )
                 .color(c(TEXT_SECONDARY)),
             );
-            ui.add_space(SPACE_3X);
-            ui.allocate_ui_with_layout(
-                Vec2::new(ui.available_width(), SPACE_9X),
-                Layout::right_to_left(Align::Center),
-                |ui| {
-                    if confirmed(ui.add(action("Log out", Act::Destructive))) {
-                        self.send(Cmd::Logout(user.clone()));
-                        self.logging_out = None;
-                    }
-                    if ui.add(action("Cancel", Act::Secondary)).clicked() {
-                        self.logging_out = None;
-                    }
-                },
-            );
+            buttons(ui, |ui| {
+                if confirmed(ui.add(action("Log out", Act::Destructive))) {
+                    self.send(Cmd::Logout(user.clone()));
+                    self.logging_out = None;
+                }
+                if ui.add(action("Cancel", Act::Secondary)).clicked() {
+                    self.logging_out = None;
+                }
+            });
         });
         if resp.should_close() {
             self.logging_out = None;
@@ -125,7 +120,7 @@ impl Maser {
             ui.add_space(SPACE_3X);
             let field = ui.add(
                 TextEdit::singleline(&mut name)
-                    .margin(FIELD)
+                    .margin(INPUT)
                     .hint_text("Name")
                     .desired_width(f32::INFINITY),
             );
@@ -133,15 +128,10 @@ impl Maser {
             if unclaimed(ui.ctx()) && !make {
                 field.request_focus();
             }
-            ui.add_space(SPACE_3X);
-            ui.allocate_ui_with_layout(
-                Vec2::new(ui.available_width(), SPACE_9X),
-                Layout::right_to_left(Align::Center),
-                |ui| {
-                    make |= ui.add(action("Create", Act::Primary)).clicked();
-                    keep = !ui.add(action("Cancel", Act::Secondary)).clicked();
-                },
-            );
+            buttons(ui, |ui| {
+                make |= ui.add(action("Create", Act::Primary)).clicked();
+                keep = !ui.add(action("Cancel", Act::Secondary)).clicked();
+            });
         });
         if make && !name.trim().is_empty() {
             let cmd = RoomCmd::NewSection(room, name.trim().to_owned());

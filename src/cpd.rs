@@ -221,6 +221,12 @@ pub(crate) const GRADIENT_ACTION_STOP2: Tok = Tok(0x129a78ff, 0x0bc491ff);
 pub(crate) const GRADIENT_ACTION_STOP3: Tok = Tok(0x005a43ff, 0x007a61ff);
 // --cpd-color-gradient-action-stop4
 pub(crate) const GRADIENT_ACTION_STOP4: Tok = Tok(0x003d29ff, 0x005c45ff);
+// --cpd-color-alpha-gray-400
+pub(crate) const ALPHA_GRAY_400: Tok = Tok(0xede7f41a, 0x052e611f);
+// --cpd-color-gray-400
+pub(crate) const GRAY_400: Tok = Tok(0x26282dff, 0xe1e6ecff);
+// --cpd-color-red-1100
+pub(crate) const RED_1100: Tok = Tok(0xff877cff, 0xa4041dff);
 
 pub(crate) const SPACE_SCALE: f32 = 4.0; // --cpd-space-scale
 pub(crate) const SPACE_0X: f32 = 0.0; // --cpd-space-0x

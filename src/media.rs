@@ -368,7 +368,7 @@ impl Maser {
             ui.add_space(SPACE_2X);
             let edit = ui.add(
                 TextEdit::singleline(&mut caption)
-                    .margin(FIELD)
+                    .margin(INPUT)
                     .hint_text(format!("Caption for {name}…"))
                     .desired_width(f32::INFINITY),
             );
@@ -384,8 +384,7 @@ impl Maser {
             }
             send |= (edit.has_focus() || edit.lost_focus())
                 && ui.input(|i| i.key_pressed(egui::Key::Enter));
-            ui.add_space(SPACE_3X);
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            buttons(ui, |ui| {
                 send |= ui.add(action("Send", Act::Primary)).clicked();
                 cancel |= ui.add(action("Cancel", Act::Secondary)).clicked();
                 // With a thread open: which of the two it goes to (where it was picked from or

@@ -51,7 +51,10 @@ out = [
     "pub(crate) struct Tok(pub u32, pub u32);",
     "",
 ]
-for name in semantic:
+# Base colours that Compound's own components use by name (Glass, the nav bar's rule, a pressed
+# destructive button), there being no semantic token for them.
+BASE = ["color-alpha-gray-400", "color-gray-400", "color-red-1100"]
+for name in [*semantic, *BASE]:
     if not name.startswith("color-"): continue
     dark, light = (rgba(resolve(t[name], t)) for t in themes)
     if dark is None or light is None: continue

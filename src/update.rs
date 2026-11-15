@@ -270,16 +270,15 @@ impl Maser {
                         ui.spinner();
                         ui.label(doing);
                     });
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    buttons(ui, |ui| {
                         cancel = ui.add(action("Cancel", Act::Secondary)).clicked()
                     });
                 }
                 state => {
                     if let Some(Err(why)) = state {
                         ui.label(RichText::new(why).color(c(CRITICAL)));
-                        ui.add_space(SPACE_2X);
                     }
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    buttons(ui, |ui| {
                         let label = if state.is_some() {
                             "Try again"
                         } else {
