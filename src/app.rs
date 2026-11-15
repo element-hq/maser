@@ -1159,7 +1159,10 @@ impl eframe::App for Maser {
                     }
                     Some(("goto", url)) => self.follow(url),
                     // lang:fr|de|en switches the interface's language.
-                    Some(("lang", code)) => i18n::set_lang(code),
+                    Some(("lang", code)) => {
+                        i18n::set_lang(code);
+                        self.send(Cmd::Retranslate);
+                    }
                     // appsettings:<text> opens the app's settings with that in its search field.
                     Some(("appsettings", q)) => {
                         (self.settings, self.settings_at.1) = (true, q.replace('_', " "));
