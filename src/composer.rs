@@ -100,7 +100,7 @@ impl Maser {
         // (A text field is at least as tall as a control: not this one, which is as tall as its
         // lines, as the message was.)
         let control = std::mem::take(&mut ui.spacing_mut().interact_size.y);
-        let out = self.mention_field(ui, input, &mut text, &mut pills, &m, fmt, true, |t| {
+        let out = self.mention_field(ui, input, &mut text, &mut pills, &m, fmt, true, None, |t| {
             t.frame(egui::Frame::NONE)
                 .margin(egui::Margin::ZERO)
                 .desired_width(width)
@@ -186,13 +186,12 @@ impl Maser {
         if self.draft.trim().is_empty() {
             return;
         }
-        let body = emote_expand(
-            &pill_expand(
-                &std::mem::take(&mut self.draft),
-                &std::mem::take(&mut self.draft_pills),
-            ),
-            &self.emotes,
-        );
+        let body = match self.rich_on() {
+            true => self.rich_body(),
+            false => pill_expand(&self.draft, &self.draft_pills),
+        };
+        (self.draft.clear(), self.draft_pills.clear());
+        let body = emote_expand(&body, &self.emotes);
         self.send(Cmd::Typing(room.clone(), false));
         match std::mem::take(&mut self.compose) {
             Compose::Reply(id, ..) => {
@@ -554,6 +553,7 @@ impl Maser {
         m: &Mentioning,
         fmt: TextFormat,
         esc: bool,
+        layout: Option<crate::rich::Layouter>,
         build: impl FnOnce(TextEdit<'_>) -> TextEdit<'_>,
     ) -> egui::text_edit::TextEditOutput {
         // Pills (a mention picked, a Matrix link pasted) are their label in the text, with room
@@ -684,9 +684,14 @@ impl Maser {
             tab: m.tabbing,
             escape: esc || !m.cands.is_empty(),
         };
+        // (The rich composer lays its text out itself, leaving the same room for pills.)
+        let layouter: crate::rich::Layouter = match layout {
+            Some(layout) => layout,
+            None => &mut layouter,
+        };
         let out = build(TextEdit::multiline(text).id(input).desired_rows(1))
             .event_filter(keys)
-            .layouter(&mut layouter)
+            .layouter(layouter)
             .show(ui);
         let edit = out.response.response.clone();
         // A pill is one thing: an edit that takes part of it takes it all, and the cursor steps
@@ -893,6 +898,9 @@ impl Maser {
     }
 
     pub(crate) fn composer(&mut self, ui: &mut egui::Ui) {
+        if !self.in_thread {
+            self.link_modal(ui.ctx());
+        }
         let (indent, gap) = columns(self.in_thread);
         // The input's box starts its own margin left of the body column (where the gap allows), so
         // what is typed, in the timeline's font, starts where the timeline's text does.
@@ -949,12 +957,13 @@ impl Maser {
                 );
                 ui.add_space(SPACE_1X);
             }
-            if !self.in_thread
-                && (self.voice_row(ui, indent + AVATAR + gap)
-                    || self.rich_row(ui, indent + AVATAR + gap))
-            {
+            if !self.in_thread && self.voice_row(ui, indent + AVATAR + gap) {
                 ui.add_space(SPACE_1_5X);
                 return;
+            }
+            // Rich text: its formats, over the row.
+            if self.rich_on() {
+                self.rich_bar(ui, indent + AVATAR + gap);
             }
             // The row is as tall as the input (which grows with its lines), and all in it is
             // centred on that: the height is last frame's, since the buttons are placed before
@@ -1006,6 +1015,12 @@ impl Maser {
                         std::mem::take(&mut self.draft_pills),
                     );
                     let m = self.mention_keys(ui, input, &mut draft, &mut pills, enabled);
+                    // Rich text: the draft is its document's text, which is styled as that is.
+                    let rich = self.rich_on();
+                    if rich {
+                        self.rich_keys(ui, input, m.focused, &mut draft);
+                    }
+                    let doc = rich.then(|| self.rich.doc());
                     // A reply is abandoned here (or with Esc), not by sending.
                     let esc = self.lightbox.is_none()
                         && self.menu.is_none()
@@ -1067,6 +1082,15 @@ impl Maser {
                         self.edit_step(-1);
                     }
                     let width = ui.available_width() - indent - AVATAR - gap + inset;
+                    // (A hint would be under a list's first bullet.)
+                    let hint = if doc.as_ref().is_some_and(|d| !d.plain()) {
+                        ""
+                    } else {
+                        hint
+                    };
+                    let mut layout = doc
+                        .as_ref()
+                        .map(|d| crate::rich::layouter(d, pills.clone(), fmt.color));
                     let out = self.mention_field(
                         ui,
                         input,
@@ -1075,6 +1099,7 @@ impl Maser {
                         &m,
                         fmt,
                         false,
+                        layout.as_mut().map(|l| l as crate::rich::Layouter),
                         |t| {
                             t.font(FontId::proportional(BODY))
                                 .margin(FIELD)
@@ -1093,8 +1118,10 @@ impl Maser {
                         .cursor_range
                         .is_none_or(|r| out.galley.layout_from_cursor(r.primary).row == 0);
                     ui.ctx().data_mut(|d| d.insert_temp(input, on_top));
-                    if !self.in_thread {
-                        self.format_bar(ui, input, &out);
+                    match &doc {
+                        Some(doc) => crate::rich::marks(ui, doc, &out),
+                        None if !self.in_thread => self.format_bar(ui, input, &out),
+                        None => {}
                     }
                     let edit = out.response.response;
                     if let Some(a) = me {

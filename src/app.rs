@@ -690,6 +690,7 @@ impl Maser {
         self.edit = None;
         // What was being written stays with the room it was for; this room's (if any) is taken up
         // again.
+        self.rich_leave();
         let left = (
             std::mem::take(&mut self.draft),
             std::mem::take(&mut self.draft_pills),
@@ -700,6 +701,7 @@ impl Maser {
             self.drafts.insert(old, left);
         }
         (self.draft, self.draft_pills) = self.drafts.remove(&id).unwrap_or_default();
+        self.rich_arrive(&id);
         (self.files, self.files_asked) = (None, None);
         self.emoji = None;
         self.emotes.clear();
