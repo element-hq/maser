@@ -24,19 +24,25 @@ struct Style {
     link: bool,
 }
 
-/// What a line of the text is in: how deep in lists, its bullet or number (on an item's first
-/// line), and whether it is quoted.
+/// What a line of the text is in: how deep in lists, the bullets or numbers on it (an item's
+/// first line has its own; and those of the items around it that begin with it, each with how
+/// deep that one is), and whether it is quoted.
 #[derive(Clone, PartialEq, Default)]
 pub(crate) struct Block {
     depth: usize,
-    marker: Option<String>,
+    markers: Vec<(usize, String)>,
     quote: bool,
 }
 
 impl Block {
+    /// How far in a line `depth` deep in lists starts, here.
+    fn lead_at(&self, depth: usize) -> f32 {
+        depth as f32 * SPACE_6X + if self.quote { SPACE_3X } else { 0.0 }
+    }
+
     /// How far in the line starts.
     fn lead(&self) -> f32 {
-        self.depth as f32 * SPACE_6X + if self.quote { SPACE_3X } else { 0.0 }
+        self.lead_at(self.depth)
     }
 }
 
@@ -73,7 +79,7 @@ fn doc(html: &str, len: usize) -> Doc {
     let (mut open, mut blocks): (Vec<Style>, Vec<(&str, usize)>) = (vec![], vec![]);
     let block = |blocks: &[(&str, usize)]| Block {
         depth: blocks.iter().filter(|b| b.0 == "ul" || b.0 == "ol").count(),
-        marker: None,
+        markers: vec![],
         quote: blocks.iter().any(|b| b.0 == "blockquote"),
     };
     // (`fresh`: a block has opened and nothing is in it yet, so one opening in it is the same
@@ -134,10 +140,10 @@ fn doc(html: &str, len: usize) -> Doc {
                 }
                 blocks.push((name, 0));
                 if let Some(line) = lines.last_mut() {
-                    *line = Block {
-                        marker: marker.or(line.marker.take()),
-                        ..block(&blocks)
-                    };
+                    // (An item that begins with a list has its mark before that list's.)
+                    let (mut markers, now) = (std::mem::take(&mut line.markers), block(&blocks));
+                    markers.extend(marker.map(|m| (now.depth, m)));
+                    *line = Block { markers, ..now };
                 }
             }
             _ => continue,
@@ -356,9 +362,9 @@ pub(crate) fn marks(ui: &egui::Ui, doc: &Doc, out: &egui::text_edit::TextEditOut
     };
     for (n, block) in doc.lines.iter().enumerate() {
         let Some(at) = row(n) else { break };
-        if let Some(marker) = &block.marker {
+        for (depth, marker) in &block.markers {
             painter.text(
-                pos2(block.lead() - SPACE_2X, at.center().y) + origin,
+                pos2(block.lead_at(*depth) - SPACE_2X, at.center().y) + origin,
                 egui::Align2::RIGHT_CENTER,
                 marker,
                 FontId::proportional(crate::timeline::BODY),
@@ -1755,7 +1761,7 @@ fn blocks_are_lines_of_the_text() {
     let text: String = doc.chars.iter().map(|c| c.0).collect();
     assert_eq!(text, "one\ntwo\nsaid\na\nb\nlink");
     let lines = doc.lines.iter();
-    let lines = lines.map(|l| (l.depth, l.marker.as_deref(), l.quote));
+    let lines = lines.map(|l| (l.depth, l.markers.last().map(|m| m.1.as_str()), l.quote));
     let lines: Vec<_> = lines.collect();
     assert_eq!(
         lines,
@@ -1853,6 +1859,16 @@ fn drafts_go_between_markdown_and_rich_text() {
         !html.contains("<em>") && !html.contains("<li>") && !html.contains("<a "),
         "{html}"
     );
+    // An item that begins with a list has its mark as well as that list's.
+    let mut rich = Rich::default();
+    rich.load(
+        "<ul><li><ol><li>deep</li></ol></li><li>next</li></ul>",
+        true,
+    );
+    let marks = |b: &Block| b.markers.clone();
+    let lines: Vec<_> = rich.doc().lines.iter().map(marks).collect();
+    let (dot, one) = ("•".to_owned(), "1.".to_owned());
+    assert_eq!(lines, [vec![(1, dot.clone()), (2, one)], vec![(1, dot)]]);
     // What is done to the draft is done to the document.
     let mut rich = Rich::default();
     rich.load(markdown, false);
