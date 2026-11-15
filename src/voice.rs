@@ -229,6 +229,26 @@ impl Player {
     }
 }
 
+/// Stop a stream that is about to be dropped. (cpal's can hold a handle to itself, its
+/// disconnect listener, and so outlive the drop: paused first, the microphone is let go.)
+fn close(stream: &cpal::Stream) {
+    let _ = cpal::traits::StreamTrait::pause(stream);
+}
+
+impl Drop for Player {
+    fn drop(&mut self) {
+        close(&self._speaker);
+    }
+}
+
+impl Drop for Recording {
+    fn drop(&mut self) {
+        if let Some((mic, _)) = &self.live {
+            close(mic);
+        }
+    }
+}
+
 /// A recording, in the composer: being made, then (stopped) ready to hear and send.
 pub(crate) struct Recording {
     /// The microphone and what it has heard, until stopped.
@@ -248,7 +268,7 @@ pub(crate) struct Voice {
 }
 
 impl Maser {
-    /// "Record voice message" was chosen: start.
+    /// "Send voice message" was chosen: start.
     pub(crate) fn record_voice(&mut self) {
         let heard = Arc::new(Mutex::new(Vec::new()));
         let sink = heard.clone();
@@ -281,7 +301,8 @@ impl Maser {
 
     /// The recording is over: what was heard becomes the preview.
     fn stop_recording(&mut self, rec: &mut Recording) {
-        if let Some((_, heard)) = rec.live.take() {
+        if let Some((mic, heard)) = rec.live.take() {
+            close(&mic);
             rec.pcm = Arc::new(std::mem::take(&mut heard.lock().unwrap()));
         }
         rec.wave = waveform(&rec.pcm, BARS);
@@ -293,7 +314,7 @@ impl Maser {
     pub(crate) fn send_voice(&mut self) {
         if let (Some(rec), Some(room)) = (self.voice.recording.take(), self.selected.clone()) {
             self.voice.playing = None;
-            self.send(Cmd::Voice(room, rec.pcm));
+            self.send(Cmd::Voice(room, rec.pcm.clone()));
         }
     }
 
@@ -459,7 +480,11 @@ impl Maser {
                 let time = RichText::new(clock(shown))
                     .size(FONT_SIZE_BODY_SM)
                     .color(c(TEXT_SECONDARY));
-                ui.add(Label::new(time).selectable(false));
+                // (As wide whatever the digits, so the waveform beside it stays put.)
+                ui.add_sized(
+                    Vec2::new(SPACE_10X, SPACE_8X),
+                    Label::new(time).selectable(false),
+                );
                 let size = Vec2::new(ui.available_width(), SPACE_8X);
                 let (rect, scrub) = ui.allocate_exact_size(size, Sense::click_and_drag());
                 let enabled = ui.is_enabled();
