@@ -464,6 +464,32 @@ impl Maser {
         if ui.rect_contains_pointer(view) {
             delta += ui.input_mut(|i| std::mem::take(&mut i.smooth_scroll_delta.y));
         }
+        // The keys, with this timeline's composer focused (or, for the room's, nothing): a page
+        // is most of the view, Home is the top of what is loaded (which pages further back) and
+        // End the newest. Home and End are the text's own while there is a draft.
+        let focus = ui.memory(|m| m.focused());
+        let input = egui::Id::unique(("composer input", self.in_thread));
+        let overlay = self.lightbox.is_some()
+            || self.menu.is_some()
+            || self.emoji.is_some()
+            || self.history.is_some()
+            || self.switcher.is_some();
+        if !overlay && (focus == Some(input) || (focus.is_none() && !self.in_thread)) {
+            let ends = focus.is_none() || self.draft.is_empty();
+            let mut key = |k| ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, k));
+            if key(egui::Key::PageUp) {
+                delta += view.height() * 0.9;
+            }
+            if key(egui::Key::PageDown) {
+                delta -= view.height() * 0.9;
+            }
+            if ends && key(egui::Key::Home) {
+                delta = f32::INFINITY;
+            }
+            if ends && key(egui::Key::End) {
+                (top, delta) = (None, 0.0);
+            }
+        }
         let scrolled = delta != 0.0;
         // Up from the bottom: the newest block is where we are from here on.
         if delta > 0.0 && top.is_none() && n > 0 && total > view.height() {
