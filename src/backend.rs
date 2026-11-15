@@ -215,10 +215,13 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
         let Ok(bytes) = std::fs::read(dir.join("session.json")) else {
             continue;
         };
+        // (How long each part of it takes goes to the log: launch is felt.)
+        let (t0, mut t1, mut t2) = (t(), 0.0, 0.0);
         let restored: anyhow_lite::Result<Sdk> = async {
             let (hs, saved): (String, Saved) =
                 serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
             let client = build_client(&hs, &dir).await?;
+            t1 = t();
             match saved {
                 Saved::Matrix(s) => client.restore_session(s).await,
                 Saved::OAuth { client_id, user } => {
@@ -231,9 +234,18 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                 }
             }
             .map_err(|e| e.to_string())?;
+            t2 = t();
             Sdk::start(client, dir.clone(), avatar_tx.clone(), ui.clone()).await
         }
         .await;
+        note(&format!(
+            "launch: {} restored by {:.0} ms: stores {:.0}, session {:.0}, start {:.0}",
+            dir.file_name().unwrap_or_default().to_string_lossy(),
+            t() * 1e3,
+            (t1 - t0) * 1e3,
+            (t2 - t1) * 1e3,
+            (t() - t2) * 1e3
+        ));
         match restored {
             Ok(s) => accounts.push(s),
             Err(e) => {
@@ -2140,6 +2152,15 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                             .then_with(|| a.id.cmp(&b.id))
                     });
                     if rooms != last_rooms {
+                        if last_rooms.is_empty() {
+                            let [names, list, threads] = parts.map(|d| d.as_millis());
+                            note(&format!(
+                                "launch: {} rooms listed by {:.0} ms: names {names}, rooms \
+                                 {list}, threads {threads}",
+                                rooms.len(),
+                                t() * 1e3
+                            ));
+                        }
                         last_rooms = rooms.clone();
                         ui.send(move |m| {
                             m.set_rooms(rooms);

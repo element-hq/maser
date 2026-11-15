@@ -1753,6 +1753,10 @@ impl Sdk {
             return;
         };
         let items = self.items(false);
+        static SHOWN: std::sync::Once = std::sync::Once::new();
+        if !items.is_empty() {
+            SHOWN.call_once(|| note(&format!("launch: a timeline shown by {:.0} ms", t() * 1e3)));
+        }
         ui.send(move |m| {
             if m.selected.as_ref() == Some(&room) {
                 m.set_items(items);
