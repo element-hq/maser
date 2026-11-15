@@ -895,6 +895,16 @@ impl Maser {
                                             text.show(ui, false, Sense::hover());
                                         }
                                     }
+                                    if self.sharing(i)
+                                        && let Some(room) = self.selected.clone()
+                                        && let Ok(user) = i.sender_id.parse()
+                                    {
+                                        ui.add_space(SPACE_1X);
+                                        let stop = action(tr("Stop sharing"), Act::Destructive);
+                                        if ui.add(stop).clicked() {
+                                            self.stop_share(room, user);
+                                        }
+                                    }
                                     ui.add_space(LINE_PAD.1);
                                     self.reactions(ui, i);
                                     // A thread hangs off it: into the thread panel.

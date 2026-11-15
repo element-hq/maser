@@ -952,20 +952,7 @@ impl Maser {
                                     self.upload(id, path);
                                 }
                                 if ui.button(tr("Share location")).clicked() {
-                                    // Start from the newest location in the room, else a default.
-                                    let (lat, lon) = self
-                                        .items
-                                        .iter()
-                                        .rev()
-                                        .find_map(|i| {
-                                            if let Kind::Msg { loc: Some(l), .. } = &i.kind {
-                                                Some((l.lat, l.lon))
-                                            } else {
-                                                None
-                                            }
-                                        })
-                                        .unwrap_or((51.5074, -0.1278));
-                                    self.pick(lat, lon);
+                                    self.ask_share();
                                 }
                             });
                         }

@@ -1308,6 +1308,59 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                                 .await;
                         }
                     }
+                    Cmd::LiveStart(id, ms) => {
+                        if let Some(s) = accounts.get(cur)
+                            && let (Some(room), Some(user)) =
+                                (s.client.get_room(&id), s.client.user_id())
+                        {
+                            let (ui, user) = (ui.clone(), user.to_owned());
+                            tokio::spawn(async move {
+                                match room.start_live_location_share(ms, None).await {
+                                    Ok(r) => ui.send(move |m| {
+                                        let event = Some((r.event_id.to_string(), ms));
+                                        m.share_changed(id, user, event);
+                                    }),
+                                    Err(e) => note(&format!("live location: {e}")),
+                                }
+                            });
+                        }
+                    }
+                    Cmd::Beacon(user, id, lat, lon) => {
+                        if let Some(room) = accounts
+                            .iter()
+                            .find(|s| is(s, &user))
+                            .and_then(|s| s.client.get_room(&id))
+                        {
+                            let ui = ui.clone();
+                            tokio::spawn(async move {
+                                let geo = format!("geo:{lat:.6},{lon:.6}");
+                                match room.send_location_beacon(geo).await {
+                                    Ok(_) => {}
+                                    // (Stopped from elsewhere, or run out: no longer ours.)
+                                    Err(matrix_sdk::BeaconError::NotLive) => {
+                                        ui.send(move |m| m.share_changed(id, user, None));
+                                    }
+                                    // (Its start has yet to sync back, or the send failed: again
+                                    // shortly.)
+                                    Err(e) => {
+                                        note(&format!("live location: {e}"));
+                                        ui.send(move |m| m.share_retry(&id, &user));
+                                    }
+                                }
+                            });
+                        }
+                    }
+                    // (Awaited here, so that those sent on the way out are done before `Quit`.)
+                    Cmd::LiveStop(user, id) => {
+                        if let Some(room) = accounts
+                            .iter()
+                            .find(|s| is(s, &user))
+                            .and_then(|s| s.client.get_room(&id))
+                            && let Err(e) = room.stop_live_location_share().await
+                        {
+                            note(&format!("live location: {e}"));
+                        }
+                    }
                     Cmd::Paginate(id) => {
                         if let Some(s) = accounts.get_mut(cur)
                             && let Some(tl) = s.timeline(&id).await

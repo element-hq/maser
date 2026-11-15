@@ -995,10 +995,14 @@ impl Sdk {
                                         key.to_owned()
                                     },
                                 )),
-                                None => c
-                                    .get("body")?
-                                    .as_str()
-                                    .map(|s| (": ", clip(s, 80).to_owned())),
+                                // (A live location share has no body: it is named.)
+                                None => match c.get("live") {
+                                    Some(_) => Some((": ", tr("Live location").to_owned())),
+                                    None => c
+                                        .get("body")?
+                                        .as_str()
+                                        .map(|s| (": ", clip(s, 80).to_owned())),
+                                },
                             }
                         })
                         // The author by display name (`name_senders` has looked it up), else by

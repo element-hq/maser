@@ -119,6 +119,8 @@ impl Maser {
             call_tex: HashMap::new(),
             call_tile_h: HashMap::new(),
             geo: None,
+            share_ask: None,
+            shares: Vec::new(),
             topic: None,
             topic_open: false,
             panel: Panel::None,
@@ -798,7 +800,13 @@ impl eframe::App for Maser {
     /// Leave a live call before the process goes, so the SFU session is closed and the
     /// membership left now (not at the idle timeout or the dead man's switch).
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
-        if self.call.as_ref().is_some_and(|c| !c.ended) {
+        // (Live shares end with the app: nothing would feed them.)
+        let shares = std::mem::take(&mut self.shares);
+        let sharing = !shares.is_empty();
+        for s in shares {
+            let _ = self.tx.send(Cmd::LiveStop(s.user, s.room));
+        }
+        if self.call.as_ref().is_some_and(|c| !c.ended) || sharing {
             let (ack, done) = std::sync::mpsc::channel();
             self.send(Cmd::Quit(ack));
             let _ = done.recv_timeout(Duration::from_secs(4));
@@ -1060,6 +1068,20 @@ impl eframe::App for Maser {
                         }
                     }
                     None if k == "pick" => self.pick(51.5074, -0.1278),
+                    // share: the "share location" dialog; live:<minutes> starts a live share in
+                    // the open room; livestop stops ours.
+                    None if k == "share" => self.ask_share(),
+                    Some(("live", minutes)) => {
+                        if let (Some(room), Ok(m)) = (self.selected.clone(), minutes.parse::<u64>())
+                        {
+                            self.send(Cmd::LiveStart(room, m * 60_000));
+                        }
+                    }
+                    None if k == "livestop" => {
+                        if let Some(s) = self.shares.first() {
+                            self.stop_share(s.room.clone(), s.user.clone());
+                        }
+                    }
                     // play: starts the newest video in the timeline (as clicking it, but muted).
                     // vseek:<secs> scrubs the playing video (pausing it); vstep:<frames> steps it.
                     Some((op @ ("vseek" | "vstep"), n)) => {
@@ -1697,6 +1719,8 @@ impl eframe::App for Maser {
             self.moderate_modal(ctx);
             self.upload_modal(ctx);
             self.settings_modal(ctx);
+            self.share_modal(ctx);
+            self.share_tick(ctx);
             gallery(ctx);
             shortcuts(ctx);
             self.pack_modal(ctx);
