@@ -377,8 +377,10 @@ pub(crate) fn marks(ui: &egui::Ui, doc: &Doc, out: &egui::text_edit::TextEditOut
 fn literal(text: &str, start: bool) -> String {
     let c: Vec<char> = text.chars().collect();
     let first = c.iter().position(|ch| !ch.is_whitespace());
-    let mut out = String::new();
+    // (A pill's label is left as it is: it is what the pill is found by.)
+    let (mut out, mut pill) = (String::new(), false);
     for (i, &ch) in c.iter().enumerate() {
+        pill ^= ch == PILL_MARK;
         // (What is past either end is not known: it is taken for the worst.)
         let (prev, next) = (i.checked_sub(1).map(|p| c[p]), c.get(i + 1).copied());
         let spaced = |x: Option<char>| x.is_some_and(char::is_whitespace);
@@ -408,7 +410,7 @@ fn literal(text: &str, start: bool) -> String {
             '.' | ')' => numbered,
             _ => false,
         };
-        if mark {
+        if mark && !pill {
             out.push('\\');
         }
         out.push(ch);
@@ -856,8 +858,9 @@ impl Maser {
     /// HTML, which backend.rs's `text_content` parts. Pills are links in both.
     pub(crate) fn rich_body(&mut self) -> String {
         self.rich.reconcile(&self.draft.clone(), None);
+        // (Escaped as a draft is: what was typed as a literal is one to whoever reads the body.)
+        let plain = self.rich.markdown();
         let model = std::mem::take(&mut self.rich.model);
-        let plain = fixed_markdown(&model.get_content_as_message_markdown().to_string());
         let mut html = model.get_content_as_message_html().to_string();
         let esc = |s: &str| {
             s.replace('&', "&amp;")
@@ -1305,6 +1308,10 @@ fn drafts_go_between_markdown_and_rich_text() {
     let mut rich = Rich::default();
     rich.reconcile(&lines.join("\n"), None);
     let back = rich.markdown();
+    assert_eq!(
+        literal("\u{2060}@a_b_\u{2060} _c_", true),
+        "\u{2060}@a_b_\u{2060} \\_c\\_"
+    );
     assert!(
         back.contains("2 * 3 is \\*not\\* \\_italic\\_ but snake_case"),
         "{back}"
