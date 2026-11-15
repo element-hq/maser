@@ -305,9 +305,9 @@ struct Thread {
 /// between them. `Whole`: one scroll with every section whole.
 #[derive(Clone, Copy, PartialEq, Default, Debug, Serialize, Deserialize)]
 enum ListStyle {
-    #[default]
     Resizable,
     Scrolling,
+    #[default]
     #[serde(alias = "Filtered")]
     Whole,
     /// One flat list for working from the top until nothing is unread (`inbox_rank`), then what
