@@ -541,8 +541,8 @@ const BAR: [(&str, &str); 6] = [
     ("link", "Link"),
 ];
 
-/// `text` with the Markdown for `what` (one of `BAR`'s, but a link) put around its characters `a..b`, or
-/// taken off if it is there: the text, and where those characters now are.
+/// `text` with the Markdown for `what` (one of `BAR`'s, but a link) put around its characters
+/// `a..b`, or taken off if it is there: the text, and where those characters now are.
 fn marked_up(text: &str, a: usize, b: usize, what: &str) -> (String, usize, usize) {
     let chars: Vec<char> = text.chars().collect();
     let (b, s) = (b.min(chars.len()), |c: &[char]| {
