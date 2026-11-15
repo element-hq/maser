@@ -262,7 +262,7 @@ enum Panel {
 struct View {
     items: Vec<Item>,
     top: Option<(String, f32)>,
-    heights: (f32, HashMap<String, (u64, f32)>),
+    heights: HashMap<String, (u64, f32)>,
     /// The last page of history failed: none is asked for again until the timeline is scrolled.
     page_hold: bool,
     paginating: bool,
@@ -1239,11 +1239,11 @@ struct Maser {
     members_count: Option<(u64, bool)>,
     /// Scroll the timeline to its newest message on the next frame (room just opened / sent).
     rescroll: u8,
-    /// Where the timeline is scrolled to: the item whose block is at the view's top, and how many
-    /// px of that block are above it (none: at the bottom). And the height each block was when
-    /// last laid out, by its first item's id (with what it was then: `Block::sig`), at this width.
+    /// Where the timeline is scrolled to: the item whose block's bottom is this many px under the
+    /// view's bottom (none: at the newest message). And the height each block was when last laid
+    /// out, by its first item's id (with what it was then: `Block::sig`).
     top: Option<(String, f32)>,
-    heights: (f32, HashMap<String, (u64, f32)>),
+    heights: HashMap<String, (u64, f32)>,
     /// The last page of history failed: none is asked for again until the timeline is scrolled.
     page_hold: bool,
     /// Back-pagination in flight / the room's start was reached.
