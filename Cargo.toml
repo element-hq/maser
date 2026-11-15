@@ -82,6 +82,8 @@ ffmpeg = ["dep:rusty_ffmpeg"]
 [target.'cfg(target_os = "macos")'.dependencies]
 nokhwa = { version = "0.10", default-features = false, features = ["input-avfoundation"] }
 objc2 = "0.5"
+# eframe's own winit, named for its macOS launch options (test runs do not take the foreground).
+winit = { version = "0.30", default-features = false }
 objc2-foundation = { version = "0.2", default-features = false, features = ["NSArray", "NSObject"] }
 objc2-core-location = { version = "0.2", default-features = false, features = ["CLLocationManager", "CLLocationManagerDelegate", "CLLocation"] }
 

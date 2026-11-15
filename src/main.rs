@@ -1381,12 +1381,19 @@ fn main() {
         viewport = viewport.with_icon(icon);
     }
     // Test runs: macOS stops painting an occluded window, which would stall the frame-driven hook
-    // steps and the screenshot, so keep it on top.
-    if shot.is_some() {
-        viewport = viewport.with_always_on_top();
+    // steps and the screenshot, so keep it on top; but it does not take the keyboard from whoever
+    // is at the machine (the hooks' input is injected, not typed).
+    let test = shot.is_some();
+    if test {
+        viewport = viewport.with_always_on_top().with_active(false);
     }
     let opts = eframe::NativeOptions {
         viewport,
+        #[cfg(target_os = "macos")]
+        event_loop_builder: Some(Box::new(move |b| {
+            use winit::platform::macos::EventLoopBuilderExtMacOS;
+            b.with_activate_ignoring_other_apps(!test);
+        })),
         ..Default::default()
     };
     eframe::run_native(
