@@ -594,9 +594,10 @@ fn decorative(id: &str) -> (Tok, Tok) {
     DECORATIVE[(id.encode_utf16().map(u32::from).sum::<u32>() % 6) as usize]
 }
 
-/// Drop the legacy plain-text reply fallback ("> <@u> quoted\n\nbody").
+/// Drop the legacy plain-text reply fallback ("> <@u> quoted\n\nbody"). (Only that: a message
+/// that just begins with a quote is all its own.)
 fn strip_reply_fallback(body: &str) -> String {
-    if !body.starts_with("> ") {
+    if !(body.starts_with("> <@") || body.starts_with("> * <@")) {
         return body.to_owned();
     }
     body.split_once("\n\n")
@@ -1463,4 +1464,17 @@ fn no_literal_sizes() {
             }
         }
     }
+}
+
+#[test]
+fn only_a_reply_fallback_is_stripped() {
+    assert_eq!(
+        strip_reply_fallback("> <@a:hs> said\n> more\n\nreply"),
+        "reply"
+    );
+    assert_eq!(strip_reply_fallback("> * <@a:hs> waves\n\nreply"), "reply");
+    assert_eq!(
+        strip_reply_fallback("> a quote\nand more"),
+        "> a quote\nand more"
+    );
 }
