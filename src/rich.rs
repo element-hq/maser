@@ -1935,3 +1935,17 @@ fn formats_are_copied_and_pasted() {
     assert_eq!(part.text(), "lo \na\nb");
     assert_eq!(part.markdown(), "lo \n\n* a\n* *b*");
 }
+#[test]
+fn lists_toggle_beside_an_empty_item() {
+    // (The model took the paragraph for an item of the list beside it, and panicked.)
+    let html = "<ul><li></li></ul><p>foo</p><ul><li>bar</li><li>baz</li></ul>";
+    for (from, to) in [(1, 1), (0, 3), (3, 4)] {
+        for format in [A::UnorderedList, A::OrderedList] {
+            let mut rich = Rich::default();
+            rich.load(html, true);
+            rich.model.select(from.into(), to.into());
+            rich.toggle(&format);
+            assert!(rich.text().contains("foo"));
+        }
+    }
+}
