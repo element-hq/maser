@@ -1,0 +1,558 @@
+//! Voice messages: recording one from the microphone, the preview of it before it is sent, and
+//! playing those in the timeline (a waveform to scrub, at a choice of speeds). On the wire one is
+//! Opus in Ogg, as the other Matrix clients send; here it is 48 kHz mono samples.
+//! ponytail: only Ogg Opus plays here (other audio stays a file card), and a message is decoded
+//! whole before it plays; stream it if hour-long ones turn up.
+
+use super::*;
+use std::{collections::VecDeque, sync::Mutex};
+
+const RATE: usize = 48_000;
+/// An Opus frame: 20 ms.
+const FRAME: usize = 960;
+/// The longest recording, and the most of a received one that is decoded.
+const LONGEST: usize = 30 * 60 * RATE;
+/// The speeds, in the order the button goes through them.
+const SPEEDS: [f32; 4] = [1.0, 1.5, 2.0, 0.5];
+/// The bars in the waveform sent with a message.
+pub(crate) const BARS: usize = 100;
+/// The preview's key, where a message's is its media's.
+const PREVIEW: &str = "voice preview";
+
+/// `pcm` as an Ogg Opus file.
+pub(crate) fn encode(pcm: &[i16]) -> Result<Vec<u8>, String> {
+    use audiopus::{Application, Bitrate, Channels, SampleRate, coder::Encoder};
+    use ogg::writing::{PacketWriteEndInfo as End, PacketWriter};
+    let e = |e: audiopus::Error| e.to_string();
+    let io = |e: std::io::Error| e.to_string();
+    let mut enc =
+        Encoder::new(SampleRate::Hz48000, Channels::Mono, Application::Voip).map_err(e)?;
+    enc.set_bitrate(Bitrate::BitsPerSecond(24_000)).map_err(e)?;
+    // What the encoder holds back: a decoder drops that much from the start, so that much more
+    // (silence) goes in at the end.
+    let skip = enc.lookahead().map_err(e)? as usize;
+    let mut head = b"OpusHead\x01\x01".to_vec();
+    head.extend((skip as u16).to_le_bytes());
+    head.extend((RATE as u32).to_le_bytes());
+    head.extend([0, 0, 0]); // no gain, one stream
+    let mut out = PacketWriter::new(Vec::new());
+    out.write_packet(head, 1, End::EndPage, 0).map_err(io)?;
+    let tags = b"OpusTags\x05\0\0\0maser\0\0\0\0".to_vec();
+    out.write_packet(tags, 1, End::EndPage, 0).map_err(io)?;
+    let frames = (pcm.len() + skip).div_ceil(FRAME).max(1);
+    let mut packet = [0u8; 1500];
+    for n in 0..frames {
+        let mut frame = [0i16; FRAME];
+        let from = pcm.get(n * FRAME..).unwrap_or_default();
+        let from = &from[..from.len().min(FRAME)];
+        frame[..from.len()].copy_from_slice(from);
+        let len = enc.encode(&frame, &mut packet).map_err(e)?;
+        // (The last page's position is where the sound ends, short of its last frame's.)
+        let (end, at) = match n + 1 == frames {
+            true => (End::EndStream, pcm.len() + skip),
+            false => (End::NormalPacket, (n + 1) * FRAME),
+        };
+        out.write_packet(packet[..len].to_vec(), 1, end, at as u64)
+            .map_err(io)?;
+    }
+    Ok(out.into_inner())
+}
+
+/// The sound of an Ogg Opus file (mixed down to mono).
+pub(crate) fn decode(bytes: &[u8]) -> Result<Vec<i16>, String> {
+    use audiopus::{Channels, SampleRate, coder::Decoder};
+    let mut file = ogg::PacketReader::new(std::io::Cursor::new(bytes));
+    let mut next = || file.read_packet().map_err(|e| e.to_string());
+    let head = next()?
+        .filter(|p| p.data.starts_with(b"OpusHead") && p.data.len() >= 19)
+        .ok_or("not an Ogg Opus file")?;
+    let (ch, skip) = (
+        head.data[9] as usize,
+        u16::from_le_bytes([head.data[10], head.data[11]]) as usize,
+    );
+    let channels = match ch {
+        1 => Channels::Mono,
+        2 => Channels::Stereo,
+        _ => return Err(format!("{ch} channels")),
+    };
+    next()?; // (the tags)
+    let mut dec = Decoder::new(SampleRate::Hz48000, channels).map_err(|e| e.to_string())?;
+    // (120 ms: the longest an Opus packet gets.)
+    let (mut pcm, mut buf, mut end) = (Vec::new(), vec![0i16; 5760 * ch], 0);
+    while let Some(p) = next()?.filter(|_| pcm.len() < LONGEST) {
+        let n = dec
+            .decode(Some(&p.data[..]), &mut buf[..], false)
+            .map_err(|e| e.to_string())?;
+        let mono = |f: &[i16]| (f.iter().map(|s| *s as i32).sum::<i32>() / ch as i32) as i16;
+        pcm.extend(buf[..n * ch].chunks(ch).map(mono));
+        end = p.absgp_page() as usize;
+    }
+    if end > 0 {
+        pcm.truncate(end);
+    }
+    pcm.drain(..skip.min(pcm.len()));
+    Ok(pcm)
+}
+
+/// The loudest sample in each of `bars` equal stretches of `pcm`, as a fraction of the loudest of
+/// all (or of a quiet voice, where it is quieter than that).
+pub(crate) fn waveform(pcm: &[i16], bars: usize) -> Vec<f32> {
+    let peak = |c: &[i16]| c.iter().map(|s| s.unsigned_abs()).max().unwrap_or(0);
+    let peaks: Vec<u16> = pcm
+        .chunks(pcm.len().div_ceil(bars).max(1))
+        .map(peak)
+        .collect();
+    let top = peaks.iter().copied().max().unwrap_or(0).max(2000) as f32;
+    peaks.iter().map(|p| *p as f32 / top).collect()
+}
+
+/// "1:05".
+fn clock(secs: f64) -> String {
+    format!("{}:{:02}", secs as u64 / 60, secs as u64 % 60)
+}
+
+/// The stretch of sound laid down at a time: 10 ms, half of a grain.
+const HOP: usize = 480;
+/// How far either side of where a grain should start one that fits better is looked for.
+const SEEK: usize = 240;
+
+/// What the speaker's thread and the interface share of a message being played.
+struct Play {
+    pcm: Arc<Vec<i16>>,
+    playing: bool,
+    speed: f32,
+    /// Where in `pcm` the next grain is due from.
+    at: f64,
+    /// Where the last grain's sound carries on (so the next, taken from there, joins it exactly).
+    carry: usize,
+    /// The last grain's fading half, to mix into the next.
+    tail: [f32; HOP],
+    /// Sound made and not yet played.
+    out: VecDeque<f32>,
+}
+
+impl Play {
+    /// The next 10 ms of sound. Faster or slower with the pitch kept (WSOLA): overlapping grains
+    /// taken from the recording at the speed's pace, each from where near its place it best
+    /// carries on from the last.
+    fn hop(&mut self) {
+        let pcm = self.pcm.clone();
+        let s = |i: usize| pcm.get(i).copied().unwrap_or(0) as f32;
+        let (due, carry) = (self.at as usize, self.carry);
+        let fit = |from: &usize| {
+            let both = |i: usize| s(from + i) * s(carry + i);
+            (0..HOP).step_by(4).map(both).sum::<f32>() as i64
+        };
+        let from = match due == carry {
+            true => due,
+            false => (due.saturating_sub(SEEK)..due + SEEK)
+                .step_by(2)
+                .max_by_key(fit)
+                .unwrap_or(due),
+        };
+        for i in 0..HOP {
+            let rise = 0.5 - 0.5 * (std::f32::consts::PI * i as f32 / HOP as f32).cos();
+            self.out
+                .push_back((self.tail[i] + s(from + i) * rise) / 32768.0);
+            self.tail[i] = s(from + HOP + i) * (1.0 - rise);
+        }
+        self.carry = from + HOP;
+        self.at += HOP as f64 * self.speed as f64;
+        if self.at as usize >= pcm.len() {
+            self.playing = false;
+            self.seek(0.0);
+        }
+    }
+
+    fn seek(&mut self, to: f64) {
+        self.at = to.clamp(0.0, self.pcm.len() as f64);
+        self.carry = self.at as usize;
+        self.tail = [0.0; HOP];
+        self.out.clear();
+    }
+}
+
+/// A message's sound on the default speaker (paused at first); it stops when dropped.
+pub(crate) struct Player {
+    play: Arc<Mutex<Play>>,
+    _speaker: cpal::Stream,
+}
+
+impl Player {
+    fn new(pcm: Arc<Vec<i16>>, speed: f32) -> Result<Self, String> {
+        use cpal::traits::{DeviceTrait, HostTrait};
+        let dev = cpal::default_host()
+            .default_output_device()
+            .ok_or("no speaker")?;
+        let cfg = dev.default_output_config().map_err(|e| e.to_string())?;
+        let (step, ch) = (
+            RATE as f32 / cfg.sample_rate().0 as f32,
+            cfg.channels() as usize,
+        );
+        // (MASER_MUTE: tests should not be heard.)
+        let volume = match std::env::var_os("MASER_MUTE") {
+            Some(_) => 0.0,
+            None => 1.0,
+        };
+        let play = Arc::new(Mutex::new(Play {
+            pcm,
+            playing: false,
+            speed,
+            at: 0.0,
+            carry: 0,
+            tail: [0.0; HOP],
+            out: VecDeque::new(),
+        }));
+        let shared = play.clone();
+        // From 48 kHz to the speaker's rate, between the two samples either side.
+        let (mut frac, mut last, mut cur) = (1.0f32, 0.0f32, 0.0f32);
+        let source = move |out: &mut [f32]| {
+            let mut p = shared.lock().unwrap();
+            for frame in out.chunks_mut(ch) {
+                if !p.playing {
+                    frame.fill(0.0);
+                    continue;
+                }
+                frac += step;
+                while frac >= 1.0 {
+                    if p.out.is_empty() {
+                        p.hop();
+                    }
+                    (last, cur) = (cur, p.out.pop_front().unwrap_or(0.0));
+                    frac -= 1.0;
+                }
+                frame.fill((last * (1.0 - frac) + cur * frac) * volume);
+            }
+        };
+        let _speaker = crate::rtc::devices::speaker(&dev, cfg, source)?;
+        Ok(Self { play, _speaker })
+    }
+}
+
+/// A recording, in its dialog: being made, then (stopped) ready to hear and send.
+pub(crate) struct Recording {
+    /// The microphone and what it has heard, until stopped.
+    live: Option<(cpal::Stream, Arc<Mutex<Vec<i16>>>)>,
+    pcm: Arc<Vec<i16>>,
+    wave: Vec<f32>,
+    error: Option<String>,
+}
+
+/// The voice messages' state: the recording there is a dialog for, the one playing (its key, and
+/// its player once its sound is here), and the speed (an index into `SPEEDS`).
+#[derive(Default)]
+pub(crate) struct Voice {
+    recording: Option<Recording>,
+    playing: Option<(String, Option<Player>)>,
+    speed: usize,
+}
+
+impl Maser {
+    /// "Record voice message" was chosen: start, in a dialog.
+    pub(crate) fn record_voice(&mut self) {
+        let heard = Arc::new(Mutex::new(Vec::new()));
+        let sink = heard.clone();
+        let mic = crate::rtc::devices::microphone(self.layout.mic.as_deref(), move |pcm| {
+            sink.lock().unwrap().extend(pcm)
+        });
+        let (live, error) = match mic {
+            Ok(mic) => (Some((mic, heard)), None),
+            Err(e) => (None, Some(e)),
+        };
+        self.voice.recording = Some(Recording {
+            live,
+            pcm: Default::default(),
+            wave: Vec::new(),
+            error,
+        });
+    }
+
+    /// A recording that is `pcm`, stopped: as `record_voice` and then Stop, for tests.
+    pub(crate) fn recorded_voice(&mut self, pcm: Vec<i16>) {
+        let mut rec = Recording {
+            live: None,
+            pcm: Arc::new(pcm),
+            wave: Vec::new(),
+            error: None,
+        };
+        self.stop_recording(&mut rec);
+        self.voice.recording = Some(rec);
+    }
+
+    /// The recording is over: what was heard becomes the preview.
+    fn stop_recording(&mut self, rec: &mut Recording) {
+        if let Some((_, heard)) = rec.live.take() {
+            rec.pcm = Arc::new(std::mem::take(&mut heard.lock().unwrap()));
+        }
+        rec.wave = waveform(&rec.pcm, BARS);
+        let player = Player::new(rec.pcm.clone(), SPEEDS[self.voice.speed]);
+        self.voice.playing = Some((PREVIEW.to_owned(), player.ok()));
+    }
+
+    /// Send the recording in the dialog to the open room.
+    pub(crate) fn send_voice(&mut self) {
+        if let (Some(rec), Some(room)) = (self.voice.recording.take(), self.selected.clone()) {
+            self.voice.playing = None;
+            self.send(Cmd::Voice(room, rec.pcm));
+        }
+    }
+
+    pub(crate) fn voice_modal(&mut self, ctx: &egui::Context) {
+        let Some(mut rec) = self.voice.recording.take() else {
+            return;
+        };
+        let (mut stop, mut send, mut close) = (false, false, false);
+        let resp = dialog(egui::Id::unique("voice message"), ctx).show(ctx, |ui| {
+            ui.set_width(NARROW);
+            ui.label(bold(tr("Voice message")).size(FONT_SIZE_HEADING_SM));
+            ui.add_space(SPACE_4X);
+            if let Some(e) = &rec.error {
+                let text = tf!("The microphone could not be opened: {error}", error = e);
+                ui.label(RichText::new(text).color(c(TEXT_CRITICAL_PRIMARY)));
+            } else if let Some((_, heard)) = &rec.live {
+                // The time so far, and the last three seconds' sound.
+                let (secs, wave) = {
+                    let pcm = heard.lock().unwrap();
+                    stop = pcm.len() >= LONGEST;
+                    let recent = &pcm[pcm.len().saturating_sub(3 * RATE)..];
+                    (pcm.len() as f64 / RATE as f64, waveform(recent, 60))
+                };
+                ui.horizontal(|ui| {
+                    ui.set_height(SPACE_8X);
+                    let red = c(TEXT_CRITICAL_PRIMARY);
+                    ui.label(RichText::new("●").color(red));
+                    ui.label(tf!("Recording… {time}", time = clock(secs)));
+                    let size = Vec2::new(ui.available_width(), SPACE_8X);
+                    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+                    bars(ui, rect, &wave, 1.0);
+                });
+                ctx.request_repaint_after(Duration::from_millis(50));
+            } else {
+                let secs = rec.pcm.len() as f64 / RATE as f64;
+                self.voice_controls(ui, PREVIEW, &rec.wave, secs);
+            }
+            buttons(ui, |ui| {
+                if rec.live.is_some() {
+                    stop |= confirmed(ui.add(action(tr("Stop"), Act::Primary)));
+                } else if rec.error.is_none() {
+                    send = confirmed(ui.add(action(tr("Send"), Act::Primary)));
+                }
+                close = ui.add(action(tr("Cancel"), Act::Secondary)).clicked();
+            });
+        });
+        if stop {
+            self.stop_recording(&mut rec);
+        }
+        if close || resp.should_close() {
+            self.voice.playing = None;
+        } else {
+            self.voice.recording = Some(rec);
+            if send {
+                self.send_voice();
+            }
+        }
+    }
+
+    /// A voice message in the timeline.
+    pub(crate) fn voice_tile(&mut self, ui: &mut egui::Ui, m: &Media) -> Rect {
+        let Some((secs, wave)) = &m.voice else {
+            return self.file_card(ui, m);
+        };
+        let tile = egui::Frame::new()
+            .fill(c(BG_SUBTLE))
+            .stroke(Stroke::new(1.0, c(BORDER)))
+            .corner_radius(RADIUS)
+            .inner_margin(egui::Margin::symmetric(SPACE_2X as i8, SPACE_2X as i8))
+            .show(ui, |ui| {
+                ui.set_width((ui.available_width()).min(340.0));
+                self.voice_controls(ui, &m.key, wave, *secs)
+            });
+        if tile.inner {
+            self.voice.playing = Some((m.key.clone(), None));
+            self.send(Cmd::FetchVoice(m.key.clone(), m.source.clone()));
+        }
+        tile.response.rect
+    }
+
+    /// The sound of the message that was asked to play is here (or could not be had).
+    pub(crate) fn voice_ready(&mut self, key: String, pcm: Result<Vec<i16>, String>) {
+        let speed = SPEEDS[self.voice.speed];
+        if self.voice.playing.as_ref().is_none_or(|(k, _)| *k != key) {
+            return;
+        }
+        match pcm.and_then(|pcm| Player::new(Arc::new(pcm), speed)) {
+            Ok(p) => {
+                p.play.lock().unwrap().playing = true;
+                self.voice.playing = Some((key, Some(p)));
+            }
+            Err(e) => {
+                eprintln!("maser: voice message: {e}");
+                self.voice.playing = None;
+            }
+        }
+    }
+
+    /// Play or pause the newest voice message in the timeline (or the preview, with its dialog
+    /// up), as its button does: for tests.
+    pub(crate) fn voice_toggle(&mut self) {
+        let newest = self.items.iter().rev().find_map(|i| match &i.kind {
+            Kind::Msg { media: Some(m), .. } if m.voice.is_some() => Some(m.clone()),
+            _ => None,
+        });
+        match (&self.voice.playing, newest) {
+            (Some((_, Some(p))), _) => {
+                let mut p = p.play.lock().unwrap();
+                p.playing = !p.playing;
+            }
+            (None, Some(m)) => {
+                self.voice.playing = Some((m.key.clone(), None));
+                self.send(Cmd::FetchVoice(m.key, m.source));
+            }
+            _ => {}
+        }
+    }
+
+    /// A voice message's controls: play or pause, its waveform (a click or drag on it scrubs),
+    /// the time and the speed. True when it was asked to play and its sound is not here yet.
+    fn voice_controls(&mut self, ui: &mut egui::Ui, key: &str, wave: &[f32], secs: f64) -> bool {
+        let mine = self.voice.playing.as_ref().filter(|(k, _)| k == key);
+        let fetching = mine.is_some_and(|(_, p)| p.is_none());
+        let player = mine.and_then(|(_, p)| p.as_ref()).map(|p| p.play.clone());
+        // Where it is (a fraction, and seconds), from the sound itself once that is here.
+        let (playing, at, secs) = match &player {
+            Some(p) => {
+                let p = p.lock().unwrap();
+                let len = p.pcm.len().max(1) as f64;
+                (p.playing, p.at / len, len / RATE as f64)
+            }
+            None => (false, 0.0, secs),
+        };
+        let mut wanted = false;
+        ui.horizontal(|ui| {
+            if fetching {
+                ui.add_sized(Vec2::splat(SPACE_8X), egui::Spinner::new());
+            } else {
+                let icon = if playing { "pause" } else { "play" };
+                if self.icon_button(ui, icon).clicked() {
+                    match &player {
+                        Some(p) => p.lock().unwrap().playing = !playing,
+                        None => wanted = true,
+                    }
+                }
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let speed = SPEEDS[self.voice.speed];
+                let label = RichText::new(format!("{speed}×")).size(FONT_SIZE_BODY_SM);
+                let button = egui::Button::new(label)
+                    .corner_radius(RADIUS)
+                    .min_size(Vec2::new(SPACE_10X, SPACE_6X));
+                if ui.add(button).on_hover_text(tr("Playback speed")).clicked() {
+                    self.voice.speed = (self.voice.speed + 1) % SPEEDS.len();
+                    if let Some((_, Some(p))) = &self.voice.playing {
+                        p.play.lock().unwrap().speed = SPEEDS[self.voice.speed];
+                    }
+                }
+                let shown = if at > 0.0 { at * secs } else { secs };
+                let time = RichText::new(clock(shown))
+                    .size(FONT_SIZE_BODY_SM)
+                    .color(c(TEXT_SECONDARY));
+                ui.add(Label::new(time).selectable(false));
+                let size = Vec2::new(ui.available_width(), SPACE_8X);
+                let (rect, scrub) = ui.allocate_exact_size(size, Sense::click_and_drag());
+                let enabled = ui.is_enabled();
+                scrub.widget_info(|| {
+                    egui::WidgetInfo::slider(enabled, at * secs, tr("Position in the message"))
+                });
+                bars(ui, rect, wave, at as f32);
+                // Scrubbing: the pointer, or (focused) the arrow keys, five seconds at a time.
+                let arrow = |key| scrub.has_focus() && ui.input(|i| i.key_pressed(key));
+                let to = if let Some(pos) = scrub.interact_pointer_pos() {
+                    Some(((pos.x - rect.left()) / rect.width()) as f64)
+                } else if arrow(egui::Key::ArrowLeft) {
+                    Some(at - 5.0 / secs)
+                } else if arrow(egui::Key::ArrowRight) {
+                    Some(at + 5.0 / secs)
+                } else {
+                    None
+                };
+                if let (Some(to), Some(p)) = (to, &player) {
+                    let mut p = p.lock().unwrap();
+                    let len = p.pcm.len() as f64;
+                    p.seek(to.clamp(0.0, 1.0) * len);
+                }
+                if scrub.hovered() && player.is_some() {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                }
+            });
+        });
+        if playing {
+            ui.ctx().request_repaint();
+        }
+        wanted
+    }
+}
+
+/// A waveform in `rect`: `wave` as bars, those before `played` (a fraction of the way along)
+/// stronger than the rest.
+fn bars(ui: &egui::Ui, rect: Rect, wave: &[f32], played: f32) {
+    let n = (rect.width() / 3.0) as usize;
+    for b in 0..n {
+        // The loudest of the stretch of `wave` this bar stands for.
+        let (from, to) = (b * wave.len() / n, (b + 1) * wave.len() / n);
+        let stretch = wave.get(from..to.max(from + 1)).unwrap_or_default();
+        let loud = stretch.iter().copied().fold(0.0, f32::max);
+        let x = rect.left() + b as f32 * 3.0 + 1.0;
+        let half = (loud * rect.height() / 2.0).max(1.0);
+        let colour = match (b as f32) < played * n as f32 {
+            true => TEXT_PRIMARY,
+            false => BORDER_INTERACTIVE_SECONDARY,
+        };
+        ui.painter().line_segment(
+            [
+                pos2(x, rect.center().y - half),
+                pos2(x, rect.center().y + half),
+            ],
+            Stroke::new(2.0, c(colour)),
+        );
+    }
+}
+
+#[test]
+fn ogg_opus_round_trip() {
+    // A second and a bit of a 440 Hz tone comes back the same length, and still loud.
+    let tone = |i: usize| ((i as f32 / RATE as f32 * 440.0 * std::f32::consts::TAU).sin() * 8000.0);
+    let pcm: Vec<i16> = (0..RATE + 123).map(|i| tone(i) as i16).collect();
+    let back = decode(&encode(&pcm).unwrap()).unwrap();
+    assert_eq!(back.len(), pcm.len());
+    assert!(waveform(&back, 10).iter().all(|v| *v > 0.5));
+}
+
+#[test]
+fn plays_through_at_any_speed() {
+    let pcm: Arc<Vec<i16>> = Arc::new((0..RATE as i32).map(|i| (i % 200 * 100) as i16).collect());
+    let play = |speed| Play {
+        pcm: pcm.clone(),
+        playing: true,
+        speed,
+        at: 0.0,
+        carry: 0,
+        tail: [0.0; HOP],
+        out: VecDeque::new(),
+    };
+    // A second of sound is a hundred hops, and at twice the speed fifty.
+    let hops = |speed| {
+        let (mut p, mut n) = (play(speed), 0);
+        while p.playing {
+            p.hop();
+            n += 1;
+        }
+        n
+    };
+    assert_eq!((hops(1.0), hops(2.0)), (100, 50));
+    // At 1x what comes out is the recording itself (after the first hop's fade in).
+    let mut p = play(1.0);
+    p.hop();
+    p.hop();
+    let same = |(i, s): (usize, &f32)| (s * 32768.0 - pcm[i] as f32).abs() < 1.0;
+    assert!(p.out.iter().enumerate().skip(HOP).all(same));
+}

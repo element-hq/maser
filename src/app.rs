@@ -121,6 +121,7 @@ impl Maser {
             geo: None,
             share_ask: None,
             shares: Vec::new(),
+            voice: Default::default(),
             topic: None,
             topic_open: false,
             panel: Panel::None,
@@ -1077,6 +1078,19 @@ impl eframe::App for Maser {
                             self.send(Cmd::LiveStart(room, m * 60_000));
                         }
                     }
+                    // voice:<secs> stands in for a recording that long (a warbling tone), stopped;
+                    // voicesend sends it; voiceplay plays or pauses the preview, else the newest
+                    // voice message.
+                    Some(("voice", secs)) => {
+                        let n = secs.parse::<f32>().unwrap_or(1.0) * 48_000.0;
+                        let tone = |i: usize| {
+                            let t = i as f32 / 48_000.0;
+                            (t * 1500.0).sin() * (t * 5.0).sin().abs() * 8000.0
+                        };
+                        self.recorded_voice((0..n as usize).map(|i| tone(i) as i16).collect());
+                    }
+                    None if k == "voicesend" => self.send_voice(),
+                    None if k == "voiceplay" => self.voice_toggle(),
                     None if k == "livestop" => {
                         if let Some(s) = self.shares.first() {
                             self.stop_share(s.room.clone(), s.user.clone());
@@ -1721,6 +1735,7 @@ impl eframe::App for Maser {
             self.settings_modal(ctx);
             self.share_modal(ctx);
             self.share_tick(ctx);
+            self.voice_modal(ctx);
             gallery(ctx);
             shortcuts(ctx);
             self.pack_modal(ctx);

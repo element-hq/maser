@@ -406,5 +406,14 @@
   "Share live location": "Live-Standort teilen",
   "Sharing your live location": "Du teilst deinen Live-Standort",
   "Stop sharing": "Teilen beenden",
-  "Live location": "Live-Standort"
+  "Live location": "Live-Standort",
+  "Record voice message": "Sprachnachricht aufnehmen",
+  "Voice message": "Sprachnachricht",
+  "The microphone could not be opened: {error}": "Das Mikrofon konnte nicht geöffnet werden: {error}",
+  "Recording… {time}": "Aufnahme… {time}",
+  "Stop": "Stopp",
+  "Play": "Abspielen",
+  "Pause": "Pause",
+  "Playback speed": "Wiedergabegeschwindigkeit",
+  "Position in the message": "Position in der Nachricht"
 }

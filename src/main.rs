@@ -39,6 +39,7 @@ mod text;
 mod timeline;
 mod update;
 mod video;
+mod voice;
 
 use {
     actions::*, backend::*, controls::*, cpd::*, emoji::*, media::*, rooms::*, sdk::*, text::*,
@@ -462,6 +463,8 @@ struct Media {
     mime: String,
     caption: Option<String>,
     name: String,
+    /// A voice message: its length in seconds and its waveform (each bar 0 to 1).
+    voice: Option<(f64, Vec<f32>)>,
 }
 impl PartialEq for Media {
     fn eq(&self, o: &Self) -> bool {
@@ -724,6 +727,10 @@ enum Cmd {
     LiveStart(OwnedRoomId, u64),
     Beacon(OwnedUserId, OwnedRoomId, f64, f64),
     LiveStop(OwnedUserId, OwnedRoomId),
+    /// Send this sound (48 kHz mono) to the room as a voice message.
+    Voice(OwnedRoomId, Arc<Vec<i16>>),
+    /// Fetch and decode a voice message (its media key and source), for `voice_ready`.
+    FetchVoice(String, MediaSource),
     Paginate(OwnedRoomId),
     /// Toggle a reaction (key) on a timeline item (event or transaction id).
     React(OwnedRoomId, String, String),
@@ -1245,6 +1252,7 @@ struct Maser {
     /// The "share location" dialog, while it asks; and our live shares that are on.
     share_ask: Option<live::ShareAsk>,
     shares: Vec<live::Share>,
+    voice: voice::Voice,
 }
 
 /// A line for the log (stderr: ~/.maser/maser.log when launched as an app), with the time.

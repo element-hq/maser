@@ -1290,6 +1290,56 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                             });
                         }
                     }
+                    Cmd::Voice(id, pcm) => {
+                        if let Some(s) = accounts.get_mut(cur)
+                            && let Some(tl) = s.timeline(&id).await
+                        {
+                            use matrix_sdk::attachment::{AttachmentInfo, BaseAudioInfo};
+                            use matrix_sdk_ui::timeline::{AttachmentConfig, AttachmentSource};
+                            let tl = tl.clone();
+                            tokio::spawn(async move {
+                                let made = tokio::task::spawn_blocking(move || {
+                                    let wave = voice::waveform(&pcm, voice::BARS);
+                                    voice::encode(&pcm).map(|ogg| (ogg, wave, pcm.len()))
+                                })
+                                .await;
+                                let Ok(Ok((bytes, wave, samples))) = made else {
+                                    return eprintln!("maser: the voice message did not encode");
+                                };
+                                let mut cfg = AttachmentConfig::default();
+                                cfg.info = Some(AttachmentInfo::Voice(BaseAudioInfo {
+                                    duration: Some(Duration::from_millis(samples as u64 / 48)),
+                                    size: ruma::UInt::try_from(bytes.len() as u64).ok(),
+                                    waveform: Some(wave),
+                                }));
+                                let source = AttachmentSource::Data {
+                                    bytes,
+                                    filename: "Voice message.ogg".to_owned(),
+                                };
+                                let mime = "audio/ogg".parse().unwrap();
+                                let _ =
+                                    tl.send_attachment(source, mime, cfg).use_send_queue().await;
+                            });
+                        }
+                    }
+                    Cmd::FetchVoice(key, source) => {
+                        if let Some(s) = accounts.get(cur) {
+                            let (media, ui) = (s.client.media(), ui.clone());
+                            tokio::spawn(async move {
+                                let file =
+                                    download(&media, &ui, &key, source, MediaFormat::File).await;
+                                let pcm = match file {
+                                    Ok(bytes) => {
+                                        tokio::task::spawn_blocking(move || voice::decode(&bytes))
+                                            .await
+                                            .unwrap_or_else(|e| Err(e.to_string()))
+                                    }
+                                    Err(e) => Err(e.to_string()),
+                                };
+                                ui.send(move |m| m.voice_ready(key, pcm));
+                            });
+                        }
+                    }
                     Cmd::Location(id, lat, lon) => {
                         if let Some(s) = accounts.get_mut(cur)
                             && let Some(tl) = s.timeline(&id).await
