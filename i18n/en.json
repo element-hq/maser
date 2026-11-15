@@ -431,5 +431,14 @@
   "Italic": "Italic",
   "Underline": "Underline",
   "Strikethrough": "Strikethrough",
-  "Code": "Code"
+  "Code": "Code",
+  "Bulleted list": "Bulleted list",
+  "Numbered list": "Numbered list",
+  "Indent": "Indent",
+  "Unindent": "Unindent",
+  "Quote": "Quote",
+  "Code block": "Code block",
+  "Link": "Link",
+  "Text": "Text",
+  "Address": "Address"
 }

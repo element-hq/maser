@@ -431,5 +431,14 @@
   "Italic": "Italique",
   "Underline": "Souligné",
   "Strikethrough": "Barré",
-  "Code": "Code"
+  "Code": "Code",
+  "Bulleted list": "Liste à puces",
+  "Numbered list": "Liste numérotée",
+  "Indent": "Augmenter le retrait",
+  "Unindent": "Diminuer le retrait",
+  "Quote": "Citation",
+  "Code block": "Bloc de code",
+  "Link": "Lien",
+  "Text": "Texte",
+  "Address": "Adresse"
 }

@@ -1513,19 +1513,12 @@ impl eframe::App for Maser {
                             ctx.request_repaint();
                         }
                     }
-                    // rich turns the rich text composer on; richtype:<text> types into it (_ a
-                    // space) and richfmt:<bold|italic|underline|strike|code> toggles a format.
+                    // rich turns the rich text composer on, and richtoggle goes between it and
+                    // the plain one; the rest are rich.rs's.
                     None if k == "rich" => self.layout.rich = true,
-                    Some(("richtype", text)) => self.rich_type(&text.replace('_', " ")),
-                    Some(("richfmt", name)) => {
-                        use wysiwyg::ComposerAction as A;
-                        self.rich.toggle(&match name {
-                            "bold" => A::Bold,
-                            "italic" => A::Italic,
-                            "underline" => A::Underline,
-                            "strike" => A::StrikeThrough,
-                            _ => A::InlineCode,
-                        });
+                    None if k == "richtoggle" => self.toggle_rich(),
+                    Some((what @ ("richtype" | "richfmt" | "richkey"), arg)) => {
+                        self.rich_hook(what, arg)
                     }
                     // draft:<text> puts that in the composer (_ a space, | a line break).
                     Some(("draft", text)) => {

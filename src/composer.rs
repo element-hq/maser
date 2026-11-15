@@ -988,6 +988,10 @@ impl Maser {
                             });
                         }
                     });
+                    // (Rich text is the room's composer's: a thread's is plain.)
+                    if enabled && !self.in_thread && self.rich_button(ui) {
+                        self.toggle_rich();
+                    }
                     if enabled {
                         let b = self.icon_button(ui, "react").on_hover_text(tr("Emoji"));
                         if b.clicked() {
@@ -1089,6 +1093,9 @@ impl Maser {
                         .cursor_range
                         .is_none_or(|r| out.galley.layout_from_cursor(r.primary).row == 0);
                     ui.ctx().data_mut(|d| d.insert_temp(input, on_top));
+                    if !self.in_thread {
+                        self.format_bar(ui, input, &out);
+                    }
                     let edit = out.response.response;
                     if let Some(a) = me {
                         let who = self

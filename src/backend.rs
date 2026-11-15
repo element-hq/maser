@@ -14,9 +14,12 @@ fn item_id(item: &str) -> TimelineEventItemId {
 /// Text typed in the composer as message content (`/me ` makes an emote): Markdown, sent
 /// with its HTML when it has any formatting.
 fn text_content(body: &str) -> RoomMessageEventContent {
-    let mut c = match body.strip_prefix("/me ") {
-        Some(e) => RoomMessageEventContent::emote_markdown(e),
-        None => RoomMessageEventContent::text_markdown(body),
+    // ponytail: the rich composer's message is its plain body, a NUL, and its HTML, in the one
+    // string; a `Cmd` of its own if it stays.
+    let mut c = match (body.split_once('\0'), body.strip_prefix("/me ")) {
+        (Some((plain, html)), _) => RoomMessageEventContent::text_html(plain, html),
+        (_, Some(e)) => RoomMessageEventContent::emote_markdown(e),
+        _ => RoomMessageEventContent::text_markdown(body),
     };
     // The plain body names a pill by its label, not as the Markdown link it travels as.
     use ruma::events::room::message::MessageType;

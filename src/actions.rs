@@ -432,12 +432,12 @@ impl Maser {
                 );
             }
             Setting::Rich => {
-                toggle(
-                    ui,
-                    &mut self.layout.rich,
-                    tr("Rich text composer"),
-                    tr("Format messages as you type them (experimental)."),
-                );
+                // (What is being written goes with it.)
+                let mut rich = self.layout.rich;
+                let what = tr("Format messages as you type them (experimental).");
+                if toggle(ui, &mut rich, tr("Rich text composer"), what).clicked() {
+                    self.toggle_rich();
+                }
             }
             Setting::ListStyle => {
                 field_label(ui, tr("Layout"));
