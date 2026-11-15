@@ -504,7 +504,7 @@ fn bars(ui: &egui::Ui, rect: Rect, wave: &[f32], played: f32) {
         let (from, to) = (b * wave.len() / n, (b + 1) * wave.len() / n);
         let stretch = wave.get(from..to.max(from + 1)).unwrap_or_default();
         let loud = stretch.iter().copied().fold(0.0, f32::max);
-        let x = rect.left() + b as f32 * 3.0 + 1.0;
+        let x = (rect.left() + b as f32 * 3.0).round() + 0.5;
         let half = (loud * rect.height() / 2.0).max(1.0);
         let colour = match (b as f32) < played * n as f32 {
             true => TEXT_PRIMARY,
@@ -515,7 +515,7 @@ fn bars(ui: &egui::Ui, rect: Rect, wave: &[f32], played: f32) {
                 pos2(x, rect.center().y - half),
                 pos2(x, rect.center().y + half),
             ],
-            Stroke::new(2.0, c(colour)),
+            Stroke::new(1.0, c(colour)),
         );
     }
 }
