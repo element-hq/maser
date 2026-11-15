@@ -978,7 +978,10 @@ impl Maser {
         }
         if act.is_some() || !keys.is_empty() {
             moved = true;
+            // (And for the frames after: the input gives the keyboard up on the click of a
+            // button of the bar, which it sees after this.)
             ui.memory_mut(|m| m.request_focus(input));
+            self.rich.refocus = 3;
         }
         if let Some(format) = &act {
             self.rich.toggle(format);

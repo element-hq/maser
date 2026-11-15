@@ -1102,9 +1102,14 @@ impl Maser {
                         false,
                         layout.as_mut().map(|l| l as crate::rich::Layouter),
                         |t| {
+                            // (No hint is none given: the field with an empty one is clipped
+                            // to it, and shows nothing of an empty quote or list.)
+                            let t = match hint.is_empty() {
+                                true => t,
+                                false => t.hint_text(hint),
+                            };
                             t.font(FontId::proportional(BODY))
                                 .margin(FIELD)
-                                .hint_text(hint)
                                 .desired_width(width)
                                 .interactive(enabled)
                                 // (No box around it, nor a ring when it has the focus: the
