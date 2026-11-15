@@ -13,11 +13,12 @@ pub(crate) struct Text {
     /// size and what it is called.
     imgs: Vec<(std::ops::Range<usize>, String, f32, String)>,
     /// As a block of formatted text: space above, the indent of its text, the x (and an id) of
-    /// each quote bar it sits in, and a list marker hung left of its first line.
+    /// each quote bar it sits in, and the list markers hung left of its first line (its own, at
+    /// its indent; and those of the items around it that begin with it, each at its own).
     gap: f32,
     indent: f32,
     bars: Vec<(f32, u32)>,
-    marker: Option<(String, TextFormat)>,
+    markers: Vec<(String, TextFormat, f32)>,
     /// The blocks that follow this one (formatted messages are several: paragraphs, quotes, list
     /// items).
     then: Vec<Text>,
@@ -527,7 +528,7 @@ impl Text {
         for s in &mut self.job.sections {
             s.format.line_height = Some(h);
         }
-        if let Some((_, f)) = &mut self.marker {
+        for (_, f, _) in &mut self.markers {
             f.line_height = Some(h);
         }
         self.then = std::mem::take(&mut self.then)
@@ -732,8 +733,8 @@ impl Text {
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             for b in std::iter::once(self).chain(then) {
-                let (gap, bars, indent, marker) =
-                    (b.gap, b.bars.clone(), b.indent, b.marker.clone());
+                let (gap, bars, indent, markers) =
+                    (b.gap, b.bars.clone(), b.indent, b.markers.clone());
                 ui.add_space(gap);
                 let (r, o) = ui
                     .horizontal_top(|ui| {
@@ -741,10 +742,10 @@ impl Text {
                         b.block(ui, false, sense)
                     })
                     .inner;
-                if let Some((m, f)) = marker {
+                for (m, f, at) in markers {
                     let g = ui.painter().layout_job(LayoutJob::single_section(m, f));
                     ui.painter().galley(
-                        pos2(r.rect.left() - SPACE_1_5X - g.size().x, r.rect.top()),
+                        pos2(left + at - SPACE_1_5X - g.size().x, r.rect.top()),
                         g,
                         Color32::PLACEHOLDER,
                     );
@@ -1170,7 +1171,7 @@ pub(crate) fn rich(html: &str, lead: &str, size: f32, colour: Color32) -> Text {
         indent: f32,
         bars: Vec<(f32, u32)>,
         quotes: u32,
-        marker: Option<(String, TextFormat)>,
+        markers: Vec<(String, TextFormat, f32)>,
         /// The lists we are in: the next number of an ordered one.
         lists: Vec<Option<u64>>,
         pre: bool,
@@ -1182,11 +1183,11 @@ pub(crate) fn rich(html: &str, lead: &str, size: f32, colour: Color32) -> Text {
             if b.job.text.trim().is_empty() {
                 return;
             }
-            (b.gap, b.indent, b.bars, b.marker) = (
+            (b.gap, b.indent, b.bars, b.markers) = (
                 std::mem::take(&mut self.gap),
                 self.indent,
                 self.bars.clone(),
-                self.marker.take(),
+                std::mem::take(&mut self.markers),
             );
             self.done.push(b);
         }
@@ -1312,7 +1313,11 @@ pub(crate) fn rich(html: &str, lead: &str, size: f32, colour: Color32) -> Text {
                         w.indent += 24.0;
                     }
                     "li" => {
-                        w.marker = Some((
+                        // (With those of the items around it that it begins: not one left by
+                        // an item before it that had nothing in it.)
+                        let at = w.indent;
+                        w.markers.retain(|m| m.2 < at);
+                        w.markers.push((
                             match w.lists.last_mut() {
                                 Some(Some(n)) => {
                                     *n += 1;
@@ -1321,6 +1326,7 @@ pub(crate) fn rich(html: &str, lead: &str, size: f32, colour: Color32) -> Text {
                                 _ => "•".to_owned(),
                             },
                             f.clone(),
+                            at,
                         ))
                     }
                     "pre" => w.pre = true,
@@ -1426,11 +1432,20 @@ fn rich_blocks() {
     );
     assert_eq!(
         all.iter()
-            .map(|b| b.marker.as_ref().map(|m| m.0.as_str()))
+            .map(|b| b.markers.last().map(|m| m.0.as_str()))
             .collect::<Vec<_>>(),
         [None, None, Some("1."), Some("2."), None]
     );
     assert!(all[2].indent > all[1].indent && all[1].indent > all[0].indent);
+    // An item that begins with a list has its mark as well as that list's.
+    let t = rich(
+        "<ul><li><ul><li>foo</li><li>bar</li></ul></li></ul>",
+        "",
+        14.0,
+        Color32::WHITE,
+    );
+    assert_eq!((t.markers.len(), t.then[0].markers.len()), (2, 1));
+    assert!(t.markers[0].2 < t.markers[1].2);
     // Code keeps its line breaks.
     assert_eq!(
         rich("<pre><code>a\n  b</code></pre>", "", 14.0, Color32::WHITE)
