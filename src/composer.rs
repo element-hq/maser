@@ -97,11 +97,15 @@ impl Maser {
             ..Default::default()
         };
         let width = ui.available_width();
+        // (A text field is at least as tall as a control: not this one, which is as tall as its
+        // lines, as the message was.)
+        let control = std::mem::take(&mut ui.spacing_mut().interact_size.y);
         let out = self.mention_field(ui, input, &mut text, &mut pills, &m, fmt, true, |t| {
             t.frame(egui::Frame::NONE)
                 .margin(egui::Margin::ZERO)
                 .desired_width(width)
         });
+        ui.spacing_mut().interact_size.y = control;
         let around = out.response.rect.expand2(Vec2::new(SPACE_2X, 3.0));
         ui.painter().set(
             bg,
