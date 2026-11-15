@@ -207,7 +207,7 @@ impl Maser {
                             let (grip, drag) = ui.allocate_exact_size(
                                 Vec2::new(ui.available_width(), GRIP),
                                 if resizable {
-                                    Sense::drag()
+                                    Sense::DRAG
                                 } else {
                                     Sense::hover()
                                 },
@@ -456,7 +456,7 @@ impl Maser {
             ui.ctx().data_mut(|d| d.insert_temp(key, measured));
             if !last {
                 let (grip, drag) =
-                    ui.allocate_exact_size(Vec2::new(ui.available_width(), GRIP), Sense::drag());
+                    ui.allocate_exact_size(Vec2::new(ui.available_width(), GRIP), Sense::DRAG);
                 let drag = drag.on_hover_cursor(egui::CursorIcon::ResizeVertical);
                 if drag.hovered() || drag.dragged() {
                     ui.painter().hline(
@@ -547,7 +547,7 @@ impl Maser {
                                     .on_hover_cursor(egui::CursorIcon::PointingHand);
                                 let resp = match &id {
                                     Some(i) => {
-                                        let r = resp.interact(Sense::drag());
+                                        let r = resp.interact(Sense::DRAG);
                                         rail.push((
                                             i.to_string(),
                                             1,
@@ -664,7 +664,7 @@ impl Maser {
             let resp = self
                 .avatar(ui, a.avatar.as_ref(), a.user.as_str(), &a.name, 36.0)
                 .on_hover_cursor(egui::CursorIcon::PointingHand)
-                .interact(Sense::drag());
+                .interact(Sense::DRAG);
             rail.push((
                 a.user.to_string(),
                 0,
@@ -1300,6 +1300,13 @@ impl Maser {
             .response;
         self.row_rects
             .push((resp.rect.intersect(ui.clip_rect()), r.id.clone()));
+        resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::ListItem, true, sel, &r.name));
+        if resp.gained_focus() {
+            resp.scroll_to_me(None);
+        }
+        // Where F6 lands in the list: the open room, else the first.
+        stop(ui.ctx(), "rooms", resp.id, sel);
+        let menu_key = resp.has_focus() && menu_key(ui.ctx());
         let (clicked, secondary) =
             preview.map_or((resp.clicked(), resp.secondary_clicked()), |(p, opened)| {
                 (
@@ -1328,8 +1335,17 @@ impl Maser {
         );
         let invite = r.section == Section::Invite;
         // An invitation is answered from its menu; any other room opens.
-        if secondary || (invite && clicked) {
-            self.room_menu = ui.ctx().pointer_latest_pos().map(|p| (r.id.clone(), p));
+        if secondary || menu_key || (invite && clicked) {
+            // (Under the pointer, or under the row when it was the keyboard.)
+            let at = ui
+                .ctx()
+                .pointer_latest_pos()
+                .filter(|p| resp.rect.contains(*p));
+            if at.is_none() {
+                menu_from(ui.ctx(), resp.id);
+            }
+            let at = at.unwrap_or(resp.rect.left_bottom() + Vec2::new(SPACE_10X, 0.0));
+            self.room_menu = Some((r.id.clone(), at));
             ui.ctx().request_discard("menu");
         } else if clicked {
             self.open(r.id.clone());
@@ -1468,6 +1484,7 @@ impl Maser {
                 .filter(|a| r.who.contains(a))
                 .or_else(|| r.who.first().cloned());
             let mut ask = |m: &mut Maser, cmd: RoomCmd| m.send_as(whose.clone(), Cmd::Rooms(cmd));
+            menu_focus(ui);
             if r.section == Section::Invite {
                 if ui.button("Accept invitation").clicked() {
                     ask(self, RoomCmd::Join(id.to_string()));
@@ -1550,6 +1567,7 @@ impl Maser {
         ctx.global_style_mut(|s| s.animation_time = anim);
         if !open {
             self.room_menu = None;
+            menu_closed(ctx);
         }
     }
 }

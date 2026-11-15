@@ -25,16 +25,59 @@ pub(crate) fn track_keys(ctx: &egui::Context) {
     });
 }
 
-/// Compound's focus ring (`outline: 2px solid border-focused; outline-offset: 1px`) around a
-/// control that has the keyboard.
+/// The widget (by its id's value) that drew its own focus ring this frame: `focus_ring` leaves it
+/// alone.
+static RINGED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Compound's focus ring (`outline: 2px solid border-focused; outline-offset: 1px`).
+fn outline(painter: &egui::Painter, rect: Rect, radius: f32) {
+    painter.rect_stroke(
+        rect.expand(1.0),
+        radius + 1.0,
+        Stroke::new(BORDER_WIDTH_2, c(BORDER_FOCUSED)),
+        StrokeKind::Outside,
+    );
+}
+
+/// The ring around a control here that has the keyboard: around its box (not its label too).
 fn ring(ui: &Ui, r: &egui::Response, rect: Rect, radius: f32) {
-    if r.has_focus() && KEYS.load(Relaxed) {
-        ui.painter().rect_stroke(
-            rect.expand(1.0),
-            radius + 1.0,
-            Stroke::new(BORDER_WIDTH_2, c(BORDER_FOCUSED)),
-            StrokeKind::Outside,
-        );
+    if r.has_focus() {
+        RINGED.store(r.id.value(), Relaxed);
+        if KEYS.load(Relaxed) {
+            outline(ui.painter(), rect, radius);
+        }
+    }
+}
+
+/// At the end of a frame: the ring around whatever else has the keyboard (a row, an icon, a
+/// button of egui's), so that where Tab has got to can always be seen. Text fields mark it
+/// themselves.
+pub(crate) fn focus_ring(ctx: &egui::Context) {
+    let ringed = RINGED.swap(0, Relaxed);
+    let Some(id) = ctx.memory(|m| m.focused()) else {
+        return;
+    };
+    // MASER_FOCUS: where the keyboard goes, as it moves (for checking the Tab order).
+    if std::env::var_os("MASER_FOCUS").is_some() {
+        let was = egui::Id::unique("focus was");
+        if ctx.data(|d| d.get_temp::<egui::Id>(was)) != Some(id) {
+            ctx.data_mut(|d| d.insert_temp(was, id));
+            let rect = ctx.read_response(id).map(|r| r.rect);
+            eprintln!("focus: {rect:?}");
+        }
+    }
+    if !KEYS.load(Relaxed) || id.value() == ringed || TextEdit::load_state(ctx, id).is_some() {
+        return;
+    }
+    if let Some(r) = ctx.read_response(id) {
+        // (What can be seen of it: nothing, if it has scrolled out of view.)
+        let rect = r.interact_rect;
+        if rect.width() > 1.0 && rect.height() > 1.0 {
+            let radius = (rect.height() / 2.0).min(RADIUS as f32);
+            let round = (rect.width() - rect.height()).abs() < 1.0;
+            let radius = if round { rect.height() / 2.0 } else { radius };
+            outline(&ctx.layer_painter(r.layer_id), rect, radius);
+        }
     }
 }
 
@@ -605,4 +648,130 @@ pub(crate) fn gallery(ctx: &egui::Context) {
         });
     });
     ctx.data_mut(|d| d.insert_temp(id, state));
+}
+
+/// The menu key (Shift+F10, as on Windows and Linux): what a secondary click does, for whatever
+/// has the keyboard.
+pub(crate) fn menu_key(ctx: &egui::Context) -> bool {
+    ctx.input_mut(|i| i.consume_key(egui::Modifiers::SHIFT, egui::Key::F10))
+}
+
+/// Where F6 lands in a part of the window (`part`): a widget of it drawn this frame. The first
+/// to ask, unless a later one is `better`.
+pub(crate) fn stop(ctx: &egui::Context, part: &'static str, id: egui::Id, better: bool) {
+    let (key, frame) = (egui::Id::unique(("stop", part)), ctx.cumulative_frame_nr());
+    let fresh = ctx
+        .data(|d| d.get_temp::<(u64, egui::Id)>(key))
+        .is_none_or(|(f, _)| f != frame);
+    if fresh || better {
+        ctx.data_mut(|d| d.insert_temp(key, (frame, id)));
+    }
+}
+
+/// The widget `stop` was last given for `part`.
+pub(crate) fn stop_of(ctx: &egui::Context, part: &'static str) -> Option<egui::Id> {
+    let key = egui::Id::unique(("stop", part));
+    ctx.data(|d| d.get_temp::<(u64, egui::Id)>(key))
+        .map(|(_, id)| id)
+}
+
+/// A menu is being opened from the keyboard by `opener`: the keyboard goes to the menu's first
+/// item (`menu_focus`), and back to the opener when the menu is gone (`menu_closed`).
+pub(crate) fn menu_from(ctx: &egui::Context, opener: egui::Id) {
+    ctx.data_mut(|d| d.insert_temp(egui::Id::unique("menu from"), (opener, true)));
+}
+
+/// Called just before a menu's first item is added: it takes the keyboard, if the menu was
+/// opened with it.
+pub(crate) fn menu_focus(ui: &Ui) {
+    let key = egui::Id::unique("menu from");
+    if let Some((opener, true)) = ui.data(|d| d.get_temp::<(egui::Id, bool)>(key)) {
+        ui.data_mut(|d| d.insert_temp(key, (opener, false)));
+        ui.memory_mut(|m| m.request_focus(ui.next_auto_id()));
+    }
+}
+
+/// A menu has closed: the keyboard goes back to what opened it.
+pub(crate) fn menu_closed(ctx: &egui::Context) {
+    let key = egui::Id::unique("menu from");
+    if let Some((opener, _)) = ctx.data(|d| d.get_temp::<(egui::Id, bool)>(key)) {
+        ctx.data_mut(|d| d.remove::<(egui::Id, bool)>(key));
+        ctx.memory_mut(|m| m.request_focus(opener));
+    }
+}
+
+/// The keyboard shortcuts, as the shortcuts dialog lists them (the command key is Ctrl off a
+/// Mac).
+const SHORTCUTS: [(&str, &str); 14] = [
+    ("Cmd+K", "Switch to a room by name"),
+    ("Alt+Up / Down", "The room above or below in the list"),
+    ("Alt+Shift+Up / Down", "The previous or next unread room"),
+    (
+        "Cmd+[ / ]",
+        "Back or forward through the rooms you have viewed",
+    ),
+    (
+        "F6 / Shift+F6",
+        "Move between the composer, the room list and the messages",
+    ),
+    ("Tab / Shift+Tab", "The next or previous control"),
+    (
+        "Arrows",
+        "The control in that direction (the next room, the next message)",
+    ),
+    ("Enter / Space", "Use the control that has the keyboard"),
+    (
+        "Enter on a message",
+        "Its menu: react, reply, edit, copy and the rest",
+    ),
+    (
+        "Shift+F10",
+        "The menu of the room or message that has the keyboard",
+    ),
+    ("Page Up / Down, Home, End", "Scroll the messages"),
+    ("Up in an empty composer", "Edit your last message"),
+    (
+        "Escape",
+        "Close the dialog, menu or panel; cancel a reply or an edit",
+    ),
+    ("Cmd+, and Cmd+/", "Settings, and this list"),
+];
+
+/// Cmd+/ shows the shortcuts (or puts them away).
+pub(crate) fn shortcuts_toggle(ctx: &egui::Context) {
+    let id = egui::Id::unique("shortcuts");
+    let shown = ctx.data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
+    ctx.data_mut(|d| d.insert_temp(id, !shown));
+}
+
+/// The dialog listing the keyboard shortcuts.
+pub(crate) fn shortcuts(ctx: &egui::Context) {
+    let id = egui::Id::unique("shortcuts");
+    if !ctx.data(|d| d.get_temp::<bool>(id)).unwrap_or(false) {
+        return;
+    }
+    let cmd = if cfg!(target_os = "macos") {
+        "⌘"
+    } else {
+        "Ctrl+"
+    };
+    let resp = dialog(id, ctx).show(ctx, |ui| {
+        ui.set_width(WIDE);
+        ui.label(bold("Keyboard shortcuts").size(FONT_SIZE_HEADING_SM));
+        ui.add_space(SPACE_4X);
+        egui::Grid::new("shortcuts")
+            .num_columns(2)
+            .spacing(Vec2::new(SPACE_6X, SPACE_2X))
+            .show(ui, |ui| {
+                for (keys, what) in SHORTCUTS {
+                    ui.label(bold(keys.replace("Cmd+", cmd)));
+                    ui.label(RichText::new(what).color(c(TEXT_SECONDARY)));
+                    ui.end_row();
+                }
+            });
+        buttons(ui, |ui| confirmed(ui.add(action("Close", Act::Secondary))))
+    });
+    if resp.inner || resp.should_close() {
+        ctx.data_mut(|d| d.insert_temp(id, false));
+    }
 }

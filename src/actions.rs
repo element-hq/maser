@@ -125,6 +125,7 @@ impl Maser {
                 }
             });
             ui.separator();
+            menu_focus(ui);
             if ui.button("Reply").clicked() {
                 self.start_reply(&i);
             }
@@ -164,6 +165,9 @@ impl Maser {
         ctx.global_style_mut(|s| s.animation_time = anim);
         if !open {
             self.menu = None;
+        }
+        if !open {
+            menu_closed(ctx);
         }
     }
 

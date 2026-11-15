@@ -75,6 +75,31 @@ impl Maser {
     pub(crate) fn icon_button(&mut self, ui: &mut egui::Ui, name: &'static str) -> egui::Response {
         let tex = self.icon(ui.ctx(), name);
         let (rect, resp) = ui.allocate_exact_size(Vec2::splat(SPACE_8X), Sense::click());
+        // (Its name, for a screen reader: the icon says nothing to it.)
+        let enabled = ui.is_enabled();
+        resp.widget_info(|| {
+            let label = match name {
+                "close" => "Close",
+                "react" => "Emoji",
+                "reply" => "Reply",
+                "edit" => "Edit",
+                "more" => "More",
+                "back" => "Back",
+                "members" => "Members",
+                "video-call" => "Video call",
+                "plus" => "Add",
+                "explore" => "Explore rooms",
+                "settings" => "Settings",
+                "threads" => "Threads",
+                "info" => "Room info",
+                "search" => "Search",
+                "user-add" => "Invite",
+                "download" => "Download",
+                "send" => "Send",
+                other => other,
+            };
+            egui::WidgetInfo::labeled(egui::Role::Button, enabled, label)
+        });
         let v = ui.style().interact(&resp);
         ui.painter().circle_filled(
             rect.center(),
