@@ -367,23 +367,64 @@ pub(crate) fn marks(ui: &egui::Ui, doc: &Doc, out: &egui::text_edit::TextEditOut
     }
 }
 
-/// The model's Markdown, with a blank line after a list that something else follows (without
-/// one, what follows is read back as more of the list's last item).
+/// `line` with the space a format ends on put after its closing mark: Markdown has no emphasis
+/// that ends on a space, and the model writes it so.
+fn tightened(line: &str, mark: &str) -> String {
+    let (mut out, mut rest) = (String::new(), line);
+    while let Some(open) = rest.find(mark) {
+        let after = &rest[open + mark.len()..];
+        out += &rest[..open + mark.len()];
+        // (An opening mark is hard against what it marks: one that is not is just itself.)
+        let close = after
+            .find(mark)
+            .filter(|_| !after.starts_with(char::is_whitespace));
+        let Some(close) = close else {
+            rest = after;
+            continue;
+        };
+        let inner = &after[..close];
+        let kept = inner.trim_end();
+        out = out + kept + mark + &inner[kept.len()..];
+        rest = &after[close + mark.len()..];
+    }
+    out + rest
+}
+
+/// The model's Markdown as Markdown that reads back as the same document (by the model too):
+/// a blank line between a list or code block and what is beside it (without one, what follows
+/// a list is read as more of its last item, and the model will not take a list or code block
+/// straight after a paragraph at all), and no emphasis ending on a space.
+// ponytail: the model does not escape what is literally a mark (2 * 3, snake_case), which
+// reads back as one; escape them here if rich drafts are often toggled.
 fn fixed_markdown(markdown: &str) -> String {
-    let (mut out, mut listed) = (String::new(), false);
+    // (What the line before was: nothing or a blank, of a list, a fence closing, or other.)
+    let (mut out, mut last, mut fenced) = (String::new(), ' ', false);
     for line in markdown.split('\n') {
         let text = line.trim_start();
+        let fence = text.starts_with("```");
+        if fenced {
+            (fenced, last) = (!fence, if fence { 'f' } else { 'c' });
+            out = out + line + "\n";
+            continue;
+        }
         let numbered = text
             .split_once(". ")
             .is_some_and(|(n, _)| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()));
         let item = text.starts_with("* ") || text.starts_with("- ") || numbered;
-        let inside = line.starts_with(' ') && !text.is_empty();
-        if listed && !item && !inside && !text.is_empty() {
+        let listed = item || (last == 'l' && line.starts_with(' ') && !text.is_empty());
+        let now = match () {
+            _ if text.is_empty() => ' ',
+            _ if listed => 'l',
+            _ => 'p',
+        };
+        if last != ' ' && now != ' ' && (fence || last == 'f' || (now == 'l') != (last == 'l')) {
             out.push('\n');
         }
-        listed = item || (listed && inside);
-        out += line;
-        out.push('\n');
+        (fenced, last) = (fence, now);
+        // (Twice: a space put out of one format may be at the end of the one around it.)
+        let marks = ["__", "~~", "*", "__", "~~", "*"];
+        let line = marks.iter().fold(line.to_owned(), |l, m| tightened(&l, m));
+        out = out + line.as_str() + "\n";
     }
     out.pop();
     out
@@ -630,10 +671,15 @@ impl Rich {
     /// A document of this Markdown (or HTML), the cursor at its end.
     fn load(&mut self, source: &str, html: bool) {
         self.model = ComposerModel::new();
-        let _ = match html {
+        let loaded = match html {
             true => self.model.set_content_from_html(&source.into()),
             false => self.model.set_content_from_markdown(&source.into()),
         };
+        // (What the model will not read is not lost: it is the text, as it stands.)
+        if loaded.is_err() {
+            self.model = ComposerModel::new();
+            self.edit(&[], &source.chars().collect::<Vec<_>>(), 0);
+        }
         let end = self.model.state.dom.text_len();
         self.model.select(end.into(), end.into());
         self.moved = true;
@@ -883,6 +929,13 @@ impl Maser {
             match (link.at, link.with_text) {
                 // The plain composer's: Markdown, around what was selected.
                 (Some((from, to)), _) => {
+                    // (An address without a scheme is a web one, as the model takes it.)
+                    let schemed = url.contains("://") || url.starts_with("mailto:");
+                    let url = if schemed {
+                        url
+                    } else {
+                        format!("https://{url}")
+                    };
                     let chars: Vec<char> = self.draft.chars().collect();
                     let s = |c: &[char]| c.iter().collect::<String>();
                     let (to, from) = (to.min(chars.len()), from.min(to).min(chars.len()));
@@ -1091,7 +1144,35 @@ fn drafts_go_between_markdown_and_rich_text() {
         html.ends_with("</ul><p>after</p><blockquote><p>said</p></blockquote>"),
         "{html}"
     );
+    // A list or code block straight after a paragraph, and formats ending on a space.
+    let mut rich = Rich::default();
+    rich.reconcile("so ", Some(3));
+    rich.toggle(&A::Bold);
+    rich.reconcile("so bold ", Some(8));
+    rich.toggle(&A::Italic);
+    rich.reconcile("so bold both ", Some(13));
+    rich.model.enter();
+    (
+        rich.toggle(&A::Bold),
+        rich.toggle(&A::Italic),
+        rich.toggle(&A::UnorderedList),
+    );
+    rich.model.replace_text("item".into());
+    (rich.model.enter(), rich.model.enter());
+    rich.toggle(&A::CodeBlock);
+    rich.model.replace_text("x * y".into());
+    let back = rich.markdown();
+    let mut again = Rich::default();
+    again.load(&back, false);
+    assert_eq!(again.text(), "so bold both\nitem\nx * y", "{back}");
+    let html = again.model.get_content_as_html().to_string();
+    assert!(
+        html.contains("<strong>bold <em>both</em></strong>") && html.contains("<li>item</li>"),
+        "{html}"
+    );
     // What is done to the draft is done to the document.
+    let mut rich = Rich::default();
+    rich.load(markdown, false);
     assert!(!rich.reconcile("some bold text!\none\ntwo\nafter\nsaid", Some(15)));
     assert!(
         rich.model
