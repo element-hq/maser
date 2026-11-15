@@ -995,17 +995,25 @@ pub(crate) fn diff_job(old: &str, new: &str, size: f32) -> LayoutJob {
             },
         };
         append(&mut job, word, &f);
-        append(&mut job, " ", &base);
+        if word != "\n" {
+            append(&mut job, " ", &base);
+        }
     }
     job
 }
 
-/// Longest common subsequence over whitespace-separated words: (0 kept, 1 added, -1 removed).
+/// Longest common subsequence over whitespace-separated words, a line's end being a word too
+/// (so the lines stay lines): (0 kept, 1 added, -1 removed).
 fn diff_words<'a>(old: &'a str, new: &'a str) -> Vec<(i8, &'a str)> {
-    let (x, y): (Vec<&str>, Vec<&str>) = (
-        old.split_whitespace().collect(),
-        new.split_whitespace().collect(),
-    );
+    let words = |s: &'a str| -> Vec<&'a str> {
+        s.split_inclusive('\n')
+            .flat_map(|l| {
+                let end = l.ends_with('\n').then(|| &l[l.len() - 1..]);
+                l.split_whitespace().chain(end)
+            })
+            .collect()
+    };
+    let (x, y) = (words(old), words(new));
     // ponytail: an O(n*m) table, fine for chat messages; past 4M cells show a plain replacement
     // (Myers' diff if anyone edits novels).
     if x.len() * y.len() > 4_000_000 {
@@ -1058,6 +1066,10 @@ fn diff_words_marks_changes() {
     assert_eq!(
         diff_words("drop the end", "drop"),
         [(0, "drop"), (-1, "the"), (-1, "end")]
+    );
+    assert_eq!(
+        diff_words("a\nb", "a\nc"),
+        [(0, "a"), (0, "\n"), (-1, "b"), (1, "c")]
     );
 }
 
