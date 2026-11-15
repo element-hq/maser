@@ -365,8 +365,10 @@ pub(crate) fn marks(ui: &egui::Ui, doc: &Doc, out: &egui::text_edit::TextEditOut
                 c(TEXT_SECONDARY),
             );
         }
-        if block.quote {
-            let bottom = row(n + 1).map_or(galley.size().y, |next| next.top());
+        // (One bar down all the lines of a quote: a bar a line would not quite meet the next.)
+        if block.quote && !(n > 0 && doc.lines[n - 1].quote) {
+            let quoted = doc.lines[n..].iter().take_while(|l| l.quote).count();
+            let bottom = row(n + quoted).map_or(galley.size().y, |next| next.top());
             let bar = Rect::from_min_max(pos2(0.0, at.top()), pos2(2.0, bottom));
             painter.rect_filled(bar.translate(origin), 1.0, c(TEXT_SECONDARY));
         }
