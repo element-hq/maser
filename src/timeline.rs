@@ -1316,7 +1316,7 @@ impl Maser {
                 ),
             );
         }
-        if std::env::var_os("MASER_TRACE").is_some()
+        if crate::env::var_os("MASER_TRACE").is_some()
             && (scrolled || jumped || ui.ctx().current_pass_index() > 0)
         {
             eprintln!(

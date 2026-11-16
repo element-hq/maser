@@ -684,7 +684,7 @@ impl Maser {
                 // is not theirs to read.)
                 None => pasted
                     .as_ref()
-                    .filter(|_| std::env::var_os("MASER_KEYS").is_none())
+                    .filter(|_| crate::env::var_os("MASER_KEYS").is_none())
                     .and_then(|_| {
                         #[cfg(target_arch = "wasm32")]
                         return None::<std::path::PathBuf>;

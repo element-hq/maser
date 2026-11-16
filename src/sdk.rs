@@ -431,7 +431,7 @@ impl Sdk {
                     VerificationState::Verified => Some(true),
                     VerificationState::Unverified => Some(false),
                 };
-                if std::env::var_os("MASER_TRACE").is_some() {
+                if crate::env::var_os("MASER_TRACE").is_some() {
                     eprintln!("verified: t {:.3} {v:?}", t());
                 }
                 // One modal for every account: it stays with an unverified one until that is dealt
@@ -458,7 +458,7 @@ impl Sdk {
                 }
             }
         });
-        if std::env::var_os("MASER_TRACE").is_some() {
+        if crate::env::var_os("MASER_TRACE").is_some() {
             let (c, mut bs) = (client.clone(), client.encryption().backups().state_stream());
             crate::spawn(async move {
                 eprintln!(
@@ -485,7 +485,7 @@ impl Sdk {
             move |ev: ToDeviceKeyVerificationRequestEvent, client: Client| {
                 let (ui, sas) = (ui2.clone(), sas2.clone());
                 async move {
-                    if std::env::var_os("MASER_TRACE").is_some() {
+                    if crate::env::var_os("MASER_TRACE").is_some() {
                         eprintln!(
                             "verify: t {:.3} request from {} {}",
                             t(),
@@ -634,7 +634,7 @@ impl Sdk {
                     let server_ts = u64::from(ev.origin_server_ts().0);
                     let until = c["sender_ts"].as_u64().unwrap_or(server_ts).min(server_ts)
                         + c["lifetime"].as_u64().unwrap_or(30_000).min(120_000);
-                    if std::env::var_os("MASER_TRACE").is_some() {
+                    if crate::env::var_os("MASER_TRACE").is_some() {
                         eprintln!(
                             "ring: t {:.3} from {} for {} ms",
                             t(),
@@ -2040,7 +2040,7 @@ pub(crate) async fn oidc_login(client: &Client) -> anyhow_lite::Result<()> {
         .await
         .map_err(|e| e.to_string())?;
     eprintln!("maser: opening {}", data.url);
-    match std::env::var("BROWSER") {
+    match crate::env::var("BROWSER") {
         // BROWSER=true for tests
         Ok(browser) => {
             let _ = std::process::Command::new(browser)
@@ -2130,7 +2130,7 @@ pub(crate) async fn verify_flow(
 ) {
     *slot.lock().unwrap() = (Some(req.clone()), None);
     let set = |v: Verify| {
-        if std::env::var_os("MASER_TRACE").is_some() {
+        if crate::env::var_os("MASER_TRACE").is_some() {
             eprintln!(
                 "verify: t {:.3} {}",
                 t(),
@@ -2149,7 +2149,7 @@ pub(crate) async fn verify_flow(
     let mut states = req.changes();
     let mut st = req.state();
     let mut started = false;
-    let trace = std::env::var_os("MASER_TRACE").is_some();
+    let trace = crate::env::var_os("MASER_TRACE").is_some();
     loop {
         if trace {
             eprintln!(
