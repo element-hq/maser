@@ -1258,7 +1258,13 @@ impl Maser {
                             pos2(side.right() - cam - badge.x, side.bottom() - badge.y),
                             badge,
                         );
-                        if r.notifs > 0 {
+                        // (Something unsent matters more than what is unread.)
+                        if r.unsent {
+                            crate::timeline::bang(
+                                ui.painter(),
+                                pos2(b.right() - 9.0, b.center().y),
+                            );
+                        } else if r.notifs > 0 {
                             ui.painter().rect_filled(b, 9.0, c(ACCENT));
                             ui.painter().galley(
                                 b.center() - count.size() / 2.0,
