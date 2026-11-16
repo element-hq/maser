@@ -61,6 +61,7 @@ matrix-rtc-matrix-sdk = { path = "../matrix-rust-rtc/crates/matrix-rtc-matrix-sd
 matrix-rtc-transport = { path = "../matrix-rust-rtc/crates/matrix-rtc-transport" }
 matrix-rtc-call-sdk = { path = "../matrix-rust-rtc/crates/matrix-rtc-call-sdk", default-features = false }
 csfu-proto = { path = "../csfu/crates/csfu-proto" }
+csfu-client = { path = "../csfu/crates/csfu-client", default-features = false }
 
 # Everything but the web build: the SQLite stores, TLS, calls, audio, camera, files.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
