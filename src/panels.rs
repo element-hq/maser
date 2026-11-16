@@ -444,10 +444,15 @@ impl Maser {
                             }
                             ui.vertical(|ui| {
                                 ui.set_width(tw);
-                                ui.add(
-                                    egui::Image::from_texture((tex.0.id(), Vec2::new(tw, th)))
-                                        .corner_radius(6.0),
-                                );
+                                let _at = ui
+                                    .add(
+                                        egui::Image::from_texture((tex.0.id(), Vec2::new(tw, th)))
+                                            .corner_radius(6.0),
+                                    )
+                                    .rect;
+                                // (In a browser the picture is a <video> laid over this.)
+                                #[cfg(target_arch = "wasm32")]
+                                rtc::place_tile(id, _at, ui.ctx().zoom_factor());
                                 ui.add(
                                     Label::new(
                                         RichText::new(if id == "you" {

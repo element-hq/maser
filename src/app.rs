@@ -828,6 +828,8 @@ impl eframe::App for Maser {
         if let Some(p) = self.video.as_ref().and_then(|v| v.player.as_ref()) {
             p.hide(); // until the timeline lays it out again, this frame
         }
+        #[cfg(target_arch = "wasm32")]
+        rtc::hide_tiles(); // likewise a call's
         // A test run's window sits off the right of the screen but for a strip, out of the way of
         // whoever is at the machine (wholly off, macOS would stop painting it and stall the
         // steps). How far down varies by process, so two of them do not cover each other.
