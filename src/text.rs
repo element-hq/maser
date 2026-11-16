@@ -550,6 +550,15 @@ impl Text {
         self
     }
 
+    /// Each row centred in the width it is shown in.
+    pub(crate) fn centred(mut self) -> Text {
+        self.job.halign = Align::Center;
+        for b in &mut self.then {
+            b.job.halign = Align::Center;
+        }
+        self
+    }
+
     /// As one line of one size, for a preview: blocks run together, headings no bigger than the
     /// rest.
     pub(crate) fn inline(mut self, size: f32) -> Text {
@@ -726,7 +735,8 @@ impl Text {
         sense: Sense,
     ) -> (egui::Response, bool) {
         let then = std::mem::take(&mut self.then);
-        if truncate || (then.is_empty() && self.indent == 0.0 && self.gap == 0.0) {
+        let centred = self.job.halign == Align::Center;
+        if truncate || (then.is_empty() && self.indent == 0.0 && self.gap == 0.0 && !centred) {
             return self.block(ui, truncate, sense);
         }
         let left = ui.cursor().left();
@@ -796,6 +806,11 @@ impl Text {
         );
         // (Clicks are taken only where there is a link to click: text without one leaves them to
         // what is under it.)
+        // Centred: each row about the middle of the width there is (`show` has put this in a row).
+        let centred = galley.job.halign == Align::Center;
+        if centred {
+            ui.add_space(((ui.available_width() - galley.size().x) / 2.0).max(0.0));
+        }
         let mut resp = ui.add(
             Label::new(galley.clone())
                 .selectable(!truncate || !self.links.is_empty())
@@ -805,6 +820,12 @@ impl Text {
                     sense | Sense::CLICK
                 }),
         );
+        // Where the galley's origin is (the label paints a centred one from its middle).
+        let origin = if centred {
+            resp.rect.center_top()
+        } else {
+            resp.rect.min
+        };
         if let Some(x) = across {
             let block = Rect::from_x_y_ranges(x, resp.rect.y_range());
             ui.painter().set(
@@ -836,7 +857,7 @@ impl Text {
             .iter()
             .filter(|(r, ..)| galley.text()[..r.start].chars().count() < shown)
         {
-            let a = at(r.start).translate(resp.rect.min.to_vec2());
+            let a = at(r.start).translate(origin.to_vec2());
             let (key, rect) = (
                 format!("e:{uri}"),
                 Rect::from_center_size(pos2(a.left() - h / 2.0, a.center().y), Vec2::splat(*h)),
@@ -875,7 +896,7 @@ impl Text {
                 .iter()
                 .filter(|(r, _)| galley.text()[..r.start].chars().count() < shown)
                 .filter_map(|(r, p)| {
-                    let off = resp.rect.min.to_vec2();
+                    let off = origin.to_vec2();
                     let (a, b) = (at(r.start).translate(off), at(r.end).translate(off));
                     let tex = KNOWN.with_borrow_mut(|k| {
                         p.avatar.as_ref().and_then(|u| {
@@ -905,7 +926,7 @@ impl Text {
             .hover_pos()
             .filter(|_| !self.links.is_empty())
             .and_then(|pos| {
-                let ch = galley.cursor_from_pos(pos - resp.rect.min).index;
+                let ch = galley.cursor_from_pos(pos - origin).index;
                 let byte = galley
                     .text()
                     .char_indices()
@@ -945,7 +966,7 @@ impl Text {
                         n += 1;
                     }
                     if let Some((a, b, y)) = span {
-                        let at = resp.rect.min + row.pos.to_vec2();
+                        let at = origin + row.pos.to_vec2();
                         ui.painter().hline(
                             (at.x + a)..=(at.x + b),
                             at.y + y + SPACE_0_5X,

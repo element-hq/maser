@@ -807,6 +807,7 @@ impl Maser {
                                             c(TEXT_SECONDARY),
                                         ),
                                     }
+                                    .centred()
                                     .show(
                                         ui,
                                         false,
