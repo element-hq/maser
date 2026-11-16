@@ -1,0 +1,9 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>maser</title>
+<p>Logged in to maser, you can close this tab.</p>
+<script>
+  // The login provider sent this tab here: tell the tab that began the login (sdk.rs, oidc_login) where.
+  new BroadcastChannel('maser-oidc').postMessage(location.href)
+  close()
+</script>

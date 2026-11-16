@@ -3,17 +3,14 @@
 use super::*;
 
 impl Maser {
-    pub(crate) fn fresh(
-        tx: UnboundedSender<Cmd>,
-        rx: std::sync::mpsc::Receiver<Box<dyn FnOnce(&mut Maser) + Send>>,
-    ) -> Maser {
+    pub(crate) fn fresh(tx: UnboundedSender<Cmd>, rx: std::sync::mpsc::Receiver<UiFn>) -> Maser {
         Maser {
             tx,
             rx,
             logged_in: false,
-            restoring: data_dir().join("session.json").exists(),
-            restore_room: std::fs::read_to_string(data_dir().join("last_room"))
-                .ok()
+            restoring: files::exists(&data_dir().join("session.json")),
+            restore_room: files::read(&data_dir().join("last_room"))
+                .and_then(|b| String::from_utf8(b).ok())
                 .and_then(|s| s.trim().parse().ok()),
             held: None,
             layout: Persisted::default(),
@@ -645,13 +642,13 @@ impl Maser {
                 );
             }
             self.seen = self.layout.clone();
-            self.layout_dirty = Some(std::time::Instant::now());
+            self.layout_dirty = Some(crate::Instant::now());
         }
         if let Some(t) = self.layout_dirty {
             if t.elapsed().as_millis() > 500 {
                 self.layout_dirty = None;
                 if let Ok(json) = serde_json::to_vec(&self.layout) {
-                    let _ = std::fs::write(data_dir().join("layout"), json);
+                    files::write(&data_dir().join("layout"), &json);
                 }
             } else {
                 ctx.request_repaint_after(Duration::from_millis(550));
@@ -722,7 +719,7 @@ impl Maser {
         if self.rooms.iter().any(|r| r.id == id && r.marked) {
             self.send(Cmd::Rooms(RoomCmd::Unread(id.clone(), false)));
         }
-        let _ = std::fs::write(data_dir().join("last_room"), id.as_str());
+        files::write(&data_dir().join("last_room"), id.as_str().as_bytes());
         // (Opened again while open: held as it was.)
         if self.selected.as_ref() != Some(&id) {
             self.held = self
@@ -781,11 +778,11 @@ impl Maser {
         // shows in one frame instead of filling in over several. Not for long: a room that
         // takes longer (its first visit, a slow store) fills in as it comes after all.
         self.opened = false;
-        let until = std::time::Instant::now() + Duration::from_millis(250);
+        let until = crate::Instant::now() + Duration::from_millis(250);
         while !self.opened
             && let Ok(f) = self
                 .rx
-                .recv_timeout(until.saturating_duration_since(std::time::Instant::now()))
+                .recv_timeout(until.saturating_duration_since(crate::Instant::now()))
         {
             f(self);
         }
@@ -1912,7 +1909,7 @@ impl eframe::App for Maser {
                     path.clone()
                 };
                 self.shot = if n < series {
-                    Some((path.clone(), std::time::Instant::now(), 0.1))
+                    Some((path.clone(), crate::Instant::now(), 0.1))
                 } else {
                     None
                 };

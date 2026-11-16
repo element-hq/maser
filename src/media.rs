@@ -225,7 +225,7 @@ pub(crate) fn video_thumbnail(
         .stderr(std::process::Stdio::null())
         .spawn()
         .ok()?;
-    let began = std::time::Instant::now();
+    let began = crate::Instant::now();
     while ql.try_wait().ok()?.is_none() {
         if began.elapsed() > Duration::from_secs(5) {
             let _ = ql.kill();

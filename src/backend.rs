@@ -43,12 +43,7 @@ fn text_content(body: &str) -> RoomMessageEventContent {
 /// Where accounts keep their session and stores: the first in `~/.maser` itself (as when there
 /// was only ever one), the others in `~/.maser/accounts/<n>`.
 fn slots() -> Vec<std::path::PathBuf> {
-    let mut more: Vec<_> = std::fs::read_dir(data_dir().join("accounts"))
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|e| e.path())
-        .collect();
+    let mut more = files::subdirs(&data_dir().join("accounts"));
     more.sort();
     std::iter::once(data_dir()).chain(more).collect()
 }
@@ -56,8 +51,16 @@ fn slots() -> Vec<std::path::PathBuf> {
 /// A slot no account is saved in, for a new login.
 fn free_slot(accounts: &[Sdk]) -> std::path::PathBuf {
     let free = |d: &std::path::PathBuf| {
-        !d.join("session.json").exists() && !accounts.iter().any(|s| &s.dir == d)
+        !files::exists(&d.join("session.json")) && !accounts.iter().any(|s| &s.dir == d)
     };
+    // (In a browser a signed-out account's stores stay behind under its slot's name, and are no
+    // use to the next login, a new device: each login takes a slot that never was.)
+    if cfg!(target_arch = "wasm32") {
+        let now = crate::SystemTime::now().duration_since(crate::UNIX_EPOCH);
+        return data_dir()
+            .join("accounts")
+            .join(now.map_or(0, |d| d.as_millis()).to_string());
+    }
     if free(&data_dir()) {
         return data_dir();
     }
@@ -69,12 +72,7 @@ fn free_slot(accounts: &[Sdk]) -> std::path::PathBuf {
 
 /// Forget an account's session and stores (the layout and other accounts' directories stay).
 fn wipe(dir: &std::path::Path) {
-    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
-        if e.path().is_file() && e.file_name() != "layout" {
-            let _ = std::fs::remove_file(e.path());
-        }
-    }
-    let _ = std::fs::remove_dir(dir); // only once empty: not `~/.maser` itself
+    files::clear(dir, "layout"); // (and `dir` once empty: not `~/.maser` itself)
 }
 
 fn is(s: &Sdk, user: &OwnedUserId) -> bool {
@@ -111,7 +109,7 @@ fn announce(accounts: &[Sdk], ui: &UiSender) {
     });
     for s in accounts {
         let (client, ui, tx) = (s.client.clone(), ui.clone(), s.avatar_tx.clone());
-        tokio::spawn(async move {
+        crate::spawn(async move {
             let (Some(user), Ok(p)) = (
                 client.user_id().map(|u| u.to_owned()),
                 client.account().fetch_user_profile().await,
@@ -214,10 +212,10 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
     let mut failed = None;
     let restoring: Vec<_> = slots()
         .into_iter()
-        .filter_map(|dir| Some((std::fs::read(dir.join("session.json")).ok()?, dir)))
+        .filter_map(|dir| Some((files::read(&dir.join("session.json"))?, dir)))
         .map(|(bytes, dir)| {
             let (avatar_tx, ui) = (avatar_tx.clone(), ui.clone());
-            tokio::spawn(async move {
+            crate::spawn(async move {
                 // (How long each part of it takes goes to the log: launch is felt.)
                 let (t0, mut t1, mut t2) = (t(), 0.0, 0.0);
                 let restored: anyhow_lite::Result<Sdk> = async {
@@ -278,11 +276,11 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
 
     update::watch(ui.clone());
     // The timeline is live (Timeline::subscribe diffs); the room list is a 1 s poll + diff.
-    let mut tick = tokio::time::interval(Duration::from_secs(1));
+    let mut tick = crate::interval(Duration::from_secs(1));
     let (mut ticks, mut last_spaces) = (0u32, Vec::<Space>::new());
     let mut last_sections = Vec::<(String, String)>::new();
     // When a message was last sent, until its echo (the next timeline diffs) is in.
-    let mut sent: Option<std::time::Instant> = None;
+    let mut sent: Option<crate::Instant> = None;
     const SLOW: Duration = Duration::from_millis(250);
     loop {
         // The next diffs of the open room's timeline or (true) of the open thread's.
@@ -317,7 +315,7 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
         // message's own echo among it), so say what was. (A command is named by where it comes
         // in `Cmd`.)
         let (began, what) = (
-            std::time::Instant::now(),
+            crate::Instant::now(),
             match &wake {
                 Wake::Image(_) => "image".to_owned(),
                 Wake::Diffs(..) => "diffs".to_owned(),
@@ -424,7 +422,7 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                         if let Some(s) = accounts.get_mut(cur)
                             && let Some(tl) = s.timeline(&id).await
                         {
-                            tokio::spawn(async move {
+                            crate::spawn(async move {
                                 use ruma::api::client::receipt::create_receipt::v3::ReceiptType;
                                 let _ = tl.mark_as_read(ReceiptType::Read).await;
                                 // The read marker too: it is where the "new since you were here"
@@ -466,7 +464,7 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                             && let Some(r) = s.client.get_room(&room)
                         {
                             let (ui, tx) = (ui.clone(), s.avatar_tx.clone());
-                            tokio::spawn(async move {
+                            crate::spawn(async move {
                                 let files = crate::sdk::list_files(r, ui.clone(), tx).await;
                                 ui.send(move |m| {
                                     if m.selected.as_ref() == Some(&room) {
@@ -493,7 +491,7 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                             };
                             s.thread_list = Some((room.clone(), list.clone()));
                             let ui = ui.clone();
-                            tokio::spawn(async move {
+                            crate::spawn(async move {
                                 if (more || list.items().is_empty())
                                     && let Err(e) = list.paginate().await
                                 {
@@ -537,7 +535,7 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                         // loop: a server that hangs must not hold up the
                         // login, or its Cancel, behind it.)
                         let ui = ui.clone();
-                        tokio::spawn(async move {
+                        crate::spawn(async move {
                             let oidc = match Client::builder()
                                 .server_name_or_homeserver_url(&hs)
                                 .build()
@@ -612,6 +610,18 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                                 }
                                 None => false,
                             };
+                            #[cfg(target_arch = "wasm32")]
+                            {
+                                let _ = (encrypted, sfu, &devices);
+                                ui.send(|m| {
+                                    m.call = Some(rtc::CallState {
+                                        status: tr("No calls in the web build yet").into(),
+                                        ended: true,
+                                        ..Default::default()
+                                    })
+                                });
+                            }
+                            #[cfg(not(target_arch = "wasm32"))]
                             if !encrypted {
                                 ui.send(|m| {
                                     m.call = Some(rtc::CallState {
@@ -700,7 +710,7 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                         if let Some(r) = accounts.iter().find_map(|s| s.client.get_room(&room))
                             && let Ok(event) = ruma::OwnedEventId::try_from(event)
                         {
-                            tokio::spawn(async move {
+                            crate::spawn(async move {
                                 let _ = r
                                     .send(ruma::events::rtc::decline::RtcDeclineEventContent::new(
                                         event,
@@ -721,7 +731,7 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                     Cmd::Manage(u) => {
                         if let Some(s) = accounts.iter().find(|s| is(s, &u)) {
                             let oauth = s.client.oauth();
-                            tokio::spawn(async move {
+                            crate::spawn(async move {
                                 match oauth
                                     .server_metadata()
                                     .await
@@ -779,7 +789,7 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                             // taken up) while it is open show on the next open.
                             // (Off to the side: the room does not wait for its emoji to show.)
                             let (client, id2, ui2) = (s.client.clone(), id.clone(), ui.clone());
-                            tokio::spawn(async move {
+                            crate::spawn(async move {
                                 let packs = emotes(&client, &id2).await;
                                 // (And the emoji it has used lately: read here too, so what
                                 // Element used since shows.)
@@ -810,7 +820,7 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                             if let Some(room) = s.client.get_room(&id) {
                                 let (guard, mut typing) = room.subscribe_to_typing_notifications();
                                 let (ui2, id2, room2) = (ui.clone(), id.clone(), room.clone());
-                                s.typing = Some(tokio::spawn(async move {
+                                s.typing = Some(crate::spawn(async move {
                                     let _guard = guard;
                                     loop {
                                         let users = match typing.recv().await {
@@ -880,7 +890,7 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                                 // under the list showing: someone who joined in a gap the sync
                                 // skipped is no longer "invited".)
                                 let (tl, ui, id) = (tl.clone(), ui.clone(), id.clone());
-                                tokio::spawn(async move {
+                                crate::spawn(async move {
                                     tl.fetch_members().await;
                                     ui.send(move |m| {
                                         if m.selected.as_ref() == Some(&id) {
@@ -945,7 +955,7 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                     }
                     Cmd::Update(u) => {
                         let ui = ui.clone();
-                        tokio::spawn(async move {
+                        crate::spawn(async move {
                             if let Err(e) = update::apply(u, ui.clone()).await {
                                 ui.send(move |m| {
                                     if let Some(u) = &mut m.update {
@@ -971,7 +981,7 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                             && let Ok(ev) = ruma::OwnedEventId::try_from(event.as_str())
                         {
                             let ui = ui.clone();
-                            tokio::spawn(async move {
+                            crate::spawn(async move {
                                 let revisions = tl.edit_revisions(&ev).await.unwrap_or_default();
                                 let versions: Vec<(u64, String)> = revisions
                                     .into_iter()
@@ -1013,7 +1023,7 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                             && let Ok(ev) = ruma::OwnedEventId::try_from(event.as_str())
                         {
                             let ui = ui.clone();
-                            tokio::spawn(async move {
+                            crate::spawn(async move {
                                 let Ok(e) = r.event(&ev, None).await else {
                                     return;
                                 };
@@ -1038,13 +1048,14 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                     Cmd::Search(q, open, all, seq) => {
                         if let Some(s) = accounts.get(cur) {
                             let (ui, client) = (ui.clone(), s.client.clone());
-                            tokio::spawn(async move {
+                            crate::spawn(async move {
                                 // The index is fed as events arrive; what the open room's cache
                                 // already held is fed to it here
                                 // (once is enough: it skips what it has).
                                 // ponytail: other rooms' history from before the index existed is
                                 // found once they have been opened and searched; walk every room's
                                 // cache at start if that is not enough.
+                                #[cfg(not(target_arch = "wasm32"))]
                                 if let Some(r) = client.get_room(&open)
                                     && let Ok((cache, _drop)) = r.event_cache().await
                                     && let Ok(events) = cache.events().await
@@ -1066,23 +1077,35 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                                 let room = (!all).then_some(open);
                                 // The best page of results (the index pages on from there; one is
                                 // plenty to choose from).
-                                let found: Vec<(OwnedRoomId, TimelineEvent)> =
-                                    match room.as_ref().map(|r| client.get_room(r)) {
-                                        Some(Some(r)) => Box::pin(r.search_messages_events(q))
-                                            .next()
-                                            .await
-                                            .and_then(|p| p.ok())
-                                            .unwrap_or_default()
-                                            .into_iter()
-                                            .map(|e| (r.room_id().to_owned(), e))
-                                            .collect(),
-                                        Some(None) => vec![],
-                                        None => Box::pin(client.search_messages(q).build_events())
-                                            .next()
-                                            .await
-                                            .and_then(|p| p.ok())
-                                            .unwrap_or_default(),
-                                    };
+                                // (The web build has no index: nothing is found.)
+                                #[cfg(target_arch = "wasm32")]
+                                let found: Vec<(
+                                    OwnedRoomId,
+                                    TimelineEvent,
+                                )> = {
+                                    let _ = (&q, room);
+                                    vec![]
+                                };
+                                #[cfg(not(target_arch = "wasm32"))]
+                                let found: Vec<(
+                                    OwnedRoomId,
+                                    TimelineEvent,
+                                )> = match room.as_ref().map(|r| client.get_room(r)) {
+                                    Some(Some(r)) => Box::pin(r.search_messages_events(q))
+                                        .next()
+                                        .await
+                                        .and_then(|p| p.ok())
+                                        .unwrap_or_default()
+                                        .into_iter()
+                                        .map(|e| (r.room_id().to_owned(), e))
+                                        .collect(),
+                                    Some(None) => vec![],
+                                    None => Box::pin(client.search_messages(q).build_events())
+                                        .next()
+                                        .await
+                                        .and_then(|p| p.ok())
+                                        .unwrap_or_default(),
+                                };
                                 // Each with the message before and the one after it, where the
                                 // room's cache holds them.
                                 // ponytail: neighbours come from what is cached, so a hit deep in
@@ -1195,7 +1218,7 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                             && let Ok(ev) = ruma::OwnedEventId::try_from(event.as_str())
                         {
                             let (ui, tl) = (ui.clone(), s.timeline(&room).await);
-                            tokio::spawn(async move {
+                            crate::spawn(async move {
                                 let pretty = |raw: &str| {
                                     serde_json::from_str::<serde_json::Value>(raw)
                                         .ok()
@@ -1267,7 +1290,7 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                     Cmd::Save(source, path) => {
                         if let Some(s) = accounts.get(cur) {
                             let (media, ui) = (s.client.media(), ui.clone());
-                            tokio::spawn(async move {
+                            crate::spawn(async move {
                                 match download(
                                     &media,
                                     &ui,
@@ -1302,7 +1325,7 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                             }
                             // Images: a JPEG thumbnail (<= 800 px) and a blurhash of it, both from
                             // a blocking decode.
-                            if let Some((info, thumb)) = tokio::task::spawn_blocking({
+                            if let Some((info, thumb)) = crate::spawn_blocking({
                                 let path = path.clone();
                                 move || thumbnail(&path)
                             })
@@ -1314,7 +1337,7 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                                     Some(matrix_sdk::attachment::AttachmentInfo::Image(info));
                                 cfg.thumbnail = Some(thumb);
                             } else if mime.type_() == mime::VIDEO
-                                && let Some((info, thumb)) = tokio::task::spawn_blocking({
+                                && let Some((info, thumb)) = crate::spawn_blocking({
                                     let path = path.clone();
                                     move || video_thumbnail(&path)
                                 })
@@ -1338,7 +1361,7 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                             // Off the loop: reading and storing the file can take a while for a big
                             // photo.
                             let tl = tl.clone();
-                            tokio::spawn(async move {
+                            crate::spawn(async move {
                                 let _ = tl.send_attachment(path, mime, cfg).use_send_queue().await;
                             });
                         }
@@ -1350,8 +1373,8 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                             use matrix_sdk::attachment::{AttachmentInfo, BaseAudioInfo};
                             use matrix_sdk_ui::timeline::{AttachmentConfig, AttachmentSource};
                             let tl = tl.clone();
-                            tokio::spawn(async move {
-                                let made = tokio::task::spawn_blocking(move || {
+                            crate::spawn(async move {
+                                let made = crate::spawn_blocking(move || {
                                     let wave = voice::waveform(&pcm, voice::BARS);
                                     voice::encode(&pcm).map(|ogg| (ogg, wave, pcm.len()))
                                 })
@@ -1378,12 +1401,12 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                     Cmd::FetchVoice(key, source) => {
                         if let Some(s) = accounts.get(cur) {
                             let (media, ui) = (s.client.media(), ui.clone());
-                            tokio::spawn(async move {
+                            crate::spawn(async move {
                                 let file =
                                     download(&media, &ui, &key, source, MediaFormat::File).await;
                                 let pcm = match file {
                                     Ok(bytes) => {
-                                        tokio::task::spawn_blocking(move || voice::decode(&bytes))
+                                        crate::spawn_blocking(move || voice::decode(&bytes))
                                             .await
                                             .unwrap_or_else(|e| Err(e.to_string()))
                                     }
@@ -1417,7 +1440,7 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                                 (s.client.get_room(&id), s.client.user_id())
                         {
                             let (ui, user) = (ui.clone(), user.to_owned());
-                            tokio::spawn(async move {
+                            crate::spawn(async move {
                                 match room.start_live_location_share(ms, None).await {
                                     Ok(r) => ui.send(move |m| {
                                         let event = Some((r.event_id.to_string(), ms));
@@ -1435,7 +1458,7 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                             .and_then(|s| s.client.get_room(&id))
                         {
                             let ui = ui.clone();
-                            tokio::spawn(async move {
+                            crate::spawn(async move {
                                 let geo = format!("geo:{lat:.6},{lon:.6}");
                                 match room.send_location_beacon(geo).await {
                                     Ok(_) => {}
@@ -1471,7 +1494,7 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                             // Off the loop: a slow page must not hold up diffs and sends (no local
                             // echoes).
                             let ui = ui.clone();
-                            tokio::spawn(async move {
+                            crate::spawn(async move {
                                 // An error is not "reached the start": leave at_start false so a
                                 // scroll retries.
                                 let res = tl.paginate_backwards(40).await;
@@ -1633,7 +1656,7 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                             show(&ui, id.clone(), list, pending);
                             if let Some(r) = room.filter(|r| !r.are_members_synced()) {
                                 let ui = ui.clone();
-                                tokio::spawn(async move {
+                                crate::spawn(async move {
                                     if let Err(e) = r.sync_members().await {
                                         eprintln!("maser: members: {e}");
                                         return;
@@ -1703,7 +1726,7 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                     }
                     Cmd::Typing(room, on) => {
                         if let Some(r) = accounts.get(cur).and_then(|s| s.client.get_room(&room)) {
-                            tokio::spawn(async move {
+                            crate::spawn(async move {
                                 let _ = r.typing_notice(on).await;
                             });
                         }
@@ -1757,7 +1780,7 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                             && let Some(r) = s.client.get_room(&room)
                         {
                             let (e, ui) = (s.client.encryption(), ui.clone());
-                            tokio::spawn(async move {
+                            crate::spawn(async move {
                                 if !r
                                     .latest_encryption_state()
                                     .await
@@ -1810,7 +1833,7 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                             && let Some(me) = s.client.user_id().map(|u| u.to_owned())
                         {
                             let ui = ui.clone();
-                            tokio::spawn(async move {
+                            crate::spawn(async move {
                                 use ruma::events::room::power_levels::UserPowerLevel;
                                 let Ok(p) = r.power_levels().await else {
                                     return;
@@ -1843,7 +1866,7 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                     Cmd::Recent(list) => {
                         if let Some(s) = accounts.get(cur) {
                             let account = s.client.account();
-                            tokio::spawn(async move {
+                            crate::spawn(async move {
                                 let Ok(raw) = serde_json::value::to_raw_value(
                                     &serde_json::json!({ "recent_emoji": list }),
                                 ) else {
@@ -1886,7 +1909,7 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                     Cmd::PlayVideo(key, source, name) => {
                         if let Some(s) = accounts.get(cur) {
                             let (media, ui) = (s.client.media(), ui.clone());
-                            tokio::spawn(async move {
+                            crate::spawn(async move {
                                 // One file per video (keyed, so same-named ones do not collide),
                                 // kept for replays.
                                 let name: String = format!(
@@ -1918,7 +1941,7 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                     Cmd::OpenExternal(source, name) => {
                         if let Some(s) = accounts.get(cur) {
                             let (media, ui) = (s.client.media(), ui.clone());
-                            tokio::spawn(async move {
+                            crate::spawn(async move {
                                 let Ok(bytes) = download(
                                     &media,
                                     &ui,
@@ -1943,7 +1966,7 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                     Cmd::Recover(key) => {
                         if let Some(s) = accounts.get(cur) {
                             let (enc, ui) = (s.client.encryption(), ui.clone());
-                            tokio::spawn(async move {
+                            crate::spawn(async move {
                                 let v = match enc.recovery().recover(&key).await {
                                     Ok(()) => Verify::Done,
                                     Err(e) => Verify::Failed(tf!("Recovery failed: {e}", e)),
@@ -1955,7 +1978,7 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                     Cmd::Verify => {
                         if let Some(s) = accounts.get(cur) {
                             let (client, ui, slot) = (s.client.clone(), ui.clone(), s.sas.clone());
-                            tokio::spawn(async move {
+                            crate::spawn(async move {
                                 let r: anyhow_lite::Result<VerificationRequest> = async {
                                     let me = client.user_id().ok_or("not logged in")?;
                                     let id = client
@@ -1989,7 +2012,7 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                     Cmd::VerifyUser(user) => {
                         if let Some(s) = accounts.get(cur) {
                             let (client, ui, slot) = (s.client.clone(), ui.clone(), s.sas.clone());
-                            tokio::spawn(async move {
+                            crate::spawn(async move {
                                 let r: anyhow_lite::Result<VerificationRequest> = async {
                                     let e = client.encryption();
                                     let id = e.request_user_identity(&user).await;
@@ -2011,7 +2034,7 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                             && let Some(req) = s.sas.lock().unwrap().0.clone()
                         {
                             let (client, ui, slot) = (s.client.clone(), ui.clone(), s.sas.clone());
-                            tokio::spawn(async move {
+                            crate::spawn(async move {
                                 match req.accept().await {
                                     Ok(()) => verify_flow(client.clone(), req, ui, slot).await,
                                     Err(e) => {
@@ -2025,7 +2048,7 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                         if let Some(s) = accounts.get(cur)
                             && let Some(sas) = s.sas.lock().unwrap().1.clone()
                         {
-                            tokio::spawn(async move {
+                            crate::spawn(async move {
                                 let r = if ok {
                                     sas.confirm().await
                                 } else {
@@ -2044,7 +2067,7 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                     Cmd::VerifyCancel => {
                         if let Some(s) = accounts.get(cur) {
                             let (req, sas) = std::mem::take(&mut *s.sas.lock().unwrap());
-                            tokio::spawn(async move {
+                            crate::spawn(async move {
                                 if let Some(sas) = sas {
                                     let _ = sas.cancel().await;
                                 } else if let Some(req) = req {
@@ -2103,7 +2126,7 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                                 });
                                 continue;
                             }
-                            let _ = std::fs::remove_dir_all(data_dir());
+                            files::remove_all(&data_dir());
                             ui.send(move |m| {
                                 let (tx, rx) = (
                                     m.tx.clone(),
@@ -2132,11 +2155,11 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                         .enumerate()
                         .filter(|(_, s)| !off.iter().any(|u| is(s, u)))
                     {
-                        let t0 = std::time::Instant::now();
+                        let t0 = crate::Instant::now();
                         s.name_senders().await;
-                        let t1 = std::time::Instant::now();
+                        let t1 = crate::Instant::now();
                         let mut list = s.rooms();
-                        let t2 = std::time::Instant::now();
+                        let t2 = crate::Instant::now();
                         s.threads(&mut list).await;
                         for (n, d) in [t1 - t0, t2 - t1, t2.elapsed()].into_iter().enumerate() {
                             parts[n] += d;

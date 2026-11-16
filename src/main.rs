@@ -24,6 +24,7 @@ mod composer;
 mod controls;
 mod cpd;
 mod emoji;
+mod files;
 mod geo;
 mod i18n;
 mod live;
@@ -33,13 +34,16 @@ mod modals;
 mod panels;
 mod roomlist;
 mod rooms;
+#[cfg_attr(target_arch = "wasm32", path = "web/rtc.rs")]
 mod rtc;
 mod rte;
 mod sdk;
 mod text;
 mod timeline;
+#[cfg_attr(target_arch = "wasm32", path = "web/update.rs")]
 mod update;
 mod video;
+#[cfg_attr(target_arch = "wasm32", path = "web/voice.rs")]
 mod voice;
 
 use {
@@ -48,6 +52,44 @@ use {
 };
 
 use futures_util::{Stream, StreamExt};
+// Tasks, timers and clocks that are tokio's and std's natively, and in a browser (one thread, no
+// tokio runtime, no std clock) the page's event loop and `performance.now()`.
+pub(crate) use matrix_sdk_common::{
+    executor::{JoinHandle, spawn},
+    sleep::sleep,
+};
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use tokio::task::spawn_blocking;
+/// tokio's `interval`; in a browser (which has no tokio timer) as much of it as is used here.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use tokio::time::interval;
+pub(crate) use web_time::{Instant, SystemTime, UNIX_EPOCH};
+#[cfg(target_arch = "wasm32")]
+pub(crate) struct Interval(Duration, Pin<Box<dyn Future<Output = ()>>>);
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn interval(every: Duration) -> Interval {
+    Interval(every, Box::pin(sleep(Duration::ZERO)))
+}
+#[cfg(target_arch = "wasm32")]
+impl Interval {
+    pub(crate) async fn tick(&mut self) {
+        (&mut self.1).await;
+        self.reset();
+    }
+    pub(crate) fn reset(&mut self) {
+        self.1 = Box::pin(sleep(self.0));
+    }
+    pub(crate) fn reset_immediately(&mut self) {
+        self.1 = Box::pin(sleep(Duration::ZERO));
+    }
+}
+/// (A browser has the one thread: what would block elsewhere runs where it is.)
+#[cfg(target_arch = "wasm32")]
+pub(crate) async fn spawn_blocking<T>(
+    f: impl FnOnce() -> T,
+) -> Result<T, std::convert::Infallible> {
+    Ok(f())
+}
 use i18n::tr;
 
 use matrix_sdk::{
@@ -400,8 +442,7 @@ struct Persisted {
 
 impl Persisted {
     fn load() -> Persisted {
-        std::fs::read(data_dir().join("layout"))
-            .ok()
+        files::read(&data_dir().join("layout"))
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default()
     }
@@ -606,10 +647,8 @@ fn strip_reply_fallback(body: &str) -> String {
 
 /// Seconds since launch, for MASER_TRACE lines.
 fn t() -> f64 {
-    static T0: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
-    T0.get_or_init(std::time::Instant::now)
-        .elapsed()
-        .as_secs_f64()
+    static T0: std::sync::OnceLock<crate::Instant> = std::sync::OnceLock::new();
+    T0.get_or_init(crate::Instant::now).elapsed().as_secs_f64()
 }
 
 fn clock(ts: u64) -> String {
@@ -846,15 +885,22 @@ use egui::{
 
 type Image = egui::ColorImage;
 
+/// What the SDK's side sends the UI. (`Send` where that is another thread: in a browser it is
+/// the same one, and what the SDK hands back, its errors among it, is not `Send` there.)
+#[cfg(not(target_arch = "wasm32"))]
+type UiFn = Box<dyn FnOnce(&mut Maser) + Send>;
+#[cfg(target_arch = "wasm32")]
+type UiFn = Box<dyn FnOnce(&mut Maser)>;
+
 /// SDK thread → UI: closures applied to the app before the next frame.
 #[derive(Clone)]
 struct UiSender {
-    tx: std::sync::mpsc::Sender<Box<dyn FnOnce(&mut Maser) + Send>>,
+    tx: std::sync::mpsc::Sender<UiFn>,
     ctx: egui::Context,
 }
 
 impl UiSender {
-    fn send(&self, f: impl FnOnce(&mut Maser) + Send + 'static) {
+    fn send(&self, f: impl FnOnce(&mut Maser) + matrix_sdk_common::SendOutsideWasm + 'static) {
         let _ = self.tx.send(Box::new(f));
         self.ctx.request_repaint();
     }
@@ -995,7 +1041,7 @@ fn apply_theme(ctx: &egui::Context, on_light: bool) {
 
 struct Maser {
     tx: UnboundedSender<Cmd>,
-    rx: std::sync::mpsc::Receiver<Box<dyn FnOnce(&mut Maser) + Send>>,
+    rx: std::sync::mpsc::Receiver<UiFn>,
     logged_in: bool,
     probed: Option<(String, bool)>, // (homeserver, supports OIDC) from the last Cmd::Probe
     /// Is this device cross-signed by its owner (None: not known yet)? Drives the verify modal.
@@ -1047,7 +1093,7 @@ struct Maser {
     // last layout noticed by `persist` (panel widths are written into `layout` directly)
     seen: Persisted,
     /// Layout changed and not yet written (written once it has been still for half a second).
-    layout_dirty: Option<std::time::Instant>,
+    layout_dirty: Option<crate::Instant>,
     status: String,
     hs: String,
     user: String,
@@ -1240,7 +1286,7 @@ struct Maser {
     paginating: bool,
     at_start: bool,
     /// `--screenshot path`: capture after `shot_wait` seconds and exit (smoke test).
-    shot: Option<(String, std::time::Instant, f64)>,
+    shot: Option<(String, crate::Instant, f64)>,
     shot_n: u32,
     /// The call we are in (or that just ended, until dismissed).
     call: Option<rtc::CallState>,
@@ -1273,7 +1319,11 @@ struct Maser {
 
 /// A line for the log (stderr: ~/.maser/maser.log when launched as an app), with the time.
 fn note(what: &str) {
-    eprintln!("{} maser: {what}", chrono::Local::now().format("%F %T"));
+    let line = format!("{} maser: {what}", chrono::Local::now().format("%F %T"));
+    #[cfg(target_arch = "wasm32")]
+    web_sys::console::log_1(&line.into());
+    #[cfg(not(target_arch = "wasm32"))]
+    eprintln!("{line}");
 }
 
 fn data_dir() -> std::path::PathBuf {
@@ -1287,6 +1337,7 @@ mod anyhow_lite {
     pub type Result<T> = std::result::Result<T, String>;
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn main() {
     // Each account holds a pool of connections to each of its four SQLite stores (two or three
     // files apiece): a few accounts are past the 256 files a macOS app may have open by default,
@@ -1386,39 +1437,8 @@ fn main() {
         "maser",
         opts,
         Box::new(move |cc| {
-            let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
-            let (ui_tx, ui_rx) = std::sync::mpsc::channel();
-            install_fonts(&cc.egui_ctx);
-            // Animated scroll targets outlive the frame that set them and fight the offset
-            // corrections the timeline makes when history is prepended.
-            // Pad, prepend and stale-offset corrections can each need a re-run of the same frame.
-            cc.egui_ctx
-                .options_mut(|o| o.max_passes = std::num::NonZeroUsize::new(4).unwrap());
-            apply_theme(&cc.egui_ctx, saved.light);
-            i18n::set_lang(&saved.lang);
-            cc.egui_ctx.all_styles_mut(|s| {
-                s.scroll_animation = egui::style::ScrollAnimation::none();
-                // No kinetic coasting or rubber band: a programmatic offset past the previous
-                // frame's bounds (prepend shift, window shrink) would otherwise be
-                // treated as overscroll and spring back, leaving a velocity that
-                // coasts for half a second (the "drift").
-                s.spacing.scroll.kinetic = egui::style::KineticScrollStyle {
-                    decay_time: 0.0,
-                    rubber_band: false,
-                    ..Default::default()
-                };
-            });
-            let ui = UiSender {
-                tx: ui_tx,
-                ctx: cc.egui_ctx.clone(),
-            };
-            let saved = saved.clone();
-            let mut app = Maser::fresh(tx, ui_rx);
-            app.panel = saved.panel();
-            app.seen = saved.clone();
-            app.layout = saved;
-            app.send_off();
-            app.shot = shot.map(|p| (p, std::time::Instant::now(), wait));
+            let (mut app, rx, ui) = create(cc, saved);
+            app.shot = shot.map(|p| (p, crate::Instant::now(), wait));
             std::thread::spawn(move || {
                 tokio::runtime::Builder::new_multi_thread()
                     .enable_all()
@@ -1431,6 +1451,79 @@ fn main() {
         }),
     )
     .expect("eframe");
+}
+
+/// In a browser (web/): the app draws on the page's canvas, and the SDK's side of it runs on the
+/// page's own event loop, between frames (there is the one thread).
+#[cfg(target_arch = "wasm32")]
+fn main() {
+    use wasm_bindgen::JsCast;
+    std::panic::set_hook(Box::new(|info| {
+        web_sys::console::error_1(&info.to_string().into());
+    }));
+    t();
+    note(&format!("started, version {}", update::VERSION));
+    let saved = Persisted::load();
+    wasm_bindgen_futures::spawn_local(async move {
+        let canvas = web_sys::window()
+            .and_then(|w| w.document())
+            .and_then(|d| d.get_element_by_id("maser"))
+            .and_then(|e| e.dyn_into::<web_sys::HtmlCanvasElement>().ok())
+            .expect("the page has a canvas with id `maser`");
+        let started = eframe::WebRunner::new()
+            .start(
+                canvas,
+                eframe::WebOptions::default(),
+                Box::new(move |cc| {
+                    let (app, rx, ui) = create(cc, saved);
+                    wasm_bindgen_futures::spawn_local(backend(rx, ui));
+                    Ok(Box::new(app))
+                }),
+            )
+            .await;
+        if let Err(e) = started {
+            web_sys::console::error_1(&e);
+        }
+    });
+}
+
+/// The app as it starts (fonts, theme, what was saved), and the two ends its SDK side takes.
+fn create(
+    cc: &eframe::CreationContext<'_>,
+    saved: Persisted,
+) -> (Maser, UnboundedReceiver<Cmd>, UiSender) {
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    let (ui_tx, ui_rx) = std::sync::mpsc::channel();
+    install_fonts(&cc.egui_ctx);
+    // Animated scroll targets outlive the frame that set them and fight the offset
+    // corrections the timeline makes when history is prepended.
+    // Pad, prepend and stale-offset corrections can each need a re-run of the same frame.
+    cc.egui_ctx
+        .options_mut(|o| o.max_passes = std::num::NonZeroUsize::new(4).unwrap());
+    apply_theme(&cc.egui_ctx, saved.light);
+    i18n::set_lang(&saved.lang);
+    cc.egui_ctx.all_styles_mut(|s| {
+        s.scroll_animation = egui::style::ScrollAnimation::none();
+        // No kinetic coasting or rubber band: a programmatic offset past the previous
+        // frame's bounds (prepend shift, window shrink) would otherwise be
+        // treated as overscroll and spring back, leaving a velocity that
+        // coasts for half a second (the "drift").
+        s.spacing.scroll.kinetic = egui::style::KineticScrollStyle {
+            decay_time: 0.0,
+            rubber_band: false,
+            ..Default::default()
+        };
+    });
+    let ui = UiSender {
+        tx: ui_tx,
+        ctx: cc.egui_ctx.clone(),
+    };
+    let mut app = Maser::fresh(tx, ui_rx);
+    app.panel = saved.panel();
+    app.seen = saved.clone();
+    app.layout = saved;
+    app.send_off();
+    (app, rx, ui)
 }
 
 /// Sizes, gaps and colours come from Compound's tokens (cpd.rs), not from numbers at the call site.

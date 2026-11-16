@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>maser</title>
+<link rel="icon" href="icon.png">
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #101317; }
+  canvas { display: block; width: 100%; height: 100%; outline: none; }
+  #loading { position: absolute; inset: 0; display: grid; place-items: center; color: #808994; font: 15px system-ui, sans-serif; }
+</style>
+</head>
+<body>
+<canvas id="maser"></canvas>
+<div id="loading">Loading maser…</div>
+<script type="module">
+  import init from './maser.js'
+  const loading = document.getElementById('loading')
+  try {
+    await init({ module_or_path: './maser_bg.wasm' })
+    loading.remove()
+  } catch (e) {
+    loading.textContent = 'maser could not start: ' + e
+    throw e
+  }
+</script>
+</body>
+</html>

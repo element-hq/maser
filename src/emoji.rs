@@ -601,9 +601,8 @@ impl Maser {
             ui.add_space(SPACE_2X);
             ui.horizontal(|ui| {
                 if ui.add(action(tr("Add images…"), Act::Secondary)).clicked()
-                    && let Some(paths) = rfd::FileDialog::new()
-                        .add_filter(tr("Images"), &["png", "jpg", "jpeg", "gif", "webp"])
-                        .pick_files()
+                    && let paths = files::pick_images(true)
+                    && !paths.is_empty()
                 {
                     p.uploading += paths.len();
                     for path in paths {

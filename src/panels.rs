@@ -200,8 +200,8 @@ impl Maser {
     /// Calls on offer, as toasts down the top left: accept, decline, or close (which only puts
     /// the toast away). One goes when its notification lapses or the call it announced is over.
     pub(crate) fn ring_toasts(&mut self, ctx: &egui::Context) {
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
+        let now = crate::SystemTime::now()
+            .duration_since(crate::UNIX_EPOCH)
             .map_or(0, |d| d.as_millis() as u64);
         let rooms = &self.rooms;
         self.rings.retain_mut(|r| {
