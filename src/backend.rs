@@ -1386,13 +1386,10 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                             use matrix_sdk_ui::timeline::{AttachmentConfig, AttachmentSource};
                             let tl = tl.clone();
                             crate::spawn(async move {
-                                let made = crate::spawn_blocking(move || {
-                                    let wave = voice::waveform(&pcm, voice::BARS);
-                                    voice::encode(&pcm).map(|ogg| (ogg, wave, pcm.len()))
-                                })
-                                .await;
-                                let Ok(Ok((bytes, wave, samples))) = made else {
-                                    return eprintln!("maser: the voice message did not encode");
+                                let wave = voice::waveform(&pcm, voice::BARS);
+                                let samples = pcm.len();
+                                let Ok(bytes) = voice::to_ogg(pcm).await else {
+                                    return crate::note("the voice message did not encode");
                                 };
                                 let mut cfg = AttachmentConfig::default();
                                 cfg.info = Some(AttachmentInfo::Voice(BaseAudioInfo {
@@ -1417,11 +1414,7 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                                 let file =
                                     download(&media, &ui, &key, source, MediaFormat::File).await;
                                 let pcm = match file {
-                                    Ok(bytes) => {
-                                        crate::spawn_blocking(move || voice::decode(&bytes))
-                                            .await
-                                            .unwrap_or_else(|e| Err(e.to_string()))
-                                    }
+                                    Ok(bytes) => voice::from_ogg(bytes).await,
                                     Err(e) => Err(e.to_string()),
                                 };
                                 ui.send(move |m| m.voice_ready(key, pcm));

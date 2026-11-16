@@ -72,7 +72,8 @@ web/serve.sh          # http://localhost:8090
 Needs the `wasm32-unknown-unknown` target, `wasm-bindgen-cli` (the version in Cargo.lock) and,
 for release, `wasm-opt` and `brotli`. The same app on the same canvas (eframe's web backend),
 with the browser's own IndexedDB (the SDK's stores), localStorage (ours), fetch, file dialogs
-and downloads; videos play in a `<video>` laid over the canvas.
+and downloads; videos play in a `<video>` laid over the canvas, and voice messages record and play
+through WebAudio (`web/voice-test.mjs` tries that end to end with Playwright).
 
 Calls are Chromium only (WebTransport and WebCodecs: Opus and VP8 are the browser's, each
 tile a `<video>` over the canvas). An SFU with a self-signed certificate has to be named by
@@ -84,7 +85,7 @@ echo | openssl s_client -connect cirrus.arasphere.net:4480 2>/dev/null \
 ```
 
 The test hooks below are query parameters there (`?MASER_OPEN=room%20name&MASER_KEYS=...`;
-spaces as `%20`, not `+`). Not in the web build yet: voice messages, message search, rich
+spaces as `%20`, not `+`). Not in the web build yet: message search, rich
 copy and paste, sharing our location.
 
 ## Releases
