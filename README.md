@@ -65,7 +65,7 @@ cannot fit, and macro bodies: keep those to 100 columns by hand.
 ### In a browser
 
 ```sh
-web/build.sh          # release: about 16.6 MB of wasm, 4.5 MB brotli (`web/build.sh quick` to try things)
+web/build.sh          # release: about 17.9 MB of wasm, 4.9 MB brotli (`web/build.sh quick` to try things)
 web/serve.sh          # http://localhost:8090
 ```
 
