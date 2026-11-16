@@ -1575,7 +1575,7 @@ fn no_literal_sizes() {
     for f in std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/src")).unwrap() {
         let path = f.unwrap().path();
         // (rtc.rs: the call view, not swept yet.)
-        if path.ends_with("cpd.rs") || path.ends_with("rtc.rs") {
+        if path.ends_with("cpd.rs") || path.ends_with("rtc.rs") || path.is_dir() {
             continue;
         }
         for (n, line) in std::fs::read_to_string(&path).unwrap().lines().enumerate() {
