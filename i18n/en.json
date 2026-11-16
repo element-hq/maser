@@ -446,5 +446,6 @@
   "Delete all": "Delete all",
   "Sending…": "Sending…",
   "Sent": "Sent",
-  "Message sending failed: {e}": "Message sending failed: {e}"
+  "Message sending failed: {e}": "Message sending failed: {e}",
+  "Discovering login mechanisms…": "Discovering login mechanisms…"
 }

@@ -445,5 +445,6 @@
   "Delete all": "Alle löschen",
   "Sending…": "Wird gesendet…",
   "Sent": "Gesendet",
-  "Message sending failed: {e}": "Nachricht konnte nicht gesendet werden: {e}"
+  "Message sending failed: {e}": "Nachricht konnte nicht gesendet werden: {e}",
+  "Discovering login mechanisms…": "Anmeldemethoden werden ermittelt…"
 }
