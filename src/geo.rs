@@ -86,7 +86,7 @@ mod imp {
 /// A fix kept up to date by `watch` on its own thread (which ends at the first error, e.g. no
 /// location service or no permission).
 /// ponytail: Linux and Windows are compiled but have never been run; nothing stops the watch.
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_arch = "wasm32")))]
 mod imp {
     use std::sync::{Arc, Mutex};
     type Fix = Arc<Mutex<Option<(f64, f64)>>>;
@@ -158,6 +158,38 @@ mod imp {
     #[cfg(not(any(target_os = "linux", windows)))]
     fn watch(_: &Fix) -> Result<(), String> {
         Err("no location service on this platform".into())
+    }
+}
+
+/// In a browser: its own geolocation (which asks the user), each new fix as it comes.
+#[cfg(target_arch = "wasm32")]
+mod imp {
+    use std::{cell::Cell, rc::Rc};
+    use wasm_bindgen::prelude::*;
+
+    #[wasm_bindgen(inline_js = "export function watch_fix(f) {
+        navigator.geolocation?.watchPosition(
+            p => f(p.coords.latitude, p.coords.longitude),
+            e => console.warn('geo: ' + e.message),
+            { enableHighAccuracy: true })
+    }")]
+    extern "C" {
+        fn watch_fix(f: &Closure<dyn FnMut(f64, f64)>);
+    }
+
+    pub struct Geo(Rc<Cell<Option<(f64, f64)>>>);
+    impl Geo {
+        pub fn start() -> Self {
+            let fix = Rc::new(Cell::new(None));
+            let out = fix.clone();
+            let f = Closure::new(move |lat, lon| out.set(Some((lat, lon))));
+            watch_fix(&f);
+            f.forget(); // (the watch goes on for as long as the page does)
+            Geo(fix)
+        }
+        pub fn get(&self) -> Option<(f64, f64)> {
+            self.0.get()
+        }
     }
 }
 

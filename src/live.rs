@@ -153,7 +153,7 @@ impl Maser {
         let now = now_ms();
         self.shares.retain(|s| s.until > now);
         // (MASER_FIX=lat,lon stands in for the location service, for tests.)
-        let fixed = std::env::var("MASER_FIX").ok().and_then(|f| {
+        let fixed = crate::env::var("MASER_FIX").ok().and_then(|f| {
             let (lat, lon) = f.split_once(',')?;
             Some((lat.parse().ok()?, lon.parse().ok()?))
         });
