@@ -60,6 +60,30 @@ per clone with `git config core.hooksPath .githooks` (and `git config blame.igno
 .git-blame-ignore-revs`, so `git blame` skips the reformatting). rustfmt leaves alone what it
 cannot fit, and macro bodies: keep those to 100 columns by hand.
 
+### In a browser
+
+```sh
+web/build.sh          # release: about 16.6 MB of wasm, 4.5 MB brotli (`web/build.sh quick` to try things)
+web/serve.sh          # http://localhost:8090
+```
+
+Needs the `wasm32-unknown-unknown` target, `wasm-bindgen-cli` (the version in Cargo.lock) and,
+for release, `wasm-opt` and `brotli`. The same app on the same canvas (eframe's web backend),
+with the browser's own IndexedDB (the SDK's stores), localStorage (ours), fetch, file dialogs
+and downloads; videos play in a `<video>` laid over the canvas.
+
+Calls are Chromium only (WebTransport and WebCodecs: Opus and VP8 are the browser's, each
+tile a `<video>` over the canvas). An SFU with a self-signed certificate has to be named by
+its hash, `?MASER_SFU_HASH=<base64 SHA-256 of the DER certificate>`:
+
+```sh
+  | openssl x509 -outform der | openssl dgst -sha256 -binary | base64
+```
+
+The test hooks below are query parameters there (`?MASER_OPEN=room%20name&MASER_KEYS=...`;
+spaces as `%20`, not `+`). Not in the web build yet: voice messages, message search, rich
+copy and paste, sharing our location.
+
 ## Releases
 
 `./release.sh <version>` tags a release; GitHub Actions (`.github/workflows/release.yml`) builds

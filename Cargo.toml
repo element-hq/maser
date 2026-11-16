@@ -89,7 +89,7 @@ audiopus = "0.2"
 # and names it in FFMPEG_INCLUDE_DIR / FFMPEG_LIBS_DIR). Behind the `ffmpeg` feature.
 rusty_ffmpeg = { version = "0.17", optional = true }
 
-# The web build (web/build.sh): IndexedDB stores, the browser's fetch, no calls or voice yet.
+# The web build (web/build.sh): IndexedDB stores, the browser's fetch; no voice messages yet.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 matrix-sdk = { path = "../matrix-rust-sdk/crates/matrix-sdk", default-features = false, features = ["js", "indexeddb"] }
 matrix-sdk-base = { path = "../matrix-rust-sdk/crates/matrix-sdk-base", default-features = false, features = ["js"] }
