@@ -534,6 +534,8 @@ struct Item {
     local: bool,
     /// An attachment of ours not sent yet: how much of it is uploaded (0 to 1).
     upload: Option<f32>,
+    /// One of ours that could not be sent: why. It stays queued until retried or removed.
+    failed: Option<String>,
     /// Has been edited: shows the "(edited)" link to its history.
     edited: bool,
     /// A text message of ours the composer can edit.
@@ -743,6 +745,8 @@ enum Cmd {
     Edit(OwnedRoomId, String, String),
     /// Remove a message (timeline item id).
     Redact(OwnedRoomId, String),
+    /// Send again what failed to send in the room: the one item, or all of them.
+    Retry(OwnedRoomId, Option<String>),
     /// The user, present, has the room's (or in a thread, the thread's) newest message before them:
     /// read receipt.
     Seen(OwnedRoomId),

@@ -1694,6 +1694,12 @@ impl Sdk {
                         Some(EventSendState::SendingFailed { .. }) => Some(0.0),
                         _ => None,
                     },
+                    failed: match e.send_state() {
+                        Some(EventSendState::SendingFailed { error, .. }) => Some(
+                            clip(error.to_string().lines().next().unwrap_or(""), 200).to_owned(),
+                        ),
+                        _ => None,
+                    },
                     edited: e.content().as_message().is_some_and(|m| m.is_edited()),
                     fresh: std::mem::take(&mut fresh),
                     thread: e.content().thread_summary().map(|s| {

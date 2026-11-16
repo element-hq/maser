@@ -159,6 +159,20 @@ impl Maser {
         .style(menu_style)
         .open_bool(&mut open)
         .show(|ui| {
+            // One that failed to send is not on the server: it can be sent again, or dropped.
+            if !i.remote() {
+                menu_focus(ui);
+                if ui.button(tr("Retry")).clicked() {
+                    self.send(Cmd::Retry(room.clone(), Some(id.clone())));
+                }
+                if ui
+                    .button(RichText::new(tr("Remove")).color(c(CRITICAL)))
+                    .clicked()
+                {
+                    self.send(Cmd::Redact(room.clone(), id.clone()));
+                }
+                return;
+            }
             ui.horizontal(|ui| {
                 // (Not rows of the menu: small rounded buttons, inset as the rows' text is.)
                 ui.add_space(SPACE_3X);

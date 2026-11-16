@@ -1017,6 +1017,42 @@ impl Maser {
         })
         .show(ui, |ui| {
             ui.add_space(SPACE_1_5X);
+            // What could not be sent (the first of it says why), and a way to try it all again.
+            if let Some(e) = self.items.iter().find_map(|i| i.failed.clone()) {
+                let room = self.selected.clone();
+                let (mut retry, mut delete) = (false, false);
+                ui.horizontal(|ui| {
+                    ui.add_space(SPACE_3X);
+                    egui::Sides::new().shrink_left().truncate().show(
+                        ui,
+                        |ui| {
+                            let why = tf!("Message sending failed: {e}", e);
+                            ui.label(
+                                RichText::new(&why)
+                                    .size(FONT_SIZE_BODY_SM)
+                                    .color(c(CRITICAL)),
+                            )
+                            .on_hover_text(why);
+                        },
+                        |ui| {
+                            ui.add_space(SPACE_3X);
+                            let act = Act::DestructiveSecondary;
+                            delete = ui.add(action(tr("Delete all"), act)).clicked();
+                            retry = ui.add(action(tr("Retry all"), Act::Secondary)).clicked();
+                        },
+                    );
+                });
+                if let Some(room) = room {
+                    if retry {
+                        self.send(Cmd::Retry(room.clone(), None));
+                    }
+                    // (Local echoes: dropped from the queue, with nothing to undo.)
+                    for i in self.items.iter().filter(|i| delete && i.failed.is_some()) {
+                        self.send(Cmd::Redact(room.clone(), i.id.clone()));
+                    }
+                }
+                ui.add_space(SPACE_1X);
+            }
             // What the message is attached to, above the input.
             let context = match &self.compose {
                 Compose::New => None,

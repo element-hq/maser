@@ -439,5 +439,11 @@
   "Code block": "Codeblock",
   "Link": "Link",
   "Text": "Text",
-  "Address": "Adresse"
+  "Address": "Adresse",
+  "Retry": "Erneut versuchen",
+  "Retry all": "Alle erneut versuchen",
+  "Delete all": "Alle löschen",
+  "Sending…": "Wird gesendet…",
+  "Sent": "Gesendet",
+  "Message sending failed: {e}": "Nachricht konnte nicht gesendet werden: {e}"
 }
