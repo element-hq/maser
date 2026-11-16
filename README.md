@@ -84,6 +84,12 @@ echo | openssl s_client -connect cirrus.arasphere.net:4480 2>/dev/null \
   | openssl x509 -outform der | openssl dgst -sha256 -binary | base64
 ```
 
+Messages can be translated there (an experiment: the translate button on a message's hover
+bar): Bergamot, Mozilla's engine, as a 5 MB wasm module of its own that `web/build.sh` fetches
+from npm and the page loads when first asked, with a model of about 27 MB per language pair
+from Bergamot's own bucket. It translates that message and those about it that are not in the
+browser's language, out to three in a row that are.
+
 The test hooks below are query parameters there (`?MASER_OPEN=room%20name&MASER_KEYS=...`;
 spaces as `%20`, not `+`). Message search there has no index: it scans the events the rooms'
 caches have loaded for all of the words. Not in the web build yet: rich copy and paste.

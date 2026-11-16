@@ -448,5 +448,8 @@
   "Sending…": "Wird gesendet…",
   "Sent": "Gesendet",
   "Message sending failed: {e}": "Nachricht konnte nicht gesendet werden: {e}",
-  "Discovering login mechanisms…": "Anmeldemethoden werden ermittelt…"
+  "Discovering login mechanisms…": "Anmeldemethoden werden ermittelt…",
+  "Translate": "Übersetzen",
+  "(translated)": "(übersetzt)",
+  "(translating…)": "(wird übersetzt…)"
 }

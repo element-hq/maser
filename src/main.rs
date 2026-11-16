@@ -39,6 +39,7 @@ mod rte;
 mod sdk;
 mod text;
 mod timeline;
+mod translate;
 #[cfg_attr(target_arch = "wasm32", path = "web/update.rs")]
 mod update;
 mod video;
@@ -745,6 +746,8 @@ enum Cmd {
     Edit(OwnedRoomId, String, String),
     /// Remove a message (timeline item id).
     Redact(OwnedRoomId, String),
+    /// Translate these (message id, its language, its text) into a language.
+    Translate(Vec<(String, String, String)>, String),
     /// Send again what failed to send in the room: the one item, or all of them.
     Retry(OwnedRoomId, Option<String>),
     /// The user, present, has the room's (or in a thread, the thread's) newest message before them:
@@ -1048,6 +1051,8 @@ struct Maser {
     /// The homeserver last asked how it logs in (`Cmd::Probe`), and whether by OIDC: `None` until
     /// it answers.
     probed: Option<(String, Option<bool>)>,
+    /// Messages shown translated (by id): into what, or `None` while that is awaited.
+    translated: HashMap<String, Option<String>>,
     /// Is this device cross-signed by its owner (None: not known yet)? Drives the verify modal.
     verified: Option<bool>,
     verify: Verify,
