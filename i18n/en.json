@@ -439,5 +439,7 @@
   "Code block": "Code block",
   "Link": "Link",
   "Text": "Text",
-  "Address": "Address"
+  "Address": "Address",
+  "The browser blocked the login page: allow pop-ups for this site": "The browser blocked the login page: allow pop-ups for this site",
+  "No calls in the web build yet": "No calls in the web build yet"
 }
