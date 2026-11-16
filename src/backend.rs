@@ -174,9 +174,14 @@ async fn add(
     };
     match r {
         Ok(s) => {
+            let user = s.client.user_id().map(|u| u.to_owned());
             accounts.push(s);
             announce(accounts, ui);
-            ui.send(|m| {
+            ui.send(move |m| {
+                // One just added is the one to look at.
+                if let Some(u) = &user {
+                    m.solo(u);
+                }
                 m.logged_in = true;
                 m.adding = false;
                 m.logging_in = false;
