@@ -53,8 +53,8 @@ fn free_slot(accounts: &[Sdk]) -> std::path::PathBuf {
     let free = |d: &std::path::PathBuf| {
         !files::exists(&d.join("session.json")) && !accounts.iter().any(|s| &s.dir == d)
     };
-    // (In a browser a signed-out account's stores stay behind under its slot's name, and are no
-    // use to the next login, a new device: each login takes a slot that never was.)
+    // (In a browser a signed-out account's stores are deleted only once their last connection
+    // closes, which may be after the next login: each login takes a slot that never was.)
     if cfg!(target_arch = "wasm32") {
         let now = crate::SystemTime::now().duration_since(crate::UNIX_EPOCH);
         return data_dir()
@@ -1102,14 +1102,58 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                                 let room = (!all).then_some(open);
                                 // The best page of results (the index pages on from there; one is
                                 // plenty to choose from).
-                                // (The web build has no index: nothing is found.)
+                                // ponytail: no index in a browser (its writer wants threads and
+                                // files): the rooms' cached events are scanned for messages with
+                                // all of the words, the newest first. No stemming or ranking, edits
+                                // match as events of their own, and only what the caches have
+                                // loaded is looked at; an index kept in IndexedDB if that falls
+                                // short.
                                 #[cfg(target_arch = "wasm32")]
                                 let found: Vec<(
                                     OwnedRoomId,
                                     TimelineEvent,
                                 )> = {
-                                    let _ = (&q, room);
-                                    vec![]
+                                    let words: Vec<String> = q
+                                        .to_lowercase()
+                                        .split_whitespace()
+                                        .map(str::to_owned)
+                                        .collect();
+                                    let rooms = match &room {
+                                        Some(r) => client.get_room(r).into_iter().collect(),
+                                        None => client.joined_rooms(),
+                                    };
+                                    let mut found = vec![];
+                                    for r in rooms {
+                                        let Ok((cache, _drop)) = r.event_cache().await else {
+                                            continue;
+                                        };
+                                        for e in cache.events().await.unwrap_or_default() {
+                                            let raw = e.raw();
+                                            let body = raw
+                                                .get_field::<serde_json::Value>("content")
+                                                .ok()
+                                                .flatten()
+                                                .and_then(|c| {
+                                                    Some(c.get("body")?.as_str()?.to_lowercase())
+                                                });
+                                            if raw
+                                                .get_field::<String>("type")
+                                                .ok()
+                                                .flatten()
+                                                .as_deref()
+                                                == Some("m.room.message")
+                                                && !words.is_empty()
+                                                && body.is_some_and(|b| {
+                                                    words.iter().all(|w| b.contains(w))
+                                                })
+                                            {
+                                                found.push((r.room_id().to_owned(), e));
+                                            }
+                                        }
+                                    }
+                                    found.sort_by_key(|(_, e)| std::cmp::Reverse(e.timestamp()));
+                                    found.truncate(50);
+                                    found
                                 };
                                 #[cfg(not(target_arch = "wasm32"))]
                                 let found: Vec<(

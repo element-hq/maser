@@ -85,8 +85,8 @@ echo | openssl s_client -connect cirrus.arasphere.net:4480 2>/dev/null \
 ```
 
 The test hooks below are query parameters there (`?MASER_OPEN=room%20name&MASER_KEYS=...`;
-spaces as `%20`, not `+`). Not in the web build yet: message search, rich
-copy and paste, sharing our location.
+spaces as `%20`, not `+`). Message search there has no index: it scans the events the rooms'
+caches have loaded for all of the words. Not in the web build yet: rich copy and paste.
 
 ## Releases
 
