@@ -292,7 +292,92 @@ mod imp {
     }
 }
 
-#[cfg(not(any(target_os = "macos", windows, feature = "ffmpeg")))]
+/// In a browser: a `<video>` element laid over the canvas where the thumbnail is (the browser
+/// decodes, plays the sound and draws its own controls). `open` takes the file's blob: URL.
+// ponytail: the element is above everything egui paints, a menu or dialog over the video too;
+// hide it while one is open if that comes up.
+#[cfg(target_arch = "wasm32")]
+mod imp {
+    use wasm_bindgen::JsCast;
+    pub(crate) struct Player(web_sys::HtmlVideoElement);
+    impl Player {
+        pub(crate) fn open(url: &std::path::Path) -> Option<Player> {
+            let doc = web_sys::window()?.document()?;
+            let v: web_sys::HtmlVideoElement = doc.create_element("video").ok()?.dyn_into().ok()?;
+            v.set_src(&url.to_string_lossy());
+            v.set_controls(true);
+            v.style()
+                .set_css_text("position: fixed; display: none; background: #000;");
+            doc.body()?.append_child(&v).ok()?;
+            Some(Player(v))
+        }
+        /// Where the element goes this frame (in points, which are CSS pixels times `zoom`):
+        /// over `rect`, showing only what is inside `clip` (the timeline scrolls under its
+        /// header and composer).
+        pub(crate) fn place(&self, rect: egui::Rect, clip: egui::Rect, zoom: f32) {
+            let inset = |a: f32, b: f32| ((a - b) * zoom).max(0.0);
+            self.0.style().set_css_text(&format!(
+                "position: fixed; background: #000; left: {}px; top: {}px; width: {}px; \
+                 height: {}px; clip-path: inset({}px {}px {}px {}px);",
+                rect.left() * zoom,
+                rect.top() * zoom,
+                rect.width() * zoom,
+                rect.height() * zoom,
+                inset(clip.top(), rect.top()),
+                inset(rect.right(), clip.right()),
+                inset(rect.bottom(), clip.bottom()),
+                inset(clip.left(), rect.left()),
+            ));
+        }
+        /// Out of sight until placed again (each frame begins so: a video scrolled out of view
+        /// is not laid out, and so not placed).
+        pub(crate) fn hide(&self) {
+            let _ = self.0.style().set_property("display", "none");
+        }
+        pub(crate) fn frame(&self) -> Option<egui::ColorImage> {
+            None
+        }
+        pub(crate) fn play(&self) {
+            let _ = self.0.play();
+        }
+        pub(crate) fn pause(&self) {
+            let _ = self.0.pause();
+        }
+        pub(crate) fn playing(&self) -> bool {
+            !self.0.paused()
+        }
+        pub(crate) fn set_muted(&self, muted: bool) {
+            self.0.set_muted(muted);
+        }
+        pub(crate) fn seek(&self, secs: f64) {
+            self.0.set_current_time(secs);
+        }
+        pub(crate) fn step(&self, frames: isize) {
+            self.seek(self.position() + frames as f64 / 30.0); // ponytail: a frame is 1/30 s
+        }
+        pub(crate) fn position(&self) -> f64 {
+            self.0.current_time()
+        }
+        pub(crate) fn duration(&self) -> f64 {
+            Some(self.0.duration())
+                .filter(|d| d.is_finite())
+                .unwrap_or(0.0)
+        }
+    }
+    impl Drop for Player {
+        fn drop(&mut self) {
+            self.0.remove();
+            let _ = web_sys::Url::revoke_object_url(&self.0.src());
+        }
+    }
+}
+
+#[cfg(not(any(
+    target_os = "macos",
+    windows,
+    feature = "ffmpeg",
+    target_arch = "wasm32"
+)))]
 mod imp {
     pub(crate) struct Player;
     impl Player {
@@ -1060,6 +1145,12 @@ impl Maser {
             );
             return;
         };
+        // In a browser the element is the view, controls and all: it only needs putting in place.
+        #[cfg(target_arch = "wasm32")]
+        if true {
+            let _ = (icons, resp);
+            return p.place(rect, ui.clip_rect(), ui.ctx().zoom_factor());
+        }
         if let Some(img) = p.frame() {
             match &mut v.tex {
                 Some(t) => t.set(img, egui::TextureOptions::LINEAR),

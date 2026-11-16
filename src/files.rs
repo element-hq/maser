@@ -140,6 +140,14 @@ mod imp {
         }
     }
 
+    /// A blob: URL for the bytes, for an element (a video, a download link) to read them from.
+    /// Its taker revokes it when done.
+    pub(crate) fn blob_url(bytes: &[u8]) -> Option<String> {
+        let parts = js_sys::Array::of1(&js_sys::Uint8Array::from(bytes));
+        let blob = web_sys::Blob::new_with_u8_array_sequence(&parts).ok()?;
+        web_sys::Url::create_object_url_with_blob(&blob).ok()
+    }
+
     // ponytail: no attachments, avatars or downloads in a browser yet. The app hands files
     // about as paths, which a page has none of: it needs the bytes of an <input type=file>
     // carried instead (uploads), and a blob URL clicked (downloads).

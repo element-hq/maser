@@ -824,6 +824,10 @@ impl eframe::App for Maser {
         let ctx = &ctx;
         track_keys(ctx);
         self.edit_moved(ctx);
+        #[cfg(target_arch = "wasm32")]
+        if let Some(p) = self.video.as_ref().and_then(|v| v.player.as_ref()) {
+            p.hide(); // until the timeline lays it out again, this frame
+        }
         // A test run's window sits off the right of the screen but for a strip, out of the way of
         // whoever is at the machine (wholly off, macOS would stop painting it and stall the
         // steps). How far down varies by process, so two of them do not cover each other.
