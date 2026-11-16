@@ -190,7 +190,7 @@ pub(crate) async fn build_client(
             )
     };
     // In a browser: the same four stores as IndexedDB databases named for the account's slot.
-    // (No message search there: its index is files.)
+    // (No search index there: it is files. A search scans the event cache instead.)
     #[cfg(target_arch = "wasm32")]
     let builder = builder.indexeddb_store(&dir.to_string_lossy(), None);
     let client = builder
@@ -2417,11 +2417,7 @@ pub(crate) async fn download(
     // ponytail: a response without a Content-Length (total 0) shows no bar; fall back to the
     // event's size if servers omit it.
     let told = Arc::new(AtomicU64::new(0));
-    #[cfg(target_arch = "wasm32")]
-    type Report = Arc<dyn Fn(u64, u64)>;
-    #[cfg(not(target_arch = "wasm32"))]
-    type Report = Arc<dyn Fn(u64, u64) + Send + Sync>;
-    let report: Report = Arc::new({
+    let report: Arc<matrix_sdk::RecvProgress> = Arc::new({
         let (ui, key, told) = (ui.clone(), key.to_owned(), told.clone());
         move |got, total| {
             let pct = (got * 100).checked_div(total).unwrap_or(0).max(1);
@@ -2435,13 +2431,6 @@ pub(crate) async fn download(
     });
     let request = MediaRequestParameters { source, format };
     let get = media.get_media_content(&request, true);
-    // (A browser's fetch tells of no progress: the body arrives whole.)
-    #[cfg(target_arch = "wasm32")]
-    let out = {
-        drop(report);
-        get.await
-    };
-    #[cfg(not(target_arch = "wasm32"))]
     let out = matrix_sdk::RECV_PROGRESS.scope(report, get).await;
     if told.load(Relaxed) > 0 {
         let key = key.to_owned();
