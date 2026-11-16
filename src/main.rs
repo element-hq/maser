@@ -172,6 +172,8 @@ struct RoomSummary {
     custom: Option<String>,
     /// A call is going on in it.
     call: bool,
+    /// A message of ours in it could not be sent.
+    unsent: bool,
 }
 
 /// A call someone started, offered as a toast until answered, declined, closed or lapsed.

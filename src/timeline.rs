@@ -123,6 +123,18 @@ fn thread_margin(readers: usize) -> f32 {
     }
 }
 
+/// A red (!): something of ours could not be sent.
+pub(crate) fn bang(p: &egui::Painter, at: egui::Pos2) {
+    p.circle_filled(at, 7.0, c(CRITICAL));
+    p.text(
+        at,
+        egui::Align2::CENTER_CENTER,
+        "!",
+        FontId::proportional(FONT_SIZE_BODY_XS),
+        Color32::WHITE,
+    );
+}
+
 /// How sending one of ours stands, where its read receipts will go (at the first face's place):
 /// an empty circle while it is queued, a ticked one once the server has it, a red (!) if it could
 /// not be sent.
@@ -131,14 +143,7 @@ fn send_status(ui: &egui::Ui, y: f32, i: &Item) {
     let p = ui.painter();
     let hint = match &i.failed {
         Some(e) => {
-            p.circle_filled(at, 7.0, c(CRITICAL));
-            p.text(
-                at,
-                egui::Align2::CENTER_CENTER,
-                "!",
-                FontId::proportional(FONT_SIZE_BODY_XS),
-                Color32::WHITE,
-            );
+            bang(p, at);
             tf!("Message sending failed: {e}", e)
         }
         None => {
