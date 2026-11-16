@@ -154,10 +154,16 @@ impl Maser {
             // Ask the server about OIDC once the homeserver has been typed (or at first paint for
             // the default).
             if !hs.has_focus() && self.probed.as_ref().is_none_or(|(h, _)| *h != self.hs()) {
-                self.probed = Some((self.hs(), false));
+                self.probed = Some((self.hs(), None));
                 self.send(Cmd::Probe { hs: self.hs() });
             }
-            let oidc = self.probed.as_ref().is_some_and(|(_, o)| *o);
+            // Until it answers, neither form: which of them it takes is not known.
+            let Some(oidc) = self.probed.as_ref().and_then(|(_, o)| *o) else {
+                ui.add_space(SPACE_2X);
+                ui.add(egui::Spinner::new());
+                ui.small(tr("Discovering login mechanisms…"));
+                return;
+            };
             if !oidc {
                 ui.add(
                     TextEdit::singleline(&mut self.user)

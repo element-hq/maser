@@ -1045,7 +1045,9 @@ struct Maser {
     tx: UnboundedSender<Cmd>,
     rx: std::sync::mpsc::Receiver<UiFn>,
     logged_in: bool,
-    probed: Option<(String, bool)>, // (homeserver, supports OIDC) from the last Cmd::Probe
+    /// The homeserver last asked how it logs in (`Cmd::Probe`), and whether by OIDC: `None` until
+    /// it answers.
+    probed: Option<(String, Option<bool>)>,
     /// Is this device cross-signed by its owner (None: not known yet)? Drives the verify modal.
     verified: Option<bool>,
     verify: Verify,

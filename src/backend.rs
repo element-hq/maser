@@ -546,7 +546,7 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                             };
                             ui.send(move |m| {
                                 if m.probed.as_ref().is_some_and(|(h, _)| *h == hs) {
-                                    m.probed = Some((hs, oidc));
+                                    m.probed = Some((hs, Some(oidc)));
                                 }
                             });
                         });
