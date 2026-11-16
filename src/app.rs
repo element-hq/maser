@@ -777,7 +777,8 @@ impl Maser {
         // The room arrives in pieces (members, topic, timeline): wait for the lot, so that it
         // shows in one frame instead of filling in over several. Not for long: a room that
         // takes longer (its first visit, a slow store) fills in as it comes after all.
-        self.opened = false;
+        // (Not in a browser: the pieces come from this same thread, which cannot wait for itself.)
+        self.opened = cfg!(target_arch = "wasm32");
         let until = crate::Instant::now() + Duration::from_millis(250);
         while !self.opened
             && let Ok(f) = self
