@@ -33,6 +33,7 @@ impl Maser {
                     "close" => include_bytes!("../assets/icons/close.png"),
                     "react" => include_bytes!("../assets/icons/reaction-add.png"),
                     "reply" => include_bytes!("../assets/icons/reply.png"),
+                    "retry" => include_bytes!("../assets/icons/restart.png"),
                     "edit" => include_bytes!("../assets/icons/edit.png"),
                     "more" => include_bytes!("../assets/icons/overflow-horizontal.png"),
                     "back" => include_bytes!("../assets/icons/chevron-left.png"),

@@ -123,6 +123,47 @@ fn thread_margin(readers: usize) -> f32 {
     }
 }
 
+/// How sending one of ours stands, where its read receipts will go (at the first face's place):
+/// an empty circle while it is queued, a ticked one once the server has it, a red (!) if it could
+/// not be sent.
+fn send_status(ui: &egui::Ui, y: f32, i: &Item) {
+    let at = pos2(ui.max_rect().right() - SPACE_4X, y);
+    let p = ui.painter();
+    let hint = match &i.failed {
+        Some(e) => {
+            p.circle_filled(at, 7.0, c(CRITICAL));
+            p.text(
+                at,
+                egui::Align2::CENTER_CENTER,
+                "!",
+                FontId::proportional(FONT_SIZE_BODY_XS),
+                Color32::WHITE,
+            );
+            tf!("Message sending failed: {e}", e)
+        }
+        None => {
+            let line = Stroke::new(1.5, c(TEXT_SECONDARY));
+            p.circle_stroke(at, 6.0, line);
+            if !i.local {
+                let tick = [(-3.0, 0.0), (-1.0, 2.5), (3.0, -2.5)];
+                p.line(tick.iter().map(|d| at + Vec2::from(*d)).collect(), line);
+            }
+            if i.local {
+                tr("Sending…")
+            } else {
+                tr("Sent")
+            }
+            .to_owned()
+        }
+    };
+    ui.interact(
+        Rect::from_center_size(at, Vec2::splat(SPACE_4X)),
+        ui.id().with(("send status", &i.id)),
+        Sense::hover(),
+    )
+    .on_hover_text(hint);
+}
+
 /// `y`: centre of the line of the row it goes beside; shown while the pointer is on the row's tile.
 pub(crate) fn stamp(ui: &egui::Ui, row: Rect, indent: f32, y: f32, ts: u64, always: bool) {
     let full = Rect::from_min_max(
@@ -534,6 +575,13 @@ impl Maser {
             // Read receipts on the state changes of a run: shown at the end of its last line.
             let mut run_read: Vec<(String, u64)> = Vec::new();
             let last_id = self.items.last().map(|i| i.id.clone());
+            // The newest the server has, if it is ours and nobody has read it yet: marked as sent.
+            let sent_id = self
+                .items
+                .iter()
+                .rfind(|i| !i.local)
+                .filter(|i| i.own && i.receipts.is_empty())
+                .map(|i| i.id.clone());
             // A line of what happened, and after it a link (if any): where it was drawn, and
             // whether the link was clicked.
             let system = |ui: &mut egui::Ui, t: &str, ts: u64, last: bool, link: &str| {
@@ -660,7 +708,7 @@ impl Maser {
                         let i = &items[0];
                         let last = last_id.as_ref() == Some(&i.id);
                         let grouped = b.grouped;
-                        let colour = if i.local || *removed {
+                        let colour = if *removed {
                             c(TEXT_SECONDARY)
                         } else {
                             ui.visuals().text_color()
@@ -976,8 +1024,8 @@ impl Maser {
                             .as_ref()
                             .filter(|(_, r, f)| *f + 1 >= frame && ui.rect_contains_pointer(*r))
                             .map(|(id, ..)| *id == i.id);
-                        let hovered =
-                            i.remote() && on_bar.unwrap_or_else(|| ui.rect_contains_pointer(full));
+                        let hovered = (i.remote() || i.failed.is_some())
+                            && on_bar.unwrap_or_else(|| ui.rect_contains_pointer(full));
                         if let Some(a) = flash {
                             ui.painter().set(
                                 bg,
@@ -1006,6 +1054,7 @@ impl Maser {
                             && self.edit.as_ref().is_none_or(|e| e.0 != i.id)
                         {
                             let acts: Vec<(&'static str, &str)> = [
+                                ("retry", tr("Retry")),
                                 ("react", tr("React")),
                                 ("reply", tr("Reply")),
                                 ("threads", tr("Reply in thread")),
@@ -1014,6 +1063,10 @@ impl Maser {
                             ]
                             .into_iter()
                             .filter(|(a, _)| match *a {
+                                // (One that failed to send: only that, and the menu.)
+                                "retry" => i.failed.is_some(),
+                                "more" => true,
+                                _ if !i.remote() => false,
                                 "threads" => !self.in_thread,
                                 "edit" => i.editable,
                                 _ => true,
@@ -1066,6 +1119,11 @@ impl Maser {
                                 }
                                 match act {
                                     "reply" => self.start_reply(i),
+                                    "retry" => {
+                                        if let Some(room) = self.selected.clone() {
+                                            self.send(Cmd::Retry(room, Some(i.id.clone())));
+                                        }
+                                    }
                                     "threads" => self.open_thread(i.id.clone()),
                                     "edit" => self.start_edit(i),
                                     // The emoji picker, or the menu, under the button.
@@ -1113,6 +1171,8 @@ impl Maser {
                         // On its last line (of text, or of what hangs under it).
                         if !i.receipts.is_empty() {
                             self.facepile(ui, row.bottom() - 14.0, &i.receipts);
+                        } else if i.own && (i.local || sent_id.as_ref() == Some(&i.id)) {
+                            send_status(ui, row.bottom() - 14.0, i);
                         }
                     }
                 }
@@ -1472,6 +1532,7 @@ fn blocks_fold_runs_and_group() {
         editable: false,
         fresh: false,
         receipts: vec![],
+        failed: None,
         thread: None,
     };
     const DAY: u64 = 86_400_000;

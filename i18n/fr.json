@@ -441,5 +441,11 @@
   "Code block": "Bloc de code",
   "Link": "Lien",
   "Text": "Texte",
-  "Address": "Adresse"
+  "Address": "Adresse",
+  "Retry": "Réessayer",
+  "Retry all": "Tout réessayer",
+  "Delete all": "Tout supprimer",
+  "Sending…": "Envoi…",
+  "Sent": "Envoyé",
+  "Message sending failed: {e}": "Échec de l'envoi du message : {e}"
 }

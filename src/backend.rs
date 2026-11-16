@@ -970,6 +970,30 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                             }
                         }
                     }
+                    Cmd::Retry(room, item) => {
+                        if let Some(s) = accounts.get_mut(cur)
+                            && let Some(tl) = s.timeline(&room).await
+                        {
+                            for i in tl.items().await.iter() {
+                                if let Some(e) = i.as_event()
+                                    && matches!(
+                                        e.send_state(),
+                                        Some(EventSendState::SendingFailed { .. })
+                                    )
+                                    && item.as_ref().is_none_or(|id| {
+                                        e.transaction_id().is_some_and(|t| t.as_str() == id)
+                                    })
+                                    && let Some(h) = e.local_echo_send_handle()
+                                    && let Err(e) = h.unwedge().await
+                                {
+                                    eprintln!("maser: retry: {e}");
+                                }
+                            }
+                            // (A failure of the network's stops the room's whole queue, until
+                            // told otherwise.)
+                            tl.room().send_queue().set_enabled(true);
+                        }
+                    }
                     // Every version of a message: the original, then its edits in order.
                     Cmd::History(room, event) => {
                         if let Some(s) = accounts.get_mut(cur)

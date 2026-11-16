@@ -442,5 +442,11 @@
   "Link": "Link",
   "Text": "Text",
   "Address": "Address",
-  "The browser blocked the login page: allow pop-ups for this site": "The browser blocked the login page: allow pop-ups for this site"
+  "The browser blocked the login page: allow pop-ups for this site": "The browser blocked the login page: allow pop-ups for this site",
+  "Retry": "Retry",
+  "Retry all": "Retry all",
+  "Delete all": "Delete all",
+  "Sending…": "Sending…",
+  "Sent": "Sent",
+  "Message sending failed: {e}": "Message sending failed: {e}"
 }

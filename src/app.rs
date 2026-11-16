@@ -1157,6 +1157,12 @@ impl eframe::App for Maser {
                             self.send(Cmd::Save(m.source.clone(), path.into()));
                         }
                     }
+                    // retry sends again all that failed to send in the open room.
+                    None if k == "retry" => {
+                        if let Some(room) = self.selected.clone() {
+                            self.send(Cmd::Retry(room, None));
+                        }
+                    }
                     None if k == "call" => {
                         if let Some(id) = self.selected.clone() {
                             self.call(id);
