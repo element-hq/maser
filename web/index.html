@@ -16,10 +16,11 @@
 <div id="loading">Loading maser…</div>
 <script type="module">
   import init from './maser.js'
-  // Cmd/Ctrl-[ and -] step through maser's history, not the browser's (eframe only keeps a
-  // fixed list of shortcuts from the browser).
+  // Shortcuts the browser would take for itself and eframe does not keep from it (it keeps a
+  // fixed list): Cmd/Ctrl-[ and -] step through maser's history; B, I, U and D format; K
+  // switches room. (Not with Shift or Alt: the developer tools' keys stay the browser's.)
   addEventListener('keydown', e => {
-    if ((e.metaKey || e.ctrlKey) && (e.key === '[' || e.key === ']')) e.preventDefault()
+    if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && '[]biudk'.includes(e.key)) e.preventDefault()
   }, true)
   const loading = document.getElementById('loading')
   try {
