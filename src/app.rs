@@ -380,6 +380,16 @@ impl Maser {
         self.send_off();
     }
 
+    /// Show this account's rooms and no other's.
+    pub(crate) fn solo(&mut self, user: &OwnedUserId) {
+        self.set_account(user, None, Some(true));
+        for a in self.accounts.clone() {
+            if a.user != *user {
+                self.set_account(&a.user, None, Some(false));
+            }
+        }
+    }
+
     /// Tell the SDK side which accounts are toggled off.
     // ponytail: an account that is off still syncs, its rooms are only left out; stop its sync if
     // that costs.

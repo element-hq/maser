@@ -648,7 +648,8 @@ impl Maser {
             });
     }
 
-    /// Our accounts, at the top of the rail: a click of either button opens that account's menu.
+    /// Our accounts, at the top of the rail: a click shows that account's rooms alone, a
+    /// shift-click turns it on or off beside the others, and a right-click opens its menu.
     /// One that is off is greyed out; while several are on, each has its colour as a line to its
     /// left.
     fn account_rail(
@@ -676,6 +677,13 @@ impl Maser {
             if resp.secondary_clicked() {
                 egui::Popup::open_id(ui.ctx(), egui::Popup::default_response_id(&resp));
             }
+            if resp.clicked() {
+                if ui.input(|i| i.modifiers.shift) {
+                    self.set_account(&a.user, None, Some(!on));
+                } else {
+                    self.solo(&a.user);
+                }
+            }
             if on {
                 self.account_line(
                     ui,
@@ -697,7 +705,9 @@ impl Maser {
                 ui.ctx().data_mut(|d| d.remove_temp::<usize>(open));
                 egui::Popup::open_id(ui.ctx(), egui::Popup::default_response_id(&resp));
             }
+            // (Opened above and by the hook, not by a click.)
             egui::Popup::menu(&resp)
+                .open_memory(None)
                 .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
                 .style(menu_style)
                 .show(|ui| self.account_menu(ui, &a, on));
