@@ -731,6 +731,8 @@ impl Maser {
                 self.history = Some((id.to_owned(), None));
                 self.send(Cmd::History(room, id.to_owned()));
             }
+        } else if let Some(id) = url.strip_prefix("maser:original/") {
+            self.translated.remove(id);
         } else if url == "maser:fold" {
             // (A run of state changes opened out or put back: the timeline did that where it was
             // clicked.)

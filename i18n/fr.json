@@ -446,5 +446,8 @@
   "Sending…": "Envoi…",
   "Sent": "Envoyé",
   "Message sending failed: {e}": "Échec de l'envoi du message : {e}",
-  "Discovering login mechanisms…": "Recherche des méthodes de connexion…"
+  "Discovering login mechanisms…": "Recherche des méthodes de connexion…",
+  "Translate": "Traduire",
+  "(translated)": "(traduit)",
+  "(translating…)": "(traduction…)"
 }

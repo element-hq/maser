@@ -17,6 +17,7 @@ impl Maser {
             seen: Persisted::default(),
             layout_dirty: None,
             probed: None,
+            translated: HashMap::new(),
             verified: None,
             verify: Verify::Idle,
             recovery_key: String::new(),

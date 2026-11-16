@@ -975,6 +975,12 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                             }
                         }
                     }
+                    Cmd::Translate(jobs, to) => {
+                        #[cfg(target_arch = "wasm32")]
+                        crate::spawn(crate::translate::run(jobs, to, ui.clone()));
+                        #[cfg(not(target_arch = "wasm32"))]
+                        let _ = (jobs, to);
+                    }
                     Cmd::Retry(room, item) => {
                         if let Some(s) = accounts.get_mut(cur)
                             && let Some(tl) = s.timeline(&room).await

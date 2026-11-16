@@ -733,6 +733,16 @@ impl Maser {
                         } else {
                             text
                         };
+                        // Translated: that in its place, marked (a click on the mark puts it back).
+                        let text = match self.translated.get(&i.id) {
+                            Some(Some(t)) => Text::plain(&format!("{lead}{t}"), BODY, colour)
+                                .leading(LINE)
+                                .note(tr("(translated)"), &format!("maser:original/{}", i.id)),
+                            Some(None) => {
+                                text.note(tr("(translating…)"), &format!("maser:original/{}", i.id))
+                            }
+                            None => text,
+                        };
                         // Element Web's group layout, measured off it: a new sender's avatar 16 px
                         // under the last line before it (3 of them that line's own), the name 4 px
                         // lower than the avatar's top, and 5 px between the name and the body (so
@@ -1055,6 +1065,7 @@ impl Maser {
                         {
                             let acts: Vec<(&'static str, &str)> = [
                                 ("retry", tr("Retry")),
+                                ("translate", tr("Translate")),
                                 ("react", tr("React")),
                                 ("reply", tr("Reply")),
                                 ("threads", tr("Reply in thread")),
@@ -1067,6 +1078,9 @@ impl Maser {
                                 "retry" => i.failed.is_some(),
                                 "more" => true,
                                 _ if !i.remote() => false,
+                                "translate" => {
+                                    crate::translate::AVAILABLE && media.is_none() && loc.is_none()
+                                }
                                 "threads" => !self.in_thread,
                                 "edit" => i.editable,
                                 _ => true,
@@ -1119,6 +1133,7 @@ impl Maser {
                                 }
                                 match act {
                                     "reply" => self.start_reply(i),
+                                    "translate" => self.translate_from(&i.id),
                                     "retry" => {
                                         if let Some(room) = self.selected.clone() {
                                             self.send(Cmd::Retry(room, Some(i.id.clone())));
