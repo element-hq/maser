@@ -42,7 +42,6 @@ mod timeline;
 #[cfg_attr(target_arch = "wasm32", path = "web/update.rs")]
 mod update;
 mod video;
-#[cfg_attr(target_arch = "wasm32", path = "web/voice.rs")]
 mod voice;
 
 use {

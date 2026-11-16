@@ -4,8 +4,27 @@
 //! ponytail: only Ogg Opus plays here (other audio stays a file card), and a message is decoded
 //! whole before it plays; stream it if hour-long ones turn up.
 
+//! The sound itself is the target's: cpal and libopus natively; in a browser (web/voice.rs)
+//! WebAudio for the microphone and the speaker, and its own Opus.
+
 use super::*;
 use std::{collections::VecDeque, sync::Mutex};
+
+#[cfg(target_arch = "wasm32")]
+#[path = "web/voice.rs"]
+mod web;
+#[cfg(target_arch = "wasm32")]
+use web::{Mic, Speaker, close, mic_error};
+
+#[cfg(not(target_arch = "wasm32"))]
+type Mic = cpal::Stream;
+#[cfg(not(target_arch = "wasm32"))]
+type Speaker = cpal::Stream;
+/// (Natively a microphone that opened stays open.)
+#[cfg(not(target_arch = "wasm32"))]
+fn mic_error(_: &Mic) -> Option<String> {
+    None
+}
 
 const RATE: usize = 48_000;
 /// An Opus frame: 20 ms.
@@ -19,18 +38,16 @@ pub(crate) const BARS: usize = 100;
 /// The preview's key, where a message's is its media's.
 const PREVIEW: &str = "voice preview";
 
-/// `pcm` as an Ogg Opus file.
-pub(crate) fn encode(pcm: &[i16]) -> Result<Vec<u8>, String> {
-    use audiopus::{Application, Bitrate, Channels, SampleRate, coder::Encoder};
+/// How many 20 ms frames `samples` of sound and the `skip` an encoder holds back take.
+fn frames(samples: usize, skip: usize) -> usize {
+    (samples + skip).div_ceil(FRAME).max(1)
+}
+
+/// Opus packets (a frame each, of `samples` of sound after the `skip` the encoder held back)
+/// as an Ogg Opus file.
+fn mux(packets: &[Vec<u8>], samples: usize, skip: usize) -> Result<Vec<u8>, String> {
     use ogg::writing::{PacketWriteEndInfo as End, PacketWriter};
-    let e = |e: audiopus::Error| e.to_string();
     let io = |e: std::io::Error| e.to_string();
-    let mut enc =
-        Encoder::new(SampleRate::Hz48000, Channels::Mono, Application::Voip).map_err(e)?;
-    enc.set_bitrate(Bitrate::BitsPerSecond(24_000)).map_err(e)?;
-    // What the encoder holds back: a decoder drops that much from the start, so that much more
-    // (silence) goes in at the end.
-    let skip = enc.lookahead().map_err(e)? as usize;
     let mut head = b"OpusHead\x01\x01".to_vec();
     head.extend((skip as u16).to_le_bytes());
     head.extend((RATE as u32).to_le_bytes());
@@ -39,26 +56,74 @@ pub(crate) fn encode(pcm: &[i16]) -> Result<Vec<u8>, String> {
     out.write_packet(head, 1, End::EndPage, 0).map_err(io)?;
     let tags = b"OpusTags\x05\0\0\0maser\0\0\0\0".to_vec();
     out.write_packet(tags, 1, End::EndPage, 0).map_err(io)?;
-    let frames = (pcm.len() + skip).div_ceil(FRAME).max(1);
-    let mut packet = [0u8; 1500];
-    for n in 0..frames {
-        let mut frame = [0i16; FRAME];
-        let from = pcm.get(n * FRAME..).unwrap_or_default();
-        let from = &from[..from.len().min(FRAME)];
-        frame[..from.len()].copy_from_slice(from);
-        let len = enc.encode(&frame, &mut packet).map_err(e)?;
+    for (n, packet) in packets.iter().enumerate() {
         // (The last page's position is where the sound ends, short of its last frame's.)
-        let (end, at) = match n + 1 == frames {
-            true => (End::EndStream, pcm.len() + skip),
-            false => (End::NormalPacket, (n + 1) * FRAME),
+        let (end, at) = match n + 1 == packets.len() {
+            true => (End::EndStream, samples + skip),
+            false => (End::NormalPacket, ((n + 1) * FRAME).min(samples + skip)),
         };
-        out.write_packet(packet[..len].to_vec(), 1, end, at as u64)
+        out.write_packet(packet.clone(), 1, end, at as u64)
             .map_err(io)?;
     }
     Ok(out.into_inner())
 }
 
+/// `pcm` as an Ogg Opus file.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn encode(pcm: &[i16]) -> Result<Vec<u8>, String> {
+    use audiopus::{Application, Bitrate, Channels, SampleRate, coder::Encoder};
+    let e = |e: audiopus::Error| e.to_string();
+    let mut enc =
+        Encoder::new(SampleRate::Hz48000, Channels::Mono, Application::Voip).map_err(e)?;
+    enc.set_bitrate(Bitrate::BitsPerSecond(24_000)).map_err(e)?;
+    // What the encoder holds back: a decoder drops that much from the start, so that much more
+    // (silence) goes in at the end.
+    let skip = enc.lookahead().map_err(e)? as usize;
+    let mut packets = Vec::new();
+    let mut packet = [0u8; 1500];
+    for n in 0..frames(pcm.len(), skip) {
+        let mut frame = [0i16; FRAME];
+        let from = pcm.get(n * FRAME..).unwrap_or_default();
+        let from = &from[..from.len().min(FRAME)];
+        frame[..from.len()].copy_from_slice(from);
+        let len = enc.encode(&frame, &mut packet).map_err(e)?;
+        packets.push(packet[..len].to_vec());
+    }
+    mux(&packets, pcm.len(), skip)
+}
+
+/// `pcm` as an Ogg Opus file, made off the interface's thread (natively) or by the browser.
+pub(crate) async fn to_ogg(pcm: Arc<Vec<i16>>) -> Result<Vec<u8>, String> {
+    #[cfg(not(target_arch = "wasm32"))]
+    return crate::spawn_blocking(move || encode(&pcm))
+        .await
+        .map_err(|e| e.to_string())?;
+    #[cfg(target_arch = "wasm32")]
+    {
+        // ponytail: libopus's lookahead at 48 kHz, which is what browsers encode with; they do
+        // not say. Off by a few ms of leading sound if one differs.
+        const SKIP: usize = 312;
+        let mut padded = pcm.to_vec();
+        padded.resize(frames(pcm.len(), SKIP) * FRAME, 0);
+        mux(&web::encode(padded).await?, pcm.len(), SKIP)
+    }
+}
+
+/// The sound of a voice message's file, likewise.
+pub(crate) async fn from_ogg(bytes: Vec<u8>) -> Result<Vec<i16>, String> {
+    #[cfg(not(target_arch = "wasm32"))]
+    return crate::spawn_blocking(move || decode(&bytes))
+        .await
+        .map_err(|e| e.to_string())?;
+    #[cfg(target_arch = "wasm32")]
+    web::decode(bytes).await.map(|mut pcm| {
+        pcm.truncate(LONGEST);
+        pcm
+    })
+}
+
 /// The sound of an Ogg Opus file (mixed down to mono).
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn decode(bytes: &[u8]) -> Result<Vec<i16>, String> {
     use audiopus::{Channels, SampleRate, coder::Decoder};
     let mut file = ogg::PacketReader::new(std::io::Cursor::new(bytes));
@@ -185,22 +250,30 @@ impl Play {
 /// A message's sound on the default speaker (paused at first); it stops when dropped.
 pub(crate) struct Player {
     play: Arc<Mutex<Play>>,
-    _speaker: cpal::Stream,
+    _speaker: Speaker,
 }
 
 impl Player {
     fn new(pcm: Arc<Vec<i16>>, speed: f32) -> Result<Self, String> {
-        use cpal::traits::{DeviceTrait, HostTrait};
-        let dev = cpal::default_host()
-            .default_output_device()
-            .ok_or("no speaker")?;
-        let cfg = dev.default_output_config().map_err(|e| e.to_string())?;
+        #[cfg(not(target_arch = "wasm32"))]
+        let (dev, cfg) = {
+            use cpal::traits::{DeviceTrait, HostTrait};
+            let dev = cpal::default_host()
+                .default_output_device()
+                .ok_or("no speaker")?;
+            let cfg = dev.default_output_config().map_err(|e| e.to_string())?;
+            (dev, cfg)
+        };
+        #[cfg(not(target_arch = "wasm32"))]
         let (step, ch) = (
             RATE as f32 / cfg.sample_rate().0 as f32,
             cfg.channels() as usize,
         );
+        // (A browser's takes 48 kHz mono as it is.)
+        #[cfg(target_arch = "wasm32")]
+        let (step, ch) = (1.0f32, 1usize);
         // (MASER_MUTE: tests should not be heard.)
-        let volume = match std::env::var_os("MASER_MUTE") {
+        let volume = match crate::env::var_os("MASER_MUTE") {
             Some(_) => 0.0,
             None => 1.0,
         };
@@ -234,13 +307,17 @@ impl Player {
                 frame.fill((last * (1.0 - frac) + cur * frac) * volume);
             }
         };
+        #[cfg(not(target_arch = "wasm32"))]
         let _speaker = crate::rtc::devices::speaker(&dev, cfg, source)?;
+        #[cfg(target_arch = "wasm32")]
+        let _speaker = web::speaker(source)?;
         Ok(Self { play, _speaker })
     }
 }
 
 /// Stop a stream that is about to be dropped. (cpal's can hold a handle to itself, its
 /// disconnect listener, and so outlive the drop: paused first, the microphone is let go.)
+#[cfg(not(target_arch = "wasm32"))]
 fn close(stream: &cpal::Stream) {
     let _ = cpal::traits::StreamTrait::pause(stream);
 }
@@ -262,7 +339,7 @@ impl Drop for Recording {
 /// A recording, in the composer: being made, then (stopped) ready to hear and send.
 pub(crate) struct Recording {
     /// The microphone and what it has heard, until stopped.
-    live: Option<(cpal::Stream, Arc<Mutex<Vec<i16>>>)>,
+    live: Option<(Mic, Arc<Mutex<Vec<i16>>>)>,
     pcm: Arc<Vec<i16>>,
     wave: Vec<f32>,
     error: Option<String>,
@@ -282,9 +359,11 @@ impl Maser {
     pub(crate) fn record_voice(&mut self) {
         let heard = Arc::new(Mutex::new(Vec::new()));
         let sink = heard.clone();
-        let mic = crate::rtc::devices::microphone(self.layout.mic.as_deref(), move |pcm| {
-            sink.lock().unwrap().extend(pcm)
-        });
+        let heard_more = move |pcm: Vec<i16>| sink.lock().unwrap().extend(pcm);
+        #[cfg(not(target_arch = "wasm32"))]
+        let mic = crate::rtc::devices::microphone(self.layout.mic.as_deref(), heard_more);
+        #[cfg(target_arch = "wasm32")]
+        let mic = web::microphone(self.layout.mic.as_deref(), heard_more);
         let (live, error) = match mic {
             Ok(mic) => (Some((mic, heard)), None),
             Err(e) => (None, Some(e)),
@@ -336,6 +415,10 @@ impl Maser {
         let Some(mut rec) = self.voice.recording.take() else {
             return false;
         };
+        // (A browser's microphone is refused, or not, after it was asked for.)
+        if let Some(e) = rec.live.as_ref().and_then(|(mic, _)| mic_error(mic)) {
+            (rec.live, rec.error) = (None, Some(e));
+        }
         let (mut stop, mut send, mut close) = (false, false, false);
         ui.horizontal(|ui| {
             ui.add_space(left - ui.spacing().item_spacing.x);
@@ -420,7 +503,7 @@ impl Maser {
                 self.voice.playing = Some((key, Some(p)));
             }
             Err(e) => {
-                eprintln!("maser: voice message: {e}");
+                crate::note(&format!("voice message: {e}"));
                 self.voice.playing = None;
             }
         }

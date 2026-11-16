@@ -49,6 +49,8 @@ emojis = "0.9"
 # The rich text composer (a spike): Element's editor model, from a sibling checkout.
 wysiwyg = { path = "../matrix-rich-text-editor/crates/wysiwyg" }
 widestring = "1"
+# Voice messages are Opus in Ogg: the container.
+ogg = "0.9"
 
 
 # MatrixRTC calling. Signalling: matrix-rust-rtc (../matrix-rust-rtc, local commits: no LiveKit
@@ -83,13 +85,12 @@ nokhwa = { version = "0.10", default-features = false }
 rfd = { version = "0.18", default-features = false }
 # Copied files, for pasting them as attachments (egui's own clipboard is this, but only hands over text and images).
 arboard = { version = "3.7", default-features = false }
-ogg = "0.9"
 audiopus = "0.2"
 # Video playback where the OS has no decoder to lend (Linux): FFmpeg, static (cross.sh builds it
 # and names it in FFMPEG_INCLUDE_DIR / FFMPEG_LIBS_DIR). Behind the `ffmpeg` feature.
 rusty_ffmpeg = { version = "0.17", optional = true }
 
-# The web build (web/build.sh): IndexedDB stores, the browser's fetch; no voice messages yet.
+# The web build (web/build.sh): IndexedDB stores, the browser's fetch, media and codecs.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 matrix-sdk = { path = "../matrix-rust-sdk/crates/matrix-sdk", default-features = false, features = ["js", "indexeddb"] }
 matrix-sdk-base = { path = "../matrix-rust-sdk/crates/matrix-sdk-base", default-features = false, features = ["js"] }
