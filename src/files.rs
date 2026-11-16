@@ -107,6 +107,20 @@ mod imp {
         path.to_string_lossy().into_owned()
     }
 
+    // The SDK's stores are IndexedDB databases named for their slot, `<dir>` and `<dir>::<store>`:
+    // that slot's are deleted, or with `under` every slot's beneath it too (each once its last
+    // connection closes, the browser sees to that).
+    #[wasm_bindgen::prelude::wasm_bindgen(
+        inline_js = "export async function drop_dbs(dir, under) {
+        for (const d of await indexedDB.databases())
+            if (d.name === dir || d.name.startsWith(dir + '::') || (under && d.name.startsWith(dir + '/')))
+                indexedDB.deleteDatabase(d.name)
+    }"
+    )]
+    extern "C" {
+        fn drop_dbs(dir: &str, under: bool) -> js_sys::Promise;
+    }
+
     /// Every key under `dir`, as what follows `dir/`.
     fn under(dir: &Path) -> Vec<String> {
         let (Some(s), prefix) = (storage(), key(dir) + "/") else {
@@ -180,6 +194,7 @@ mod imp {
     // ponytail: an account's IndexedDB databases stay behind when it is signed out (a new login
     // takes a name of its own, see `free_slot`); delete them by name if the space matters.
     pub(crate) fn clear(dir: &Path, keep: &str) {
+        let _ = drop_dbs(&key(dir), false);
         for rest in under(dir) {
             if !rest.contains('/') && rest != keep {
                 if let Some(s) = storage() {
@@ -190,6 +205,7 @@ mod imp {
     }
 
     pub(crate) fn remove_all(dir: &Path) {
+        let _ = drop_dbs(&key(dir), true);
         for rest in under(dir) {
             if let Some(s) = storage() {
                 let _ = s.remove_item(&key(&dir.join(rest)));
