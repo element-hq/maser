@@ -1167,6 +1167,12 @@ impl eframe::App for Maser {
                             self.send(Cmd::Save(m.source.clone(), path.into()));
                         }
                     }
+                    // logout signs the first account out (unasked).
+                    None if k == "logout" => {
+                        if let Some(a) = self.accounts.first() {
+                            self.send(Cmd::Logout(a.user.clone()));
+                        }
+                    }
                     // retry sends again all that failed to send in the open room.
                     None if k == "retry" => {
                         if let Some(room) = self.selected.clone() {
