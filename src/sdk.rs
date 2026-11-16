@@ -1806,11 +1806,19 @@ fn escape(text: &str) -> String {
 
 /// A room's threads, the most recently active first, named by their first message and who sent it.
 /// The first `n` characters, and on to the end of the word they stop in: a preview's link is whole
-/// or absent. ponytail: a word is however long it is; cap it if a megabyte of base64 turns up in a
-/// room list.
+/// or absent. A long word counts as 20: it is likely a link, shown as a short pill, and what
+/// follows it is wanted too. ponytail: a word is however long it is; cap it if a megabyte of
+/// base64 turns up in a room list.
 fn clip(s: &str, n: usize) -> &str {
-    let cut = s.char_indices().nth(n).map_or(s.len(), |(i, _)| i);
-    &s[..cut + s[cut..].find(char::is_whitespace).unwrap_or(s.len() - cut)]
+    let (mut end, mut count) = (0, 0);
+    for w in s.split_inclusive(char::is_whitespace) {
+        if count >= n {
+            break;
+        }
+        count += w.chars().count().min(20);
+        end += w.len();
+    }
+    s[..end].trim_end()
 }
 
 #[test]
@@ -1821,6 +1829,12 @@ fn clip_keeps_words_whole() {
     );
     assert_eq!(clip("short", 80), "short");
     assert_eq!(clip("héllo wörld", 5), "héllo");
+    // (A permalink does not use the preview up: what follows its pill shows.)
+    let link = format!(
+        "(flagging https://matrix.to/#/{} in case it melts)",
+        "x".repeat(120)
+    );
+    assert_eq!(clip(&link, 80), link);
 }
 
 pub(crate) async fn list_threads(room: &Room) -> Vec<ThreadRow> {
