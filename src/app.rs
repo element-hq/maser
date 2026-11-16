@@ -47,7 +47,7 @@ impl Maser {
             panel_was: Panel::None,
             panel_back: false,
             hairline: 0.0,
-            hs: std::env::var("MASER_HS").unwrap_or_default(),
+            hs: crate::env::var("MASER_HS").unwrap_or_default(),
             status: String::new(),
             user: String::new(),
             pass: String::new(),
@@ -633,7 +633,7 @@ impl Maser {
             }
         }
         if self.layout != self.seen {
-            if std::env::var_os("MASER_TRACE").is_some() {
+            if crate::env::var_os("MASER_TRACE").is_some() {
                 eprintln!(
                     "layout: {:?} {:?} -> {:?}",
                     ctx.input(|i| i.viewport().outer_rect),
@@ -796,7 +796,7 @@ impl eframe::App for Maser {
     fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
         // (A scripted run does not take the keyboard from whatever has it, but is to behave as
         // though it had: widgets only have the focus in a window that does.)
-        if std::env::var_os("MASER_KEYS").is_some() {
+        if crate::env::var_os("MASER_KEYS").is_some() {
             raw.focused = true;
         }
         raw.events.append(&mut self.inject);
@@ -842,7 +842,7 @@ impl eframe::App for Maser {
         }
         // MASER_TRACE: what asked for this frame, about once a second (for when it paints without
         // pause).
-        if std::env::var_os("MASER_TRACE").is_some()
+        if crate::env::var_os("MASER_TRACE").is_some()
             && ui.ctx().current_pass_index() == 0
             && ui.ctx().cumulative_frame_nr() % 60 == 0
         {
@@ -888,12 +888,12 @@ impl eframe::App for Maser {
         if self.logged_in {
             // Smoke test hooks: MASER_OPEN=<room name substring>, MASER_PANEL=members.
             if self.selected.is_none()
-                && let Ok(want) = std::env::var("MASER_OPEN")
+                && let Ok(want) = crate::env::var("MASER_OPEN")
                 && let Some(r) = self.rooms.iter().find(|r| r.name.contains(&want))
             {
                 let id = r.id.clone();
                 self.open(id.clone());
-                if std::env::var("MASER_PANEL").is_ok() {
+                if crate::env::var("MASER_PANEL").is_ok() {
                     self.panel = Panel::Members;
                     self.send(Cmd::Members(id));
                 }
@@ -999,10 +999,10 @@ impl eframe::App for Maser {
                 };
             }
             if self.switcher.is_none()
-                && let Ok(q) = std::env::var("MASER_SWITCHER")
+                && let Ok(q) = crate::env::var("MASER_SWITCHER")
             {
                 self.switcher = Some((q, 0));
-                unsafe { std::env::remove_var("MASER_SWITCHER") };
+                unsafe { crate::env::remove_var("MASER_SWITCHER") };
             }
             // Smoke test: MASER_KEYS="down up enter wait:30 wheel:400" injects one step per frame
             // once a room is open and settled (wheel scrolls the timeline up by logical
@@ -1010,11 +1010,11 @@ impl eframe::App for Maser {
             if self.rescroll == 0
                 && (!self.items.is_empty()
                     || (self.selected.is_none() && self.restore_room.is_none()))
-                && let Ok(keys) = std::env::var("MASER_KEYS")
+                && let Ok(keys) = crate::env::var("MASER_KEYS")
             {
                 ctx.request_repaint(); // steps are per frame; an idle app paints none
                 let (k, rest) = keys.trim().split_once(' ').unwrap_or((keys.trim(), ""));
-                if std::env::var_os("MASER_TRACE").is_some()
+                if crate::env::var_os("MASER_TRACE").is_some()
                     && !k.starts_with("wait")
                     && !k.starts_with("until")
                     && !(k.starts_with("sas") && !matches!(self.verify, Verify::Emoji(_)))
@@ -1724,9 +1724,9 @@ impl eframe::App for Maser {
                 }
                 unsafe {
                     if next.trim().is_empty() {
-                        std::env::remove_var("MASER_KEYS")
+                        crate::env::remove_var("MASER_KEYS")
                     } else {
-                        std::env::set_var("MASER_KEYS", next.trim())
+                        crate::env::set_var("MASER_KEYS", next.trim())
                     }
                 };
                 ctx.request_repaint();
@@ -1883,10 +1883,10 @@ impl eframe::App for Maser {
             self.main(ui); // empty skeleton in the saved layout
         } else {
             // Smoke test: MASER_LOGIN="user:password" logs in from the login page, at MASER_HS.
-            if let Ok(up) = std::env::var("MASER_LOGIN")
+            if let Ok(up) = crate::env::var("MASER_LOGIN")
                 && let Some((u, p)) = up.split_once(':')
             {
-                unsafe { std::env::remove_var("MASER_LOGIN") };
+                unsafe { crate::env::remove_var("MASER_LOGIN") };
                 (self.user, self.pass) = (u.to_owned(), p.to_owned());
                 self.password_login();
             }
@@ -1897,7 +1897,7 @@ impl eframe::App for Maser {
             ctx.request_repaint_after(std::time::Duration::from_millis(50));
             if t0.elapsed().as_secs_f64() > *wait {
                 // MASER_SHOTS=n: a series `path.1.png … path.n.png` 100 ms apart, then exit.
-                let series: u32 = std::env::var("MASER_SHOTS")
+                let series: u32 = crate::env::var("MASER_SHOTS")
                     .ok()
                     .and_then(|n| n.parse().ok())
                     .unwrap_or(1);

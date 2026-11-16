@@ -1453,6 +1453,40 @@ fn main() {
     .expect("eframe");
 }
 
+/// The test hooks' environment (`MASER_KEYS` and friends): the process's own natively; in a
+/// browser, which has none, the page's query string (`?MASER_KEYS=later&MASER_HS=...`).
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use std::env;
+#[cfg(target_arch = "wasm32")]
+pub(crate) mod env {
+    use std::{cell::RefCell, collections::HashMap, ffi::OsString};
+    thread_local! {
+        static VARS: RefCell<HashMap<String, String>> = RefCell::new(
+            web_sys::window()
+                .and_then(|w| w.location().search().ok())
+                .unwrap_or_default()
+                .trim_start_matches('?')
+                .split('&')
+                .filter_map(|kv| kv.split_once('='))
+                .filter_map(|(k, v)| Some((k.to_owned(), js_sys::decode_uri_component(v).ok()?.into())))
+                .collect(),
+        );
+    }
+    pub(crate) fn var(k: &str) -> Result<String, std::env::VarError> {
+        VARS.with_borrow(|v| v.get(k).cloned())
+            .ok_or(std::env::VarError::NotPresent)
+    }
+    pub(crate) fn var_os(k: &str) -> Option<OsString> {
+        var(k).ok().map(Into::into)
+    }
+    pub(crate) unsafe fn set_var(k: &str, value: &str) {
+        VARS.with_borrow_mut(|v| v.insert(k.to_owned(), value.to_owned()));
+    }
+    pub(crate) unsafe fn remove_var(k: &str) {
+        VARS.with_borrow_mut(|v| v.remove(k));
+    }
+}
+
 /// In a browser (web/): the app draws on the page's canvas, and the SDK's side of it runs on the
 /// page's own event loop, between frames (there is the one thread).
 #[cfg(target_arch = "wasm32")]

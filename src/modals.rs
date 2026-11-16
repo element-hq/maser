@@ -371,7 +371,7 @@ impl Maser {
         if self.verify == Verify::Idle && (self.verified != Some(false) || self.verify_later) {
             return;
         }
-        if std::env::var_os("MASER_TRACE").is_some() && ctx.current_pass_index() == 0 {
+        if crate::env::var_os("MASER_TRACE").is_some() && ctx.current_pass_index() == 0 {
             eprintln!(
                 "modal: t {:.3} {}",
                 t(),

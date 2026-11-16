@@ -870,7 +870,7 @@ thread_local! {
 /// the real clipboard is not theirs.)
 #[cfg(not(target_arch = "wasm32"))]
 fn clipboard<T>(f: impl FnOnce(&mut arboard::Clipboard) -> Option<T>) -> Option<T> {
-    if std::env::var_os("MASER_KEYS").is_some() {
+    if crate::env::var_os("MASER_KEYS").is_some() {
         return None;
     }
     CLIPBOARD.with_borrow_mut(|c| {
