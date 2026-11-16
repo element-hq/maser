@@ -17,5 +17,5 @@ if [ "$PROFILE" = release ]; then
   wasm-opt -Oz --enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext --enable-mutable-globals \
     --enable-reference-types --strip-debug --strip-producers "$f" -o "$f"
 fi
-printf '%-8s raw %6d KB  gzip %6d KB  brotli %6d KB\n' "$PROFILE" $(( $(stat -f%z "$f") / 1024 )) \
+printf '%-8s raw %6d KB  gzip %6d KB  brotli %6d KB\n' "$PROFILE" $(( $(wc -c < "$f") / 1024 )) \
   $(( $(gzip -9c "$f" | wc -c) / 1024 )) $(( $(brotli -c -q 11 "$f" 2>/dev/null | wc -c) / 1024 ))
