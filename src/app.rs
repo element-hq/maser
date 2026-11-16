@@ -1739,12 +1739,18 @@ impl eframe::App for Maser {
             // Drag and drop onto the window: the first file goes to the open room's upload preview.
             let (dropped, hovering) = ctx.input(|i| {
                 (
-                    i.raw.dropped_files.first().map(|f| f.path().to_path_buf()),
+                    i.raw.dropped_files.first().and_then(files::dropped),
                     !i.raw.hovered_files.is_empty(),
                 )
             });
             if let Some(path) = dropped {
                 self.dropped = Some((path, ctx.input(|i| i.pointer.latest_pos()), t()));
+            }
+            // (In a browser a file to send arrives a while after it was dropped or chosen, the
+            // menu it was chosen from long closed.)
+            #[cfg(target_arch = "wasm32")]
+            if let Some(path) = files::pick(false, "attach", false, false).pop() {
+                self.drop_at(ctx, path, None);
             }
             // A file dragged over the window (or dropped on it) brings it forward: the preview is
             // then answered without a first click that only raises the window (and can cancel it).

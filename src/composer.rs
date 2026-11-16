@@ -1090,9 +1090,11 @@ impl Maser {
                         } else if self.compose == Compose::New {
                             let plus = self.icon_button(ui, "plus");
                             egui::Popup::menu(&plus).style(menu_style).show(|ui| {
-                                if ui.button(tr("Send attachment")).clicked()
-                                    && let Some(id) = self.selected.clone()
-                                    && let Some(path) = files::pick(false).into_iter().next()
+                                let clicked = ui.button(tr("Send attachment")).clicked();
+                                if let Some(id) = self.selected.clone()
+                                    && let Some(path) = files::pick(clicked, "attach", false, false)
+                                        .into_iter()
+                                        .next()
                                 {
                                     self.upload(id, path);
                                 }

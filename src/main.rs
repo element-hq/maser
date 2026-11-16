@@ -1548,6 +1548,8 @@ fn create(
             ..Default::default()
         };
     });
+    #[cfg(target_arch = "wasm32")]
+    files::init(&cc.egui_ctx);
     let ui = UiSender {
         tx: ui_tx,
         ctx: cc.egui_ctx.clone(),

@@ -82,8 +82,7 @@ pub(crate) fn tiles(ctx: &egui::Context) -> walkers::HttpTiles {
 /// Decode a local image with its EXIF orientation applied (phone photos are stored rotated).
 pub(crate) fn load_image(path: &std::path::Path) -> Option<image::DynamicImage> {
     use image::ImageDecoder;
-    let mut dec = image::ImageReader::open(path)
-        .ok()?
+    let mut dec = image::ImageReader::new(std::io::Cursor::new(crate::files::read(path)?))
         .with_guessed_format()
         .ok()?
         .into_decoder()
@@ -162,9 +161,9 @@ pub(crate) fn thumbnail(
 )> {
     use matrix_sdk::attachment::{BaseImageInfo, Thumbnail};
     let img = load_image(path)?;
-    let size = std::fs::metadata(path).ok().map(|m| m.len());
+    let size = crate::files::len(path);
     // (Its size as sent is in points: a retina screenshot's is half its pixels.)
-    let scale = std::fs::read(path).map_or(1, |b| png_scale(&b));
+    let scale = crate::files::read(path).map_or(1, |b| png_scale(&b));
     let (w, h) = (img.width() / scale, img.height() / scale);
     let t = if w > 800 || h > 800 {
         img.thumbnail(800, 800)

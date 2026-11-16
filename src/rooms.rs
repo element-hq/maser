@@ -676,11 +676,13 @@ impl Maser {
                     &f.name
                 },
             );
-            if resp
+            let clicked = resp
                 .on_hover_cursor(egui::CursorIcon::PointingHand)
                 .on_hover_text(tr("Choose a picture"))
-                .clicked()
-                && let Some(path) = files::pick_images(false).into_iter().next()
+                .clicked();
+            if let Some(path) = files::pick(clicked, "avatar", false, true)
+                .into_iter()
+                .next()
             {
                 self.form_avatar(f, path);
             }
@@ -936,7 +938,7 @@ async fn save_pack(
 }
 
 async fn set_avatar(room: &Room, path: &Path) -> Result<(), String> {
-    let data = std::fs::read(path).map_err(|e| e.to_string())?;
+    let data = files::read(path).ok_or("cannot read the file")?;
     room.upload_avatar(
         &mime_guess2::from_path(path).first_or_octet_stream(),
         data,
@@ -1113,7 +1115,7 @@ pub(crate) fn run(client: Client, ui: UiSender, cmd: RoomCmd) {
                         .media()
                         .upload(
                             &mime_guess2::from_path(&path).first_or_octet_stream(),
-                            std::fs::read(&path).map_err(|e| e.to_string())?,
+                            files::read(&path).ok_or("cannot read the file")?,
                             None,
                         )
                         .await
