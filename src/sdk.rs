@@ -135,6 +135,13 @@ pub(crate) async fn set_section(
     Ok(())
 }
 
+/// A timeline's changes as they come. (`Send` where the SDK's futures are: not in a browser,
+/// which has the one thread.)
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) type Diffs = Pin<Box<dyn Stream<Item = Vec<VectorDiff<Arc<TimelineItem>>>> + Send>>;
+#[cfg(target_arch = "wasm32")]
+pub(crate) type Diffs = Pin<Box<dyn Stream<Item = Vec<VectorDiff<Arc<TimelineItem>>>>>>;
+
 pub(crate) use matrix_sdk_ui::timeline::thread_list_service::{
     ThreadListPaginationState, ThreadListService,
 };
@@ -147,40 +154,48 @@ pub(crate) async fn build_client(
     dir: &std::path::Path,
     known: bool,
 ) -> anyhow_lite::Result<Client> {
-    use matrix_sdk::{config::StoreConfig, cross_process_lock::CrossProcessLockConfig};
     // Persist state, crypto, the event cache and media (avatars, thumbnails, originals).
     let dir = dir.to_owned();
-    let _ = std::fs::create_dir_all(&dir);
-    // (Opened together: each takes tens of milliseconds, and launch waits for them all.)
-    let (media, state, crypto, events) = tokio::try_join!(
-        matrix_sdk_sqlite::SqliteMediaStore::open(&dir, None),
-        matrix_sdk_sqlite::SqliteStateStore::open(&dir, None),
-        matrix_sdk_sqlite::SqliteCryptoStore::open(&dir, None),
-        matrix_sdk_sqlite::SqliteEventCacheStore::open(&dir, None),
-    )
-    .map_err(|e| e.to_string())?;
     let builder = Client::builder();
     let builder = match known {
         true => builder.homeserver_url(hs),
         false => builder.server_name_or_homeserver_url(hs),
     };
-    let client = builder
-        .store_config(
-            StoreConfig::new(CrossProcessLockConfig::SingleProcess)
-                .state_store(state)
-                .crypto_store(crypto)
-                .event_cache_store(events)
-                .media_store(media),
+    #[cfg(not(target_arch = "wasm32"))]
+    let builder = {
+        use matrix_sdk::{config::StoreConfig, cross_process_lock::CrossProcessLockConfig};
+        let _ = std::fs::create_dir_all(&dir);
+        // (Opened together: each takes tens of milliseconds, and launch waits for them all.)
+        let (media, state, crypto, events) = tokio::try_join!(
+            matrix_sdk_sqlite::SqliteMediaStore::open(&dir, None),
+            matrix_sdk_sqlite::SqliteStateStore::open(&dir, None),
+            matrix_sdk_sqlite::SqliteCryptoStore::open(&dir, None),
+            matrix_sdk_sqlite::SqliteEventCacheStore::open(&dir, None),
         )
+        .map_err(|e| e.to_string())?;
+        builder
+            .store_config(
+                StoreConfig::new(CrossProcessLockConfig::SingleProcess)
+                    .state_store(state)
+                    .crypto_store(crypto)
+                    .event_cache_store(events)
+                    .media_store(media),
+            )
+            // Message search: an index of each room's events as the event cache receives them,
+            // kept beside the stores (as they are, unencrypted).
+            .search_index_store(
+                matrix_sdk::search_index::SearchIndexStoreKind::UnencryptedDirectory(
+                    dir.join("search"),
+                ),
+            )
+    };
+    // In a browser: the same four stores as IndexedDB databases named for the account's slot.
+    // (No message search there: its index is files.)
+    #[cfg(target_arch = "wasm32")]
+    let builder = builder.indexeddb_store(&dir.to_string_lossy(), None);
+    let client = builder
         // OAuth (MAS) access tokens are short-lived: refresh them, and persist the new ones.
         .handle_refresh_tokens()
-        // Message search: an index of each room's events as the event cache receives them, kept
-        // beside the stores (as they are, unencrypted).
-        .search_index_store(
-            matrix_sdk::search_index::SearchIndexStoreKind::UnencryptedDirectory(
-                dir.join("search"),
-            ),
-        )
         // Threads are timelines of their own: replies stay out of the room's, and are read apart.
         .with_threading_support(matrix_sdk::ThreadingSupport::Enabled {
             with_subscriptions: false,
@@ -202,7 +217,7 @@ pub(crate) async fn build_client(
         // then tried as the homeserver's own address too: say that it is neither.)
         .map_err(|e| tf!("No homeserver found at {hs} ({e})", hs, e))?;
     let (c, mut changes) = (client.clone(), client.subscribe_to_session_changes());
-    tokio::spawn(async move {
+    crate::spawn(async move {
         while let Ok(change) = changes.recv().await {
             match (change, c.session()) {
                 (
@@ -235,11 +250,7 @@ pub(crate) struct Sdk {
     pub(crate) sync: Arc<SyncService>,
     pub(crate) timelines: HashMap<OwnedRoomId, Arc<Timeline>>,
     /// The open room's live timeline: current items + the diff stream feeding them.
-    pub(crate) live: Option<(
-        Vector<Arc<TimelineItem>>,
-        Pin<Box<dyn Stream<Item = Vec<VectorDiff<Arc<TimelineItem>>>> + Send>>,
-        Arc<Timeline>,
-    )>,
+    pub(crate) live: Option<(Vector<Arc<TimelineItem>>, Diffs, Arc<Timeline>)>,
     /// Replied-to events we've asked the timeline to fetch details for.
     pub(crate) replies_fetched: HashSet<String>,
     /// Where this account's session and stores live.
@@ -254,21 +265,17 @@ pub(crate) struct Sdk {
     pub(crate) sas: Flow,
     pub(crate) call: Option<rtc::Call>,
     /// Follows who is typing in the open room.
-    pub(crate) typing: Option<tokio::task::JoinHandle<()>>,
+    pub(crate) typing: Option<crate::JoinHandle<()>>,
     /// The open thread's timeline (as `live`), whose it is (room, root event), and whether
     /// the command being handled is about it (`Cmd::InThread`).
-    pub(crate) thread: Option<(
-        Vector<Arc<TimelineItem>>,
-        Pin<Box<dyn Stream<Item = Vec<VectorDiff<Arc<TimelineItem>>>> + Send>>,
-        Arc<Timeline>,
-    )>,
+    pub(crate) thread: Option<(Vector<Arc<TimelineItem>>, Diffs, Arc<Timeline>)>,
     pub(crate) thread_of: Option<(OwnedRoomId, String)>,
     pub(crate) in_thread: bool,
     /// Threads per room for the room list, and the (activity, unread count) each was listed at.
     pub(crate) thread_rows: Arc<std::sync::Mutex<HashMap<OwnedRoomId, Vec<ThreadRow>>>>,
     pub(crate) listed: HashMap<OwnedRoomId, (u64, u64)>,
     /// The pass reading their unread state, while it runs.
-    pub(crate) thread_poll: Option<tokio::task::JoinHandle<()>>,
+    pub(crate) thread_poll: Option<crate::JoinHandle<()>>,
     /// The threads panel's list, of the room it is open on: kept to page on through (and it
     /// follows new replies).
     pub(crate) thread_list: Option<(OwnedRoomId, Arc<ThreadListService>)>,
@@ -417,7 +424,7 @@ impl Sdk {
         // Our own device's cross-signing state feeds the verify modal.
         let mut vs = client.encryption().verification_state();
         let (ui2, me) = (ui.clone(), client.user_id().map(|u| u.to_owned()));
-        tokio::spawn(async move {
+        crate::spawn(async move {
             loop {
                 let v = match vs.get() {
                     VerificationState::Unknown => None,
@@ -453,7 +460,7 @@ impl Sdk {
         });
         if std::env::var_os("MASER_TRACE").is_some() {
             let (c, mut bs) = (client.clone(), client.encryption().backups().state_stream());
-            tokio::spawn(async move {
+            crate::spawn(async move {
                 eprintln!(
                     "backup: t {:.3} {:?} recovery {:?}",
                     t(),
@@ -465,7 +472,7 @@ impl Sdk {
                 }
             });
             let c = client.clone();
-            tokio::spawn(async move {
+            crate::spawn(async move {
                 let mut reports = c.event_cache().subscribe_to_decryption_reports();
                 while let Some(r) = reports.next().await {
                     eprintln!("redecrypt: t {:.3} {r:?}", t());
@@ -488,7 +495,7 @@ impl Sdk {
                     }
                     // Off the handler: looking the request up takes the crypto lock the sync loop
                     // holds while dispatching.
-                    tokio::spawn(async move {
+                    crate::spawn(async move {
                         let Some(req) = client
                             .encryption()
                             .get_verification_request(&ev.sender, &ev.content.transaction_id)
@@ -529,7 +536,7 @@ impl Sdk {
                         return;
                     }
                     // (Off the handler, as above.)
-                    tokio::spawn(async move {
+                    crate::spawn(async move {
                         let e = client.encryption();
                         if let Some(req) =
                             e.get_verification_request(&ev.sender, &ev.event_id).await
@@ -547,7 +554,7 @@ impl Sdk {
             },
         );
         let c = client.clone();
-        tokio::spawn(async move {
+        crate::spawn(async move {
             for r in c.joined_rooms() {
                 if let Ok(Some(tags)) = r.tags().await {
                     note_section(r.room_id(), &tags);
@@ -619,8 +626,8 @@ impl Sdk {
                         return;
                     };
                     let c = &c["content"];
-                    let now = std::time::SystemTime::now()
-                        .duration_since(std::time::UNIX_EPOCH)
+                    let now = crate::SystemTime::now()
+                        .duration_since(crate::UNIX_EPOCH)
                         .map_or(0, |d| d.as_millis() as u64);
                     // (Two minutes is the longest a receiver honours; the server's stamp, should
                     // the sender's clock be off.)
@@ -672,7 +679,7 @@ impl Sdk {
         sync.start().await;
         // A sync that fails (the network gone, the laptop asleep) stops for good unless started
         // again: so it is, every few seconds until it runs. Each change of state is logged.
-        tokio::spawn({
+        crate::spawn({
             let (sync, who) = (
                 sync.clone(),
                 client.user_id().map(|u| u.to_string()).unwrap_or_default(),
@@ -686,7 +693,7 @@ impl Sdk {
                     // (Stopped by us, on logging out or switching the account off: Idle or
                     // Terminated, left alone.)
                     while matches!(state, State::Error(_)) {
-                        tokio::time::sleep(Duration::from_secs(5)).await;
+                        crate::sleep(Duration::from_secs(5)).await;
                         sync.start().await;
                         state = states.get();
                         if matches!(state, State::Error(_)) {
@@ -771,7 +778,7 @@ impl Sdk {
             return;
         }
         let (media, tx) = (self.client.media(), self.avatar_tx.clone());
-        tokio::spawn(async move {
+        crate::spawn(async move {
             for format in [
                 MediaFormat::Thumbnail(MediaThumbnailSettings::with_method(
                     Method::Scale,
@@ -814,7 +821,7 @@ pub(crate) fn fetch_avatar(
     square: bool,
 ) {
     {
-        tokio::spawn(async move {
+        crate::spawn(async move {
             let req = MediaRequestParameters {
                 source: MediaSource::Plain(uri.clone()),
                 format: MediaFormat::Thumbnail(MediaThumbnailSettings::with_method(
@@ -1207,8 +1214,8 @@ impl Sdk {
     /// count changes, and their unread state read from the event cache every time.
     pub(crate) async fn threads(&mut self, rooms: &mut [RoomSummary]) {
         const DAY: u64 = 86_400_000;
-        let day = (std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
+        let day = (crate::SystemTime::now()
+            .duration_since(crate::UNIX_EPOCH)
             .map(|d| d.as_millis() as u64)
             .unwrap_or(0))
         .saturating_sub(DAY);
@@ -1248,7 +1255,7 @@ impl Sdk {
                         .unwrap()
                         .insert(to.clone(), Default::default());
                     let (cache, room, to) = (self.reacted.clone(), room.clone(), to.clone());
-                    tokio::spawn(async move {
+                    crate::spawn(async move {
                         let body = room
                             .load_or_fetch_event(&to, None)
                             .await
@@ -1296,7 +1303,7 @@ impl Sdk {
             if (r.ts >= day || r.unread > 0) && self.listed.get(&r.id) != Some(&(r.ts, r.unread)) {
                 self.listed.insert(r.id.clone(), (r.ts, r.unread));
                 let (cache, id, room) = (self.thread_rows.clone(), r.id.clone(), room.clone());
-                tokio::spawn(async move {
+                crate::spawn(async move {
                     let mut rows = list_threads(&room).await;
                     thread_unread(&room, &mut rows).await;
                     cache.lock().unwrap().insert(id, rows);
@@ -1319,7 +1326,7 @@ impl Sdk {
         // it shows a tick or so late.
         if self.thread_poll.as_ref().is_none_or(|h| h.is_finished()) {
             let (cache, client) = (self.thread_rows.clone(), self.client.clone());
-            self.thread_poll = Some(tokio::spawn(async move {
+            self.thread_poll = Some(crate::spawn(async move {
                 let all: Vec<_> = cache
                     .lock()
                     .unwrap()
@@ -1744,7 +1751,7 @@ impl Sdk {
         for id in to_fetch {
             if self.replies_fetched.insert(id.to_string()) {
                 let tl = tl.clone();
-                tokio::spawn(async move {
+                crate::spawn(async move {
                     let _ = tl.fetch_details_for_event(&id).await;
                 });
             }
@@ -1928,12 +1935,81 @@ pub(crate) async fn room_topic(room: &Room) -> Option<(String, Option<String>)> 
 
 pub(crate) fn save_session(file: &std::path::Path, client: &Client, saved: Saved) {
     if let Ok(bytes) = serde_json::to_vec(&(client.homeserver().to_string(), saved)) {
-        let _ = std::fs::write(file, bytes);
+        files::write(file, &bytes);
     }
+}
+
+/// OIDC authorization-code login in a browser: the provider's page opens in another tab, which
+/// it sends back to `callback.html` beside ours; that page tells this one (which has the client
+/// the login was begun with) where it was sent, and closes.
+#[cfg(target_arch = "wasm32")]
+pub(crate) async fn oidc_login(client: &Client) -> anyhow_lite::Result<()> {
+    use wasm_bindgen::{JsCast, closure::Closure};
+    let js = |e: wasm_bindgen::JsValue| format!("{e:?}");
+    let window = web_sys::window().ok_or("no window")?;
+    let here = Url::parse(&window.location().href().map_err(js)?).map_err(|e| e.to_string())?;
+    let redirect = here.join("callback.html").map_err(|e| e.to_string())?;
+    // A provider (MAS) takes a web client's redirect only over https and on its `client_uri`'s
+    // host: served over http (a developer's localhost) we are a native app with a loopback
+    // redirect, as the desktop build is.
+    let dev = redirect.scheme() == "http";
+    let about = match dev {
+        true => Url::parse("https://github.com/element-hq/maser").unwrap(),
+        false => redirect.join("/").map_err(|e| e.to_string())?,
+    };
+    let metadata = ClientMetadata {
+        client_name: Some(Localized::new("maser".to_owned(), [])),
+        ..ClientMetadata::new(
+            if dev {
+                ApplicationType::Native
+            } else {
+                ApplicationType::Web
+            },
+            vec![OAuthGrantType::AuthorizationCode {
+                redirect_uris: vec![redirect.clone()],
+            }],
+            Localized::new(about, None),
+        )
+    };
+    let registration = ClientRegistrationData {
+        metadata: Raw::new(&metadata).map_err(|e| e.to_string())?,
+        static_registrations: None,
+    };
+    let oauth = client.oauth();
+    let data = oauth
+        .login(redirect, None, Some(registration), None)
+        .build()
+        .await
+        .map_err(|e| e.to_string())?;
+    let channel = web_sys::BroadcastChannel::new("maser-oidc").map_err(js)?;
+    let (tx, rx) = tokio::sync::oneshot::channel::<String>();
+    let mut tx = Some(tx);
+    let heard =
+        Closure::<dyn FnMut(web_sys::MessageEvent)>::new(move |e: web_sys::MessageEvent| {
+            if let (Some(tx), Some(url)) = (tx.take(), e.data().as_string()) {
+                let _ = tx.send(url);
+            }
+        });
+    channel.set_onmessage(Some(heard.as_ref().unchecked_ref()));
+    if !matches!(
+        window.open_with_url_and_target(data.url.as_str(), "_blank"),
+        Ok(Some(_))
+    ) {
+        channel.close();
+        return Err(tr("The browser blocked the login page: allow pop-ups for this site").into());
+    }
+    let url = rx.await;
+    channel.close();
+    let url = Url::parse(&url.map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    oauth
+        .finish_login(UrlOrQuery::Url(url))
+        .await
+        .map_err(|e| e.to_string())
 }
 
 /// OIDC authorization-code login: register as a native app with a loopback
 /// redirect, open the browser, catch the one redirect request, finish login.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) async fn oidc_login(client: &Client) -> anyhow_lite::Result<()> {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
@@ -1998,7 +2074,16 @@ pub(crate) async fn oidc_login(client: &Client) -> anyhow_lite::Result<()> {
         .map_err(|e| e.to_string())
 }
 
+/// Open a URL in another tab.
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn open_external(target: &str) {
+    if let Some(w) = web_sys::window() {
+        let _ = w.open_with_url_and_target(target, "_blank");
+    }
+}
+
 /// Hand a URL or file path to the platform's default handler (browser, viewer).
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn open_external(target: &str) {
     // Windows: rundll32 rather than `cmd /C start`, whose parser mangles `&` in query strings.
     let (cmd, args): (&str, &[&str]) = if cfg!(target_os = "macos") {
@@ -2202,7 +2287,7 @@ pub(crate) fn fetch_image(
     format: MediaFormat,
     max: (u32, u32),
 ) {
-    tokio::spawn(async move {
+    crate::spawn(async move {
         // (The key is `t:` or `f:` and the attachment's own.)
         let Ok(bytes) = download(&media, &ui, &key[2..], source, format).await else {
             return;
@@ -2235,7 +2320,7 @@ pub(crate) fn fetch_anim(
     source: MediaSource,
     max: u32,
 ) {
-    tokio::spawn(async move {
+    crate::spawn(async move {
         let bytes = media
             .get_media_content(
                 &MediaRequestParameters {
@@ -2247,7 +2332,7 @@ pub(crate) fn fetch_anim(
             .await
             .unwrap_or_default();
         let (ctx, name) = (ui.ctx.clone(), key.clone());
-        let frames = tokio::task::spawn_blocking(move || {
+        let frames = crate::spawn_blocking(move || {
             use image::AnimationDecoder;
             let (mut out, mut end, mut budget) = (vec![], 0.0, 64i64 << 20);
             let Ok(dec) = image::codecs::gif::GifDecoder::new(std::io::Cursor::new(&bytes)) else {
@@ -2312,7 +2397,11 @@ pub(crate) async fn download(
     // ponytail: a response without a Content-Length (total 0) shows no bar; fall back to the
     // event's size if servers omit it.
     let told = Arc::new(AtomicU64::new(0));
-    let report: Arc<dyn Fn(u64, u64) + Send + Sync> = Arc::new({
+    #[cfg(target_arch = "wasm32")]
+    type Report = Arc<dyn Fn(u64, u64)>;
+    #[cfg(not(target_arch = "wasm32"))]
+    type Report = Arc<dyn Fn(u64, u64) + Send + Sync>;
+    let report: Report = Arc::new({
         let (ui, key, told) = (ui.clone(), key.to_owned(), told.clone());
         move |got, total| {
             let pct = (got * 100).checked_div(total).unwrap_or(0).max(1);
@@ -2324,12 +2413,16 @@ pub(crate) async fn download(
             }
         }
     });
-    let out = matrix_sdk::RECV_PROGRESS
-        .scope(
-            report,
-            media.get_media_content(&MediaRequestParameters { source, format }, true),
-        )
-        .await;
+    let request = MediaRequestParameters { source, format };
+    let get = media.get_media_content(&request, true);
+    // (A browser's fetch tells of no progress: the body arrives whole.)
+    #[cfg(target_arch = "wasm32")]
+    let out = {
+        drop(report);
+        get.await
+    };
+    #[cfg(not(target_arch = "wasm32"))]
+    let out = matrix_sdk::RECV_PROGRESS.scope(report, get).await;
     if told.load(Relaxed) > 0 {
         let key = key.to_owned();
         ui.send(move |m| {

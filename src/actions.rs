@@ -295,7 +295,7 @@ impl Maser {
             .chars()
             .filter(|c| !matches!(c, '/' | '\\'))
             .collect();
-        if let Some(path) = rfd::FileDialog::new().set_file_name(name).save_file() {
+        if let Some(path) = files::save_as(&name) {
             self.send(Cmd::Save(m.source.clone(), path));
         }
     }

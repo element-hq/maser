@@ -829,6 +829,37 @@ const BLOCKS: [&str; 10] = [
     "</blockquote>",
 ];
 
+/// A browser hands a page its clipboard's text alone (egui's copy and paste): no rich copy or
+/// paste there, and this stands in for the crate that does them elsewhere.
+#[cfg(target_arch = "wasm32")]
+mod arboard {
+    pub(super) struct Clipboard;
+    pub(super) struct Get;
+    impl Clipboard {
+        pub(super) fn set_html(
+            &mut self,
+            _: impl AsRef<str>,
+            _: Option<impl AsRef<str>>,
+        ) -> Result<(), ()> {
+            Err(())
+        }
+        pub(super) fn get(&mut self) -> Get {
+            Get
+        }
+    }
+    impl Get {
+        pub(super) fn html(self) -> Result<String, ()> {
+            Err(())
+        }
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn clipboard<T>(_: impl FnOnce(&mut arboard::Clipboard) -> Option<T>) -> Option<T> {
+    None
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 thread_local! {
     /// The system's clipboard, kept: on X11 what is put on it is gone when this is.
     static CLIPBOARD: std::cell::RefCell<Option<arboard::Clipboard>> =
@@ -837,6 +868,7 @@ thread_local! {
 
 /// Something done with the system's clipboard, where there is one. (Not under the smoke hooks:
 /// the real clipboard is not theirs.)
+#[cfg(not(target_arch = "wasm32"))]
 fn clipboard<T>(f: impl FnOnce(&mut arboard::Clipboard) -> Option<T>) -> Option<T> {
     if std::env::var_os("MASER_KEYS").is_some() {
         return None;

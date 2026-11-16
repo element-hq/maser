@@ -2260,6 +2260,7 @@ dependencies = [
  "bytemuck",
  "ecolor",
  "emath",
+ "epaint_default_fonts",
  "font-types",
  "harfrust",
  "log",
@@ -2274,6 +2275,12 @@ dependencies = [
  "unicode-segmentation",
  "vello_cpu",
 ]
+
+[[package]]
+name = "epaint_default_fonts"
+version = "0.37.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cfc1cc505827f4c23eedc297975a0fd038268d41293f389dd8ff3b574aefab19"
 
 [[package]]
 name = "equivalent"
@@ -4008,6 +4015,7 @@ dependencies = [
  "futures-core",
  "futures-util",
  "image",
+ "js-sys",
  "libc",
  "log",
  "matrix-rtc-call",
@@ -4017,6 +4025,7 @@ dependencies = [
  "matrix-rtc-transport",
  "matrix-sdk",
  "matrix-sdk-base",
+ "matrix-sdk-common",
  "matrix-sdk-sqlite",
  "matrix-sdk-ui",
  "mime",
@@ -4036,6 +4045,10 @@ dependencies = [
  "tracing",
  "url",
  "walkers",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+ "web-time",
  "widestring",
  "windows 0.54.0",
  "winit",
@@ -4301,6 +4314,7 @@ dependencies = [
  "futures-util",
  "getrandom 0.4.3",
  "gloo-utils",
+ "growable-bloom-filter",
  "hkdf 0.13.0",
  "js-sys",
  "matrix-sdk-base",
@@ -7407,7 +7421,10 @@ version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8eab9a99a024a169fe8a903cf9d4a3b3601109bcc13bd9e3c6fff259138626c4"
 dependencies = [
+ "js-sys",
  "libc",
+ "wasm-bindgen",
+ "web-sys",
 ]
 
 [[package]]

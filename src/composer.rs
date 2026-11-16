@@ -686,6 +686,9 @@ impl Maser {
                     .as_ref()
                     .filter(|_| std::env::var_os("MASER_KEYS").is_none())
                     .and_then(|_| {
+                        #[cfg(target_arch = "wasm32")]
+                        return None::<std::path::PathBuf>;
+                        #[cfg(not(target_arch = "wasm32"))]
                         arboard::Clipboard::new()
                             .ok()?
                             .get()
@@ -1089,7 +1092,7 @@ impl Maser {
                             egui::Popup::menu(&plus).style(menu_style).show(|ui| {
                                 if ui.button(tr("Send attachment")).clicked()
                                     && let Some(id) = self.selected.clone()
-                                    && let Some(path) = rfd::FileDialog::new().pick_file()
+                                    && let Some(path) = files::pick(false).into_iter().next()
                                 {
                                     self.upload(id, path);
                                 }

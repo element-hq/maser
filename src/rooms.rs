@@ -680,9 +680,7 @@ impl Maser {
                 .on_hover_cursor(egui::CursorIcon::PointingHand)
                 .on_hover_text(tr("Choose a picture"))
                 .clicked()
-                && let Some(path) = rfd::FileDialog::new()
-                    .add_filter(tr("Images"), &["png", "jpg", "jpeg", "gif", "webp"])
-                    .pick_file()
+                && let Some(path) = files::pick_images(false).into_iter().next()
             {
                 self.form_avatar(f, path);
             }
@@ -953,7 +951,7 @@ async fn set_avatar(room: &Room, path: &Path) -> Result<(), String> {
 /// asks for the same thing); the rest close it on success (opening the room they made or
 /// joined) or show their error in it.
 pub(crate) fn run(client: Client, ui: UiSender, cmd: RoomCmd) {
-    tokio::spawn(async move {
+    crate::spawn(async move {
         let err = |e: matrix_sdk::Error| e.to_string();
         let done: Result<Option<OwnedRoomId>, String> = match cmd {
             RoomCmd::Users(q) => {
@@ -1163,7 +1161,7 @@ pub(crate) fn run(client: Client, ui: UiSender, cmd: RoomCmd) {
                 // 20, as when the save changed nothing they show).
                 if ok && let Some(open) = open {
                     for _ in 0..20 {
-                        tokio::time::sleep(Duration::from_secs(1)).await;
+                        crate::sleep(Duration::from_secs(1)).await;
                         let packs = emotes(&client, &open).await;
                         if packs != before {
                             ui.send(move |m| {
@@ -1309,8 +1307,8 @@ pub(crate) fn run(client: Client, ui: UiSender, cmd: RoomCmd) {
                     // or at once if it was refused. ponytail: two seconds for
                     // the sync, as packs; watch the room's state if that proves short.
                     let (ui, wait) = (ui.clone(), if sent.is_ok() { 2 } else { 0 });
-                    tokio::spawn(async move {
-                        tokio::time::sleep(Duration::from_secs(wait)).await;
+                    crate::spawn(async move {
+                        crate::sleep(Duration::from_secs(wait)).await;
                         ui.send(move |m| {
                             m.power_asked.clear();
                             if m.selected.as_ref() == Some(&room) {
