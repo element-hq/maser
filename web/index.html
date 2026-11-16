@@ -16,6 +16,11 @@
 <div id="loading">Loading maser…</div>
 <script type="module">
   import init from './maser.js'
+  // Cmd/Ctrl-[ and -] step through maser's history, not the browser's (eframe only keeps a
+  // fixed list of shortcuts from the browser).
+  addEventListener('keydown', e => {
+    if ((e.metaKey || e.ctrlKey) && (e.key === '[' || e.key === ']')) e.preventDefault()
+  }, true)
   const loading = document.getElementById('loading')
   try {
     await init({ module_or_path: './maser_bg.wasm' })
