@@ -51,6 +51,17 @@ wysiwyg = { path = "../matrix-rich-text-editor/crates/wysiwyg" }
 widestring = "1"
 
 
+# MatrixRTC calling. Signalling: matrix-rust-rtc (../matrix-rust-rtc, local commits: no LiveKit
+# token override, JoinTransport::Custom, its matrix-sdk bridge on wasm); it pins matrix-sdk by
+# git rev, patched below onto the private checkout. Media is csfu's (../csfu @ 049f6f4): its
+# wire format here, the rest by target.
+matrix-rtc-core = { path = "../matrix-rust-rtc/crates/matrix-rtc-core" }
+matrix-rtc-call = { path = "../matrix-rust-rtc/crates/matrix-rtc-call" }
+matrix-rtc-matrix-sdk = { path = "../matrix-rust-rtc/crates/matrix-rtc-matrix-sdk" }
+matrix-rtc-transport = { path = "../matrix-rust-rtc/crates/matrix-rtc-transport" }
+matrix-rtc-call-sdk = { path = "../matrix-rust-rtc/crates/matrix-rtc-call-sdk", default-features = false }
+csfu-proto = { path = "../csfu/crates/csfu-proto" }
+
 # Everything but the web build: the SQLite stores, TLS, calls, audio, camera, files.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 matrix-sdk = { path = "../matrix-rust-sdk/crates/matrix-sdk", default-features = false, features = ["experimental-search"] }
@@ -63,16 +74,8 @@ matrix-sdk-sqlite = { path = "../matrix-rust-sdk/crates/matrix-sdk-sqlite", defa
 rustls = { version = "0.23", default-features = false, features = ["ring"] }
 # Release signatures (update.rs); already in the tree via the SDK's crypto.
 ed25519-dalek = { version = "3", default-features = false }
-# MatrixRTC calling. Signalling: matrix-rust-rtc (../matrix-rust-rtc, local commits: no LiveKit
-# token override, JoinTransport::Custom); it pins matrix-sdk by git rev, patched below onto the
-# private checkout. Media: csfu (../csfu @ 049f6f4): WebTransport pub/sub SFU client with SFrame
-# E2EE and Opus (`codecs` links the system libopus: `brew install opus`).
-matrix-rtc-core = { path = "../matrix-rust-rtc/crates/matrix-rtc-core" }
-matrix-rtc-call = { path = "../matrix-rust-rtc/crates/matrix-rtc-call" }
-matrix-rtc-matrix-sdk = { path = "../matrix-rust-rtc/crates/matrix-rtc-matrix-sdk" }
-matrix-rtc-transport = { path = "../matrix-rust-rtc/crates/matrix-rtc-transport" }
-matrix-rtc-call-sdk = { path = "../matrix-rust-rtc/crates/matrix-rtc-call-sdk", default-features = false }
-csfu-proto = { path = "../csfu/crates/csfu-proto" }
+# Calls' media: csfu's client (WebTransport pub/sub with SFrame E2EE), and Opus (`codecs` links
+# the system libopus: `brew install opus`). In a browser those are its own (src/web/rtc.rs).
 csfu-transport = { path = "../csfu/crates/csfu-transport" }
 csfu-client = { path = "../csfu/crates/csfu-client", default-features = false, features = ["codecs"] }
 # Microphone capture and playback.
