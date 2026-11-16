@@ -1,7 +1,9 @@
 # A tag v* builds the macOS bundle, signs it for the in-app updater (src/update.rs) and releases it
 # here (private: the updater has the user's browser fetch it); only the manifest the app polls
 # goes to the public ara4n/maser-releases.
-# Secrets: DEPS_KEY (read-only deploy key of maser-deps, the sibling checkouts release.sh pushes),
+# It also builds the web app (web/build.sh) and deploys it to Netlify, which only hosts it.
+# Secrets: NETLIFY_AUTH_TOKEN and NETLIFY_SITE_ID (the site to deploy to),
+# DEPS_KEY (read-only deploy key of maser-deps, the sibling checkouts release.sh pushes),
 # RELEASES_KEY (write deploy key of ara4n/maser-releases), UPDATE_KEY (the ed25519 key updates are signed with).
 name: release
 on:
@@ -65,3 +67,44 @@ jobs:
           export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/releases -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
           cd pub && git init -q -b main && git add . && git -c user.name=ara4n -c user.email=1294269+ara4n@users.noreply.github.com commit -qm "maser $MASER_VERSION"
           git push -f git@github.com:ara4n/maser-releases.git main
+
+  web:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: maser }
+      - name: Sibling checkouts (the path dependencies, at the commits in deps.lock)
+        env:
+          DEPS_KEY: ${{ secrets.DEPS_KEY }}
+        run: |
+          echo "MASER_VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+          (umask 077; echo "$DEPS_KEY" > "$RUNNER_TEMP/deps")
+          export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/deps -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
+          while read -r dir sha; do
+            git init -q "$dir"
+            git -C "$dir" fetch -q --depth 1 git@github.com:maser-deps.git "$sha"
+            git -C "$dir" checkout -q FETCH_HEAD
+          done < maser/deps.lock
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: maser }
+      - name: Tools (wasm-bindgen at the version Cargo.lock has; wasm-opt)
+        working-directory: maser
+        run: |
+          rustup update stable && rustup default stable && rustup target add wasm32-unknown-unknown
+          v=$(grep -A1 '^name = "wasm-bindgen"$' Cargo.lock | sed -n 's/^version = "\(.*\)"/\1/p')
+          mkdir -p "$RUNNER_TEMP/bin" && echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          curl -sSfL "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/$v/wasm-bindgen-$v-x86_64-unknown-linux-musl.tar.gz" \
+            | tar xz -C "$RUNNER_TEMP/bin" --strip-components 1 --wildcards '*/wasm-bindgen'
+          curl -sSfL https://github.com/WebAssembly/binaryen/releases/download/version_130/binaryen-version_130-x86_64-linux.tar.gz \
+            | tar xz -C "$RUNNER_TEMP/bin" --strip-components 2 --wildcards '*/bin/wasm-opt'
+      - name: Build
+        working-directory: maser
+        run: web/build.sh release
+      - name: Deploy
+        working-directory: maser
+        env:
+          NETLIFY_AUTH_TOKEN: ${{ secrets.NETLIFY_AUTH_TOKEN }}
+          NETLIFY_SITE_ID: ${{ secrets.NETLIFY_SITE_ID }}
+        run: npx --yes netlify-cli deploy --no-build --dir web/dist --prod --message "$GITHUB_REF_NAME"
