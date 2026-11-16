@@ -610,18 +610,6 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                                 }
                                 None => false,
                             };
-                            #[cfg(target_arch = "wasm32")]
-                            {
-                                let _ = (encrypted, sfu, &devices);
-                                ui.send(|m| {
-                                    m.call = Some(rtc::CallState {
-                                        status: tr("No calls in the web build yet").into(),
-                                        ended: true,
-                                        ..Default::default()
-                                    })
-                                });
-                            }
-                            #[cfg(not(target_arch = "wasm32"))]
                             if !encrypted {
                                 ui.send(|m| {
                                     m.call = Some(rtc::CallState {
@@ -631,7 +619,7 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                                     })
                                 });
                             } else {
-                                let sfu = std::env::var("MASER_SFU").unwrap_or(sfu);
+                                let sfu = crate::env::var("MASER_SFU").unwrap_or(sfu);
                                 let ui2 = ui.clone();
                                 // Starting a call tells the room (a DM rings); joining one that is
                                 // going on is quiet.

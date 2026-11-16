@@ -14,29 +14,39 @@
 pub(crate) const SFU: &str = "cirrus.arasphere.net:4480";
 
 use crate::{i18n::tr, tf};
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+/// (No stderr in a browser: what is traced goes to its console.)
+#[cfg(target_arch = "wasm32")]
+macro_rules! eprintln {
+    ($($t:tt)*) => { web_sys::console::log_1(&format!($($t)*).into()) };
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+use std::collections::VecDeque;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use csfu_client::media::{
-    OPUS_BATCH, OPUS_FRAME_SAMPLES, OpusPipeline, pack_opus_batch, unpack_opus_batch,
-};
+#[cfg(not(target_arch = "wasm32"))]
+use csfu_client::media::OPUS_FRAME_SAMPLES;
+#[cfg(not(target_arch = "wasm32"))]
+use csfu_client::media::OpusPipeline;
+use csfu_client::media::{OPUS_BATCH, pack_opus_batch, unpack_opus_batch};
 use csfu_client::payload::{pack_video_payload, unpack_video_payload};
 use csfu_client::reorder::SeqReorderBuffer;
 use csfu_client::sframe::Encryptor;
-use csfu_client::transport::{SfuClient, class_for_label, send_priority};
+use csfu_client::transport::{SendOpts, SfuClient, class_for_label, send_priority};
 use csfu_client::video::{VIDEO_LAYERS, layer_dims, video_bitrate};
 use csfu_proto::address::{derive_address, derive_track_address, rtc_backend_identity, track};
 use csfu_proto::media::{FLAG_DISPOSABLE, FLAG_KEYFRAME};
 use csfu_proto::version::RTC_TRANSPORT_TYPE;
 use csfu_proto::{Address, CsfuUrl, StreamMeta, TrackInfo, TrackKind};
-use csfu_transport::SendOpts;
 use futures_util::StreamExt;
 use matrix_rtc_call::{CallJoinOptions, CallStatus, JoinTransport, RtcClient};
 use matrix_rtc_call_sdk::{AttachOptions, CallEvent, attach_media};
 use matrix_rtc_core::compat::MembershipFormat;
+use matrix_rtc_core::executor::{JoinHandle, sleep, spawn, timeout};
 use matrix_rtc_core::{
     EventOrigin, IdentitySubject, JoinedMembership, LeaveSessionParams, RoomOptions,
     RtcIdentityMapper, RtcTransport, UnsupportedTransport,
@@ -50,7 +60,6 @@ use matrix_rtc_transport::{
     VideoFrame, VideoSourceConfig, pool,
 };
 use tokio::sync::{Notify, broadcast, mpsc, watch};
-use tokio::task::JoinHandle;
 
 /// What the UI shows for the call in progress.
 #[derive(Clone, Default, PartialEq)]
@@ -85,6 +94,7 @@ pub struct Call {
 /// The microphone and camera to capture from, by name (`None`: the system's default).
 pub type Devices = (Option<String>, Option<String>);
 
+#[cfg(not(target_arch = "wasm32"))]
 /// The microphones and cameras there are.
 fn list_devices() -> (Vec<String>, Vec<String>) {
     use cpal::traits::{DeviceTrait, HostTrait};
@@ -105,7 +115,7 @@ impl Call {
             let _ = stop.send(());
         }
         if let Some(done) = self.done.take() {
-            let _ = tokio::time::timeout(Duration::from_secs(3), done).await;
+            let _ = timeout(Duration::from_secs(3), done).await;
         }
     }
 
@@ -135,7 +145,10 @@ impl Drop for Call {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 type Ui = Arc<dyn Fn(Up) + Send + Sync>;
+#[cfg(target_arch = "wasm32")]
+type Ui = Arc<dyn Fn(Up)>;
 
 /// Join the room's call (`m.call#ROOM`), publishing the microphone on the SFU at `authority`.
 pub fn start(
@@ -146,7 +159,7 @@ pub fn start(
     devices: Devices,
     ui: Ui,
 ) -> Call {
-    if std::env::var_os("MASER_TRACE").is_some() {
+    if crate::env::var_os("MASER_TRACE").is_some() {
         struct Stderr;
         impl log::Log for Stderr {
             fn enabled(&self, m: &log::Metadata) -> bool {
@@ -176,7 +189,7 @@ pub fn start(
     let (video_mute, video_mute_rx) = watch::channel(false);
     let (tile, tile_rx) = mpsc::unbounded_channel();
     let (devices, devices_rx) = watch::channel(devices);
-    let done = tokio::spawn(async move {
+    let done = spawn(async move {
         if let Err(e) = run(
             client,
             room_id,
@@ -279,14 +292,14 @@ async fn run(
     let mut events = att.events;
     let mut status = call.subscribe_status();
     let mut participants = engine.subscribe_participants();
-    let trace = std::env::var_os("MASER_TRACE").is_some();
+    let trace = crate::env::var_os("MASER_TRACE").is_some();
 
     // The own connection comes up asynchronously; the engine refuses a publish until then.
     let mic = loop {
         tokio::select! {
             r = engine.publish(PublishOptions::microphone()) => match r {
                 Ok(m) => break Some(m),
-                Err(_) => tokio::time::sleep(Duration::from_millis(300)).await,
+                Err(_) => sleep(Duration::from_millis(300)).await,
             },
             _ = &mut stop => break None,
             _ = status.changed() => {
@@ -311,7 +324,7 @@ async fn run(
     };
     let no_audio = audio.is_none().then(|| state.status.clone());
     // The camera: published muted when nothing captures, so peers see a deliberate off.
-    let tone = std::env::var_os("MASER_TONE").is_some();
+    let tone = crate::env::var_os("MASER_TONE").is_some();
     let cam = if mic.is_some() {
         engine
             .publish(PublishOptions::camera(VideoSourceConfig {
@@ -340,8 +353,14 @@ async fn run(
     // Listed once the camera has been opened (and so allowed), off the runtime.
     {
         let ui = ui.clone();
+        #[cfg(not(target_arch = "wasm32"))]
         tokio::task::spawn_blocking(move || {
             let (mics, cams) = list_devices();
+            ui(Up::Devices(mics, cams));
+        });
+        #[cfg(target_arch = "wasm32")]
+        spawn(async move {
+            let (mics, cams) = list_devices().await;
             ui(Up::Devices(mics, cams));
         });
     }
@@ -518,10 +537,12 @@ async fn run(
                         kind: MediaStreamKind::Camera,
                     }) => {
                         if let Some(h) = engine.remote_track(&member_id, MediaStreamKind::Camera)
-                            && let Some(mut frames) = h.video_frames()
+                            && let Some(frames) = h.video_frames()
                         {
                             let (ui, id) = (ui.clone(), member_id.clone());
-                            let task = tokio::spawn(async move {
+                            #[cfg(not(target_arch = "wasm32"))]
+                            let task = spawn(async move {
+                                let mut frames = frames;
                                 while let Some(f) = frames.next().await {
                                     ui(Up::Frame(
                                         id.clone(),
@@ -529,6 +550,8 @@ async fn run(
                                     ));
                                 }
                             });
+                            #[cfg(target_arch = "wasm32")]
+                            let task = spawn(show(id, frames, ui));
                             if let Some(old) = tiles.insert(member_id, task) {
                                 old.abort();
                             }
@@ -541,6 +564,8 @@ async fn run(
                         if let Some(t) = tiles.remove(&member_id) {
                             t.abort();
                         }
+                        #[cfg(target_arch = "wasm32")]
+                        forget_tile(Some(&member_id));
                         ui(Up::Frame(member_id, None));
                     }
                     Ok(CallEvent::StreamMuted {
@@ -571,6 +596,8 @@ async fn run(
     }
     let _ = call.leave(LeaveSessionParams::new()).await;
     room.close().await;
+    #[cfg(target_arch = "wasm32")]
+    forget_tile(None);
     state.ended = true;
     if !state.status.starts_with("Call ended") {
         state.status = tr("Call ended").into();
@@ -578,6 +605,15 @@ async fn run(
     ui(Up::State(state));
     Ok(())
 }
+
+/// In a browser (web/rtc.rs): its microphone, camera and codecs, and its WebTransport.
+#[cfg(target_arch = "wasm32")]
+#[path = "web/rtc.rs"]
+mod web;
+#[cfg(target_arch = "wasm32")]
+use web::*;
+#[cfg(target_arch = "wasm32")]
+pub(crate) use web::{hide_tiles, place_tile};
 
 // ---- the csfu media transport ----
 
@@ -589,13 +625,14 @@ struct Keys {
     changed: Notify,
 }
 
-#[async_trait]
+#[cfg_attr(target_arch = "wasm32", async_trait(?Send))]
+#[cfg_attr(not(target_arch = "wasm32"), async_trait)]
 impl FrameKeyRing for Keys {
     fn ring_size(&self) -> u16 {
         256
     }
     async fn set_key(&self, identity: &str, index: u8, key: Vec<u8>) -> bool {
-        if std::env::var_os("MASER_TRACE").is_some() {
+        if crate::env::var_os("MASER_TRACE").is_some() {
             eprintln!("rtc: t {:.3} ring set_key {identity} {index}", crate::t());
         }
         self.map
@@ -605,7 +642,7 @@ impl FrameKeyRing for Keys {
             .or_default()
             .insert(index, key);
         self.changed.notify_one();
-        if std::env::var_os("MASER_TRACE").is_some() {
+        if crate::env::var_os("MASER_TRACE").is_some() {
             eprintln!("rtc: t {:.3} ring set_key done", crate::t());
         }
         true
@@ -638,7 +675,8 @@ fn device_of(m: &JoinedMembership) -> Option<&str> {
     }
 }
 
-#[async_trait]
+#[cfg_attr(target_arch = "wasm32", async_trait(?Send))]
+#[cfg_attr(not(target_arch = "wasm32"), async_trait)]
 impl MediaTransport for Csfu {
     fn transport_type(&self) -> &'static str {
         RTC_TRANSPORT_TYPE
@@ -669,7 +707,8 @@ impl MediaTransport for Csfu {
     }
 }
 
-#[async_trait]
+#[cfg_attr(target_arch = "wasm32", async_trait(?Send))]
+#[cfg_attr(not(target_arch = "wasm32"), async_trait)]
 impl OwnFocusTransport for Csfu {
     type Connection = Conn;
 
@@ -691,6 +730,7 @@ impl OwnFocusTransport for Csfu {
             own_identity: rtc_backend_identity(&m.user_id, &m.device_id, &m.member_id),
             members: self.members.clone(),
             keys: self.keys.clone(),
+            #[cfg(not(target_arch = "wasm32"))]
             endpoint: tokio::sync::Mutex::new(None),
             sfu: Mutex::new(None),
             events: Mutex::new(None),
@@ -716,6 +756,7 @@ struct Inner {
     own_identity: String,
     members: watch::Receiver<Vec<JoinedMembership>>,
     keys: Arc<Keys>,
+    #[cfg(not(target_arch = "wasm32"))]
     endpoint:
         tokio::sync::Mutex<Option<csfu_transport::Endpoint<csfu_transport::endpoint_side::Client>>>,
     sfu: Mutex<Option<Arc<SfuClient>>>,
@@ -784,8 +825,14 @@ impl Inner {
         }
     }
 
-    fn spawn(&self, task: impl std::future::Future<Output = ()> + Send + 'static) {
-        self.tasks.lock().unwrap().push(tokio::spawn(task));
+    #[cfg(not(target_arch = "wasm32"))]
+    fn spawn(&self, task: impl Future<Output = ()> + Send + 'static) {
+        self.tasks.lock().unwrap().push(spawn(task));
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn spawn(&self, task: impl Future<Output = ()> + 'static) {
+        self.tasks.lock().unwrap().push(spawn(task));
     }
 
     fn abort_all(&self) {
@@ -795,7 +842,8 @@ impl Inner {
     }
 }
 
-#[async_trait]
+#[cfg_attr(target_arch = "wasm32", async_trait(?Send))]
+#[cfg_attr(not(target_arch = "wasm32"), async_trait)]
 impl TransportConnection for Conn {
     fn connection_key(&self) -> &str {
         &self.0.authority
@@ -815,14 +863,17 @@ impl TransportConnection for Conn {
                 });
                 *self.0.mic.lock().unwrap() = Some(mic.clone());
                 // ends with the handle's channel, not the session
-                tokio::spawn(send_loop(self.0.clone(), rx, self.0.epoch.subscribe()));
+                spawn(send_loop(self.0.clone(), rx, self.0.epoch.subscribe()));
                 mic
             }
             MediaStreamKind::Camera => {
                 let size = options
                     .video
                     .map_or((VIDEO_W, VIDEO_H), |v| (v.width, v.height));
+                #[cfg(not(target_arch = "wasm32"))]
                 let (tx, rx) = watch::channel(None);
+                #[cfg(target_arch = "wasm32")]
+                let (tx, rx) = cam_channel();
                 let cam = Arc::new(Cam {
                     frame: tx,
                     muted: AtomicBool::new(options.muted),
@@ -830,7 +881,7 @@ impl TransportConnection for Conn {
                     size,
                 });
                 *self.0.cam.lock().unwrap() = Some(cam.clone());
-                tokio::spawn(video_send_loop(
+                spawn(video_send_loop(
                     self.0.clone(),
                     rx,
                     self.0.epoch.subscribe(),
@@ -871,12 +922,12 @@ impl TransportConnection for Conn {
     }
 
     fn set_local_key_index(&self, key_index: u8) {
-        if std::env::var_os("MASER_TRACE").is_some() {
+        if crate::env::var_os("MASER_TRACE").is_some() {
             eprintln!("rtc: t {:.3} local key index {key_index}", crate::t());
         }
         *self.0.local_index.lock().unwrap() = Some(key_index);
         self.0.keys.changed.notify_one();
-        if std::env::var_os("MASER_TRACE").is_some() {
+        if crate::env::var_os("MASER_TRACE").is_some() {
             eprintln!("rtc: t {:.3} local key index {key_index} set", crate::t());
         }
     }
@@ -886,45 +937,52 @@ impl TransportConnection for Conn {
         _fresh_token: bool,
     ) -> Result<mpsc::UnboundedReceiver<ConnectionEvent>, TransportError> {
         let inner = &self.0;
-        let mut ep = inner.endpoint.lock().await;
-        if ep.is_none() {
-            *ep =
-                Some(SfuClient::endpoint().map_err(|e| TransportError::Connect(format!("{e:?}")))?);
-        }
-        // WebTransport first; where QUIC does not get through (UDP blocked, a proxy), the SFU's
-        // WebSocket endpoint on the same port.
-        let trace = std::env::var_os("MASER_TRACE").is_some();
-        let wt = tokio::time::timeout(
-            Duration::from_secs(5),
-            SfuClient::connect(ep.as_ref().unwrap(), &inner.authority),
-        )
-        .await;
-        if trace {
-            eprintln!(
-                "rtc: t {:.3} csfu webtransport {} -> {:?}",
-                crate::t(),
-                inner.authority,
-                wt.as_ref().map(|r| r.as_ref().err())
-            );
-        }
-        let sfu = match wt {
-            Ok(Ok(sfu)) if std::env::var_os("MASER_FORCE_WS").is_none() => sfu,
-            _ => {
-                let ws = SfuClient::connect_ws(&inner.authority)
-                    .await
-                    .map_err(|e| TransportError::Connect(format!("{e:?}")));
-                if trace {
-                    eprintln!(
-                        "rtc: t {:.3} csfu websocket {} -> {:?}",
-                        crate::t(),
-                        inner.authority,
-                        ws.as_ref().err()
-                    );
+        #[cfg(target_arch = "wasm32")]
+        let sfu = connect_sfu(&inner.authority)
+            .await
+            .map_err(TransportError::Connect)?;
+        #[cfg(not(target_arch = "wasm32"))]
+        let sfu = {
+            let mut ep = inner.endpoint.lock().await;
+            if ep.is_none() {
+                *ep = Some(
+                    SfuClient::endpoint().map_err(|e| TransportError::Connect(format!("{e:?}")))?,
+                );
+            }
+            // WebTransport first; where QUIC does not get through (UDP blocked, a proxy), the SFU's
+            // WebSocket endpoint on the same port.
+            let trace = crate::env::var_os("MASER_TRACE").is_some();
+            let wt = timeout(
+                Duration::from_secs(5),
+                SfuClient::connect(ep.as_ref().unwrap(), &inner.authority),
+            )
+            .await;
+            if trace {
+                eprintln!(
+                    "rtc: t {:.3} csfu webtransport {} -> {:?}",
+                    crate::t(),
+                    inner.authority,
+                    wt.as_ref().map(|r| r.as_ref().err())
+                );
+            }
+            match wt {
+                Ok(Ok(sfu)) if crate::env::var_os("MASER_FORCE_WS").is_none() => sfu,
+                _ => {
+                    let ws = SfuClient::connect_ws(&inner.authority)
+                        .await
+                        .map_err(|e| TransportError::Connect(format!("{e:?}")));
+                    if trace {
+                        eprintln!(
+                            "rtc: t {:.3} csfu websocket {} -> {:?}",
+                            crate::t(),
+                            inner.authority,
+                            ws.as_ref().err()
+                        );
+                    }
+                    ws?
                 }
-                ws?
             }
         };
-        drop(ep);
         inner.abort_all();
         // A new session knows nothing: every peer is re-watched and the microphone republished.
         inner.tracks.lock().unwrap().clear();
@@ -969,16 +1027,16 @@ async fn bounded<T>(
     what: &str,
     f: impl std::future::Future<Output = Result<T, csfu_client::transport::ClientError>>,
 ) -> Option<T> {
-    match tokio::time::timeout(Duration::from_secs(5), f).await {
+    match timeout(Duration::from_secs(5), f).await {
         Ok(Ok(v)) => Some(v),
         Ok(Err(e)) => {
-            if std::env::var_os("MASER_TRACE").is_some() {
+            if crate::env::var_os("MASER_TRACE").is_some() {
                 eprintln!("rtc: t {:.3} {what} failed: {e:?}", crate::t());
             }
             None
         }
         Err(_) => {
-            if std::env::var_os("MASER_TRACE").is_some() {
+            if crate::env::var_os("MASER_TRACE").is_some() {
                 eprintln!("rtc: t {:.3} {what} timed out", crate::t());
             }
             None
@@ -991,7 +1049,7 @@ async fn reconcile(inner: Arc<Inner>, sfu: Arc<SfuClient>) {
     let mut members = inner.members.clone();
     let mut publications = sfu.take_publications();
     let mut watched: HashMap<Address, String> = HashMap::new(); // root -> identity
-    let trace = std::env::var_os("MASER_TRACE").is_some();
+    let trace = crate::env::var_os("MASER_TRACE").is_some();
     let mut muted: HashMap<String, bool> = HashMap::new();
     let mut announced: Option<String> = None;
     loop {
@@ -1434,7 +1492,7 @@ async fn apply_layer(inner: &Arc<Inner>, sfu: &Arc<SfuClient>, identity: &str) {
     if let Some(peer) = inner.remotes.lock().unwrap().get_mut(identity) {
         peer.current = target;
     }
-    if std::env::var_os("MASER_TRACE").is_some() {
+    if crate::env::var_os("MASER_TRACE").is_some() {
         eprintln!(
             "rtc: t {:.3} {identity}: video layer {:?}",
             crate::t(),
@@ -1451,7 +1509,7 @@ async fn apply_layer(inner: &Arc<Inner>, sfu: &Arc<SfuClient>, identity: &str) {
 /// Decrypted frames from the SFU, decoded and fanned out to whoever listens to that peer.
 async fn recv_loop(inner: Arc<Inner>, sfu: Arc<SfuClient>) {
     let mut frames = sfu.spawn_receiver();
-    let trace = std::env::var_os("MASER_TRACE").is_some();
+    let trace = crate::env::var_os("MASER_TRACE").is_some();
     let mut n = 0u64;
     while let Some(f) = frames.recv().await {
         let Some(track) = inner.tracks.lock().unwrap().get(&f.address).cloned() else {
@@ -1468,7 +1526,13 @@ async fn recv_loop(inner: Arc<Inner>, sfu: Arc<SfuClient>) {
         }
         match track {
             Track::Audio(remote) => {
+                #[cfg(target_arch = "wasm32")]
+                unpack_opus_batch(&f.payload)
+                    .into_iter()
+                    .for_each(|pkt| remote.packet(pkt));
+                #[cfg(not(target_arch = "wasm32"))]
                 let mut dec = remote.decoder.lock().unwrap();
+                #[cfg(not(target_arch = "wasm32"))]
                 for pkt in unpack_opus_batch(&f.payload) {
                     if let Ok(pcm) = dec.decode(pkt) {
                         let _ = remote.frames.send(AudioFrame {
@@ -1489,7 +1553,7 @@ async fn recv_loop(inner: Arc<Inner>, sfu: Arc<SfuClient>) {
                 } else {
                     0
                 }; // VP8: bit 0 clear = keyframe
-                let now = std::time::Instant::now();
+                let now = crate::Instant::now();
                 let (emitted, want_key) = {
                     let mut st = remote.state.lock().unwrap();
                     let emitted = st.reorder.push(f.seq, chunk.to_vec(), flags, now);
@@ -1505,6 +1569,11 @@ async fn recv_loop(inner: Arc<Inner>, sfu: Arc<SfuClient>) {
                 if want_key {
                     let _ = sfu.request_keyframe(f.address).await;
                 }
+                #[cfg(target_arch = "wasm32")]
+                emitted
+                    .into_iter()
+                    .for_each(|(_, data, _)| remote.chunk(data));
+                #[cfg(not(target_arch = "wasm32"))]
                 for (_, data, _) in emitted {
                     let decoded = remote.state.lock().unwrap().decoder.decode(&data);
                     match decoded {
@@ -1535,6 +1604,7 @@ async fn recv_loop(inner: Arc<Inner>, sfu: Arc<SfuClient>) {
     });
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// Encode the microphone's PCM in 20 ms Opus frames, two to a payload, and send them encrypted
 /// under the current key epoch.
 async fn send_loop(
@@ -1549,7 +1619,7 @@ async fn send_loop(
     let mut packets: Vec<Vec<u8>> = Vec::new();
     let mut seq = 0u64;
     let mut cur: Option<(Epoch, Encryptor)> = None;
-    let trace = std::env::var_os("MASER_TRACE").is_some();
+    let trace = crate::env::var_os("MASER_TRACE").is_some();
     let opts = SendOpts {
         priority: send_priority(class_for_label(track::AUDIO)),
         deadline: None,
@@ -1603,15 +1673,11 @@ async fn send_loop(
                     &payload,
                     FLAG_KEYFRAME | FLAG_DISPOSABLE,
                     SendOpts {
-                        deadline: Some(std::time::Instant::now() + Duration::from_millis(700)),
+                        deadline: Some(crate::Instant::now() + Duration::from_millis(700)),
                         ..opts
                     },
                 );
-                if tokio::time::timeout(Duration::from_secs(2), send)
-                    .await
-                    .is_err()
-                    && trace
-                {
+                if timeout(Duration::from_secs(2), send).await.is_err() && trace {
                     eprintln!("rtc: t {:.3} send {seq} timed out", crate::t());
                 }
             }
@@ -1619,6 +1685,7 @@ async fn send_loop(
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// Interleaved PCM to 48 kHz mono; other rates are passed through (the capture side resamples).
 fn mono(f: &AudioFrame) -> Vec<i16> {
     let ch = f.num_channels.max(1) as usize;
@@ -1638,7 +1705,8 @@ struct Mic {
     inner: std::sync::Weak<Inner>,
 }
 
-#[async_trait]
+#[cfg_attr(target_arch = "wasm32", async_trait(?Send))]
+#[cfg_attr(not(target_arch = "wasm32"), async_trait)]
 impl LocalTrackHandle for Mic {
     fn kind(&self) -> MediaStreamKind {
         MediaStreamKind::Microphone
@@ -1664,6 +1732,7 @@ impl LocalTrackHandle for Mic {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// A peer's audio track: one decoder, frames broadcast to every listener.
 struct RemoteAudio {
     identity: String,
@@ -1671,6 +1740,7 @@ struct RemoteAudio {
     frames: broadcast::Sender<AudioFrame>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl RemoteAudio {
     fn new(identity: &str) -> Self {
         Self {
@@ -1681,7 +1751,9 @@ impl RemoteAudio {
     }
 }
 
-#[async_trait]
+#[cfg(not(target_arch = "wasm32"))]
+#[cfg_attr(target_arch = "wasm32", async_trait(?Send))]
+#[cfg_attr(not(target_arch = "wasm32"), async_trait)]
 impl RemoteTrackHandle for RemoteAudio {
     fn kind(&self) -> MediaStreamKind {
         MediaStreamKind::Microphone
@@ -1704,6 +1776,7 @@ impl RemoteTrackHandle for RemoteAudio {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// A peer's camera: reordered, decoded, latest frame wins.
 struct RemoteVideo {
     identity: String,
@@ -1711,22 +1784,24 @@ struct RemoteVideo {
     frames: watch::Sender<Option<Arc<VideoFrame>>>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 struct VideoRx {
     decoder: vp8::Decoder,
     reorder: SeqReorderBuffer,
     /// A keyframe has been seen since the last reset.
     started: bool,
     /// When a keyframe was last requested.
-    asked: std::time::Instant,
+    asked: crate::Instant,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl RemoteVideo {
     fn new(identity: &str) -> Self {
         let state = VideoRx {
             decoder: vp8::Decoder::new().expect("libvpx decoder"),
             reorder: SeqReorderBuffer::new(true),
             started: false,
-            asked: std::time::Instant::now() - Duration::from_secs(2),
+            asked: crate::Instant::now() - Duration::from_secs(2),
         };
         Self {
             identity: identity.to_owned(),
@@ -1736,7 +1811,9 @@ impl RemoteVideo {
     }
 }
 
-#[async_trait]
+#[cfg(not(target_arch = "wasm32"))]
+#[cfg_attr(target_arch = "wasm32", async_trait(?Send))]
+#[cfg_attr(not(target_arch = "wasm32"), async_trait)]
 impl RemoteTrackHandle for RemoteVideo {
     fn kind(&self) -> MediaStreamKind {
         MediaStreamKind::Camera
@@ -1759,6 +1836,7 @@ impl RemoteTrackHandle for RemoteVideo {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// Our camera publication: the latest captured frame, encoded by `video_send_loop`.
 struct Cam {
     frame: watch::Sender<Option<Arc<VideoFrame>>>,
@@ -1767,7 +1845,9 @@ struct Cam {
     size: (u32, u32),
 }
 
-#[async_trait]
+#[cfg(not(target_arch = "wasm32"))]
+#[cfg_attr(target_arch = "wasm32", async_trait(?Send))]
+#[cfg_attr(not(target_arch = "wasm32"), async_trait)]
 impl LocalTrackHandle for Cam {
     fn kind(&self) -> MediaStreamKind {
         MediaStreamKind::Camera
@@ -1793,6 +1873,7 @@ impl LocalTrackHandle for Cam {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// Encode captured frames as three VP8 layers (full, half, quarter; the quarter at half the frame
 /// rate) and send them under the current key epoch; each new epoch, mute change or keyframe
 /// request starts every layer with a keyframe.
@@ -1813,8 +1894,8 @@ async fn video_send_loop(
     });
     let mut cur: Option<Epoch> = None;
     let mut n = 0u64;
-    let mut last = std::time::Instant::now();
-    let trace = std::env::var_os("MASER_TRACE").is_some();
+    let mut last = crate::Instant::now();
+    let trace = crate::env::var_os("MASER_TRACE").is_some();
     let opts = SendOpts {
         priority: send_priority(class_for_label(track::VIDEO)),
         deadline: None,
@@ -1847,7 +1928,7 @@ async fn video_send_loop(
         if muted {
             continue;
         }
-        let now = std::time::Instant::now();
+        let now = crate::Instant::now();
         let dur = now
             .duration_since(last)
             .clamp(Duration::from_millis(1), Duration::from_millis(200));
@@ -1896,17 +1977,14 @@ async fn video_send_loop(
                 if key { FLAG_KEYFRAME } else { 0 },
                 opts,
             );
-            if tokio::time::timeout(Duration::from_secs(2), send)
-                .await
-                .is_err()
-                && trace
-            {
+            if timeout(Duration::from_secs(2), send).await.is_err() && trace {
                 eprintln!("rtc: t {:.3} video send timed out", crate::t());
             }
         }
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// Box-filter downscale of an I420 frame by an integer factor (even sizes assumed).
 fn shrink(b: &I420Buffer, n: usize) -> I420Buffer {
     fn plane(src: &[u8], stride: usize, w: usize, h: usize, n: usize) -> (Vec<u8>, usize, usize) {
@@ -1950,6 +2028,7 @@ const VIDEO_W: u32 = 1280;
 const VIDEO_H: u32 = 720;
 const VIDEO_FPS: u32 = 30;
 
+#[cfg(not(target_arch = "wasm32"))]
 /// MSYS2's libvpx imports `_setjmp`, which zig's UCRT import library (cross.sh) lacks: it is
 /// the CRT's `__intrinsic_setjmp` under another name, so the import slot is filled in here.
 #[cfg(all(windows, target_env = "gnu"))]
@@ -1962,6 +2041,7 @@ mod setjmp {
     static __imp__setjmp: unsafe extern "C" fn() = __intrinsic_setjmp;
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// VP8 over the system libvpx: realtime settings, one layer.
 mod vp8 {
     use matrix_rtc_transport::I420Buffer;
@@ -2056,7 +2136,7 @@ mod vp8 {
                 || short(&f.data_u, f.stride_u, ch, cw)
                 || short(&f.data_v, f.stride_v, ch, cw)
             {
-                if std::env::var_os("MASER_TRACE").is_some() {
+                if crate::env::var_os("MASER_TRACE").is_some() {
                     eprintln!(
                         "rtc: short frame {w}x{h} y {} u {} v {}",
                         f.data_y.len(),
@@ -2207,6 +2287,7 @@ mod vp8 {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// BT.601 limited-range, 2x2 chroma. Odd edges are dropped.
 fn rgb_to_i420(rgb: &[u8], w: u32, h: u32) -> I420Buffer {
     let (w, h) = ((w & !1) as usize, (h & !1) as usize);
@@ -2250,6 +2331,7 @@ fn rgb_to_i420(rgb: &[u8], w: u32, h: u32) -> I420Buffer {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn i420_to_rgba(b: &I420Buffer) -> egui::ColorImage {
     let (w, h) = (b.width as usize, b.height as usize);
     let mut px = Vec::with_capacity(w * h);
@@ -2273,11 +2355,13 @@ fn i420_to_rgba(b: &I420Buffer) -> egui::ColorImage {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// Camera capture on its own thread: frames go to the publication and, as a preview, to the UI.
 struct Video {
     stop: Arc<AtomicBool>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Video {
     fn start(
         cam: Arc<dyn LocalTrackHandle>,
@@ -2303,7 +2387,7 @@ impl Video {
                 let period = Duration::from_millis(1000 / VIDEO_FPS as u64);
                 if tone {
                     let _ = ready_tx.send(Ok(()));
-                    let start = std::time::Instant::now();
+                    let start = crate::Instant::now();
                     let mut n = 0u64;
                     while !stop2.load(Ordering::Relaxed) {
                         if !push(test_card(n)) {
@@ -2312,7 +2396,7 @@ impl Video {
                         n += 1;
                         std::thread::sleep(
                             (start + period * n as u32)
-                                .saturating_duration_since(std::time::Instant::now()),
+                                .saturating_duration_since(crate::Instant::now()),
                         );
                     }
                 } else {
@@ -2326,12 +2410,12 @@ impl Video {
                             return;
                         }
                     };
-                    let mut next = std::time::Instant::now();
+                    let mut next = crate::Instant::now();
                     while !stop2.load(Ordering::Relaxed) {
                         let Ok((rgb, w, h)) = camera.frame() else {
                             break;
                         };
-                        if std::time::Instant::now() < next {
+                        if crate::Instant::now() < next {
                             continue;
                         } // the device runs faster than we send
                         next += period;
@@ -2350,19 +2434,21 @@ impl Video {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Drop for Video {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// A moving test card (colour bands and a sweeping bar) for `MASER_TONE` runs; `MASER_TONE=noise`
 /// adds grain, so that it costs the encoder, the uplink and the decoder what a camera's picture
 /// does.
 fn test_card(n: u64) -> I420Buffer {
     let (w, h) = (VIDEO_W as usize, VIDEO_H as usize);
     let mut rgb = vec![0u8; w * h * 3];
-    let noise = std::env::var("MASER_TONE").is_ok_and(|v| v == "noise");
+    let noise = crate::env::var("MASER_TONE").is_ok_and(|v| v == "noise");
     let mut seed = n.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
     let bar = (n as usize * 8) % w;
     for y in 0..h {
@@ -2403,6 +2489,7 @@ fn test_card(n: u64) -> I420Buffer {
     rgb_to_i420(&rgb, w as u32, h as u32)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 mod camera {
     use nokhwa::pixel_format::RgbFormat;
     use nokhwa::utils::{CameraIndex, RequestedFormat, RequestedFormatType};
@@ -2416,7 +2503,7 @@ mod camera {
     /// 640 wide.
     pub fn open(name: Option<&str>) -> Result<Camera, String> {
         nokhwa::nokhwa_initialize(|_| {});
-        let t0 = std::time::Instant::now();
+        let t0 = crate::Instant::now();
         while !nokhwa::nokhwa_check() && t0.elapsed() < std::time::Duration::from_secs(10) {
             std::thread::sleep(std::time::Duration::from_millis(100));
         }
@@ -2482,6 +2569,7 @@ mod camera {
 
 // ---- microphone and speaker ----
 
+#[cfg(not(target_arch = "wasm32"))]
 /// cpal in and out. Capture is chunked to 20 ms at 48 kHz mono and pushed into the publication;
 /// playback mixes every peer's queue. Streams live on their own thread (cpal streams are not Send).
 struct Audio {
@@ -2490,6 +2578,7 @@ struct Audio {
     players: Mutex<HashMap<String, JoinHandle<()>>>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 #[derive(Default)]
 struct Jitter {
     buf: VecDeque<i16>,
@@ -2504,10 +2593,12 @@ struct Jitter {
     dry: u32,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// Samples buffered before a peer starts playing (120 ms: payloads are 40 ms, and arrive with
 /// jitter).
 const PRIME: usize = 6 * OPUS_FRAME_SAMPLES;
 
+#[cfg(not(target_arch = "wasm32"))]
 /// The depth after a frame that came `wait` samples of time after the one before. A wait the
 /// buffer could not cover (but not a pause: the peer muted, or stopped talking) deepens it to
 /// cover that and a payload more, up to half a second: latency instead of a gap in every burst.
@@ -2526,12 +2617,13 @@ fn deepen(j: &mut Jitter, wait: usize) {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Audio {
     fn start(mic: Arc<dyn LocalTrackHandle>, device: Option<String>) -> Result<Audio, String> {
         let stop = Arc::new(AtomicBool::new(false));
         let queues: Arc<Mutex<HashMap<String, Jitter>>> = Default::default();
         let (tx, mut rx) = mpsc::channel::<Vec<i16>>(32);
-        tokio::spawn(async move {
+        spawn(async move {
             while let Some(data) = rx.recv().await {
                 let f = AudioFrame {
                     samples_per_channel: data.len() as u32,
@@ -2547,7 +2639,7 @@ impl Audio {
         let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Result<(), String>>();
         let (stop2, queues2) = (stop.clone(), queues.clone());
         // Tests: a 440 Hz tone instead of the microphone (no device, no permission prompt).
-        let tone = std::env::var_os("MASER_TONE").is_some();
+        let tone = crate::env::var_os("MASER_TONE").is_some();
         std::thread::Builder::new()
             .name("audio".into())
             .spawn(move || {
@@ -2584,14 +2676,14 @@ impl Audio {
     fn play(&self, member_id: String, mut frames: FrameStream<'static, AudioFrame>) {
         let queues = self.queues.clone();
         let id = member_id.clone();
-        let trace = std::env::var_os("MASER_TRACE").is_some();
-        let task = tokio::spawn(async move {
-            let (mut n, mut last, mut gap) = (0u32, std::time::Instant::now(), 0.0f32);
+        let trace = crate::env::var_os("MASER_TRACE").is_some();
+        let task = spawn(async move {
+            let (mut n, mut last, mut gap) = (0u32, crate::Instant::now(), 0.0f32);
             while let Some(f) = frames.next().await {
                 let mut q = queues.lock().unwrap();
                 let j = q.entry(id.clone()).or_default();
                 let wait = last.elapsed().as_secs_f32();
-                last = std::time::Instant::now();
+                last = crate::Instant::now();
                 deepen(j, (wait * 48_000.0) as usize);
                 if trace {
                     gap = gap.max(wait * 1e3);
@@ -2631,6 +2723,7 @@ impl Audio {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Drop for Audio {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
@@ -2640,6 +2733,7 @@ impl Drop for Audio {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// Linear resampler: `step` input samples per output sample.
 struct Resampler {
     step: f32,
@@ -2647,6 +2741,7 @@ struct Resampler {
     last: i16,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Resampler {
     fn new(from_hz: u32, to_hz: u32) -> Self {
         Self {
@@ -2679,6 +2774,7 @@ impl Resampler {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod devices {
     use super::*;
     use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
@@ -2700,7 +2796,7 @@ pub(crate) mod devices {
         let mut streams = Vec::new();
         if tone {
             std::thread::spawn(move || {
-                let start = std::time::Instant::now();
+                let start = crate::Instant::now();
                 let mut n = 0u64;
                 loop {
                     let frame: Vec<i16> = (0..OPUS_FRAME_SAMPLES)
@@ -2720,7 +2816,7 @@ pub(crate) mod devices {
                     // starves the receiver.
                     std::thread::sleep(
                         (start + Duration::from_millis(20 * n))
-                            .saturating_duration_since(std::time::Instant::now()),
+                            .saturating_duration_since(crate::Instant::now()),
                     );
                 }
             });

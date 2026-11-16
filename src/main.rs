@@ -34,7 +34,6 @@ mod modals;
 mod panels;
 mod roomlist;
 mod rooms;
-#[cfg_attr(target_arch = "wasm32", path = "web/rtc.rs")]
 mod rtc;
 mod rte;
 mod sdk;
