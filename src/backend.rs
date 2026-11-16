@@ -776,6 +776,11 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                         }
                     }
                     Cmd::Open(id) => {
+                        // (Traced: a room that stays blank either never got here, or never left.)
+                        let trace = crate::env::var_os("MASER_TRACE").is_some();
+                        if trace {
+                            note(&format!("open: {id}, account {cur} of {}", accounts.len()));
+                        }
                         for s in &mut accounts {
                             s.live = None;
                             (s.thread, s.thread_of) = (None, None);
@@ -915,6 +920,9 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                                 });
                             }
                             s.push_items(&ui);
+                            if trace {
+                                note(&format!("open: done, timeline {}", s.live.is_some()));
+                            }
                         }
                         // All of it has been sent: the view, which was waiting, can show the room.
                         ui.send(|m| m.opened = true);
@@ -1921,7 +1929,23 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                                 .chars()
                                 .filter(|c| !matches!(c, '/' | '\\'))
                                 .collect();
+                                // (In a browser the "file" is a blob: URL of the bytes, which the
+                                // media store keeps for replays.)
+                                #[cfg(target_arch = "wasm32")]
+                                let path = {
+                                    let _ = name;
+                                    match download(&media, &ui, &key, source, MediaFormat::File)
+                                        .await
+                                        .ok()
+                                        .and_then(|bytes| crate::files::blob_url(&bytes))
+                                    {
+                                        Some(url) => std::path::PathBuf::from(url),
+                                        None => return ui.send(|m| m.video = None),
+                                    }
+                                };
+                                #[cfg(not(target_arch = "wasm32"))]
                                 let path = std::env::temp_dir().join("maser").join(name);
+                                #[cfg(not(target_arch = "wasm32"))]
                                 if !path.exists() {
                                     let Ok(bytes) =
                                         download(&media, &ui, &key, source, MediaFormat::File)
