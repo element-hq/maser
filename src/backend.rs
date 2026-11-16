@@ -2135,8 +2135,8 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                             }
                             .await;
                             match r {
-                                Ok(key) => eprintln!("maser: recovery key {key}"),
-                                Err(e) => eprintln!("maser: bootstrap failed: {e}"),
+                                Ok(key) => crate::note(&format!("recovery key {key}")),
+                                Err(e) => crate::note(&format!("bootstrap failed: {e}")),
                             }
                         }
                     }
