@@ -1309,7 +1309,7 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                                 .await
                                 {
                                     Ok(bytes) => {
-                                        if let Err(e) = std::fs::write(&path, bytes) {
+                                        if let Err(e) = crate::files::save(&path, &bytes) {
                                             eprintln!("maser: save {}: {e}", path.display());
                                         }
                                     }
@@ -1359,9 +1359,8 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                                 cfg.thumbnail = Some(thumb);
                             } else {
                                 // Any other file: its size, for the card receivers draw.
-                                let size = std::fs::metadata(&path)
-                                    .ok()
-                                    .and_then(|m| ruma::UInt::try_from(m.len()).ok());
+                                let size = crate::files::len(&path)
+                                    .and_then(|n| ruma::UInt::try_from(n).ok());
                                 cfg.info = Some(matrix_sdk::attachment::AttachmentInfo::File(
                                     matrix_sdk::attachment::BaseFileInfo { size },
                                 ));
@@ -1370,7 +1369,24 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                             // photo.
                             let tl = tl.clone();
                             crate::spawn(async move {
-                                let _ = tl.send_attachment(path, mime, cfg).use_send_queue().await;
+                                // (Read here, not by the SDK: in a browser the path is only a
+                                // name for bytes we hold.)
+                                let Some(bytes) = crate::files::read(&path) else {
+                                    return eprintln!(
+                                        "maser: attach: cannot read {}",
+                                        path.display()
+                                    );
+                                };
+                                let source = matrix_sdk_ui::timeline::AttachmentSource::Data {
+                                    bytes,
+                                    filename: path
+                                        .file_name()
+                                        .unwrap_or_default()
+                                        .to_string_lossy()
+                                        .into_owned(),
+                                };
+                                let _ =
+                                    tl.send_attachment(source, mime, cfg).use_send_queue().await;
                             });
                         }
                     }

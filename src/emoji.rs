@@ -600,10 +600,9 @@ impl Maser {
             }
             ui.add_space(SPACE_2X);
             ui.horizontal(|ui| {
-                if ui.add(action(tr("Add images…"), Act::Secondary)).clicked()
-                    && let paths = files::pick_images(true)
-                    && !paths.is_empty()
-                {
+                let clicked = ui.add(action(tr("Add images…"), Act::Secondary)).clicked();
+                let paths = files::pick(clicked, "pack", true, true);
+                if !paths.is_empty() {
                     p.uploading += paths.len();
                     for path in paths {
                         self.send(Cmd::Rooms(RoomCmd::PackImage(path)));
