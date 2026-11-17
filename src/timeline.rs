@@ -1116,6 +1116,18 @@ impl Maser {
                                 let tex = self.icon(side.ctx(), act);
                                 let (r, resp) = side
                                     .allocate_exact_size(Vec2::new(SPACE_7X, 26.0), Sense::click());
+                                // Being translated (the engine and a model are fetched when
+                                // first used, which takes a while): a spinner for the button.
+                                if act == "translate"
+                                    && matches!(self.translated.get(&i.id), Some(None))
+                                {
+                                    egui::Spinner::new().paint_at(
+                                        &side,
+                                        Rect::from_center_size(r.center(), Vec2::splat(SPACE_4X)),
+                                    );
+                                    resp.on_hover_text(tr("Translating…"));
+                                    continue;
+                                }
                                 if resp.hovered() {
                                     side.painter().rect_filled(r, 6.0, veil(16));
                                 }
