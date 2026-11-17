@@ -30,7 +30,7 @@ const SETTINGS_HEIGHT: f32 = SPACE_64X;
 /// search field finds it by and marks.
 // ponytail: these repeat the literals in `setting`; a setting drawn into a list would end that.
 // Buttons, the language chosen and the version are shown but not searched.
-const SETTINGS: [(usize, Setting, &[&str]); 13] = [
+const SETTINGS: [(usize, Setting, &[&str]); 12] = [
     (0, Setting::Theme, &["Theme", "Dark", "Light"]),
     (
         0,
