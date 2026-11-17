@@ -1,0 +1,2 @@
+# The translation models (src/web/translate.js): Mozilla's bucket, which does not let pages here fetch from it.
+/translate-models/*  https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/:splat  200

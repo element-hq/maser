@@ -21,18 +21,22 @@ export async function translate(from, to, texts) {
 // The models Firefox translates with, from Mozilla's bucket of them (far more languages than
 // Bergamot's own has; Firefox's own CDN for them refuses Chrome), as the registry the wrapper
 // wants: `fromto` (two letters each: what else there is, is left out) to the files of the
-// pair's released model.
+// pair's released model. The bucket lets pages on localhost fetch from it and no others of
+// ours: those ask for `translate-models/` beside the page, which the host is to proxy to it
+// (web/_redirects, for Netlify).
 async function models() {
-  const { baseUrl, models } = await (
-    await fetch('https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/db/models.json')
-  ).json()
+  const base =
+    location.hostname === 'localhost'
+      ? 'https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/'
+      : new URL('translate-models/', document.baseURI).href
+  const { models } = await (await fetch(base + 'db/models.json')).json()
   const parts = { model: 'model', lexicalShortlist: 'lex', vocab: 'vocab', srcVocab: 'srcvocab', trgVocab: 'trgvocab' }
   const out = {}
   for (const [pair, built] of Object.entries(models)) {
     const m = built.find(m => /^Release( Desktop)?$/.test(m.releaseStatus))
     if (m && pair.length === 5)
       out[pair.replace('-', '')] = Object.fromEntries(
-        Object.entries(m.files).map(([part, f]) => [parts[part], { name: `${baseUrl}/${f.path}` }]),
+        Object.entries(m.files).map(([part, f]) => [parts[part], { name: base + f.path }]),
       )
   }
   return out
