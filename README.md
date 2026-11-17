@@ -83,8 +83,8 @@ its hash, `?MASER_SFU_HASH=<base64 SHA-256 of the DER certificate>`:
 
 Messages can be translated there (an experiment: the translate button on a message's hover
 bar): Bergamot, Mozilla's engine, as a 5 MB wasm module of its own that `web/build.sh` fetches
-from npm and the page loads when first asked, with a model of about 27 MB per language pair
-from Bergamot's own bucket. It translates that message and those about it that are not in the
+from npm and the page loads when first asked, with a model of 20 to 30 MB per language pair
+from Mozilla's bucket of those Firefox uses. It translates that message and those about it that are not in the
 browser's language, out to three in a row that are.
 
 The test hooks below are query parameters there (`?MASER_OPEN=room%20name&MASER_KEYS=...`;
