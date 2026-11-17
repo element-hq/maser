@@ -415,7 +415,7 @@ struct Persisted {
     /// activity. (Named for what is off, so that a layout saved before them reads as it was.)
     #[serde(default)]
     mentions_among: bool,
-    /// The composer is the rich text editor (a spike).
+    /// The composer is the rich text editor (the button beside it says).
     #[serde(default)]
     rich: bool,
     #[serde(default)]
