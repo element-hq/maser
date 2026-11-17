@@ -11,7 +11,7 @@ OUT=web/dist
 cargo build --target wasm32-unknown-unknown --profile "$PROFILE"
 rm -rf "$OUT" && mkdir -p "$OUT"
 wasm-bindgen "target/wasm32-unknown-unknown/$PROFILE/maser.wasm" --out-dir "$OUT" --target web --no-typescript
-cp web/index.html web/callback.html assets/icon.png "$OUT"
+cp web/index.html web/callback.html web/_redirects assets/icon.png "$OUT"
 # Bergamot (the translation engine, which the page fetches when a translation is first asked
 # for): its npm package as published, the wrapper and the worker with the engine's own wasm.
 B=target/bergamot-translator-0.4.9.tgz
