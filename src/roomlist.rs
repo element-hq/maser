@@ -1322,7 +1322,8 @@ impl Maser {
                     },
                 );
             })
-            .response;
+            .response
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
         self.row_rects
             .push((resp.rect.intersect(ui.clip_rect()), r.id.clone()));
         resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::ListItem, true, sel, &r.name));
