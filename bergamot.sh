@@ -10,22 +10,26 @@ set -e
 cd "$(dirname "$0")"
 D=$PWD/target/bergamot; S=$D/src; OUT=$D/libbergamot.a
 [ "$OUT" -nt src/bergamot.cpp ] && [ "$OUT" -nt bergamot.sh ] && exit 0
-if [ ! -e "$S/.patched" ]; then
+M=$S/3rd_party/marian-dev
+if [ ! -e "$S/.cloned" ]; then
   rm -rf "$S"; mkdir -p "$D"
   git clone -q https://github.com/browsermt/bergamot-translator "$S"
   git -C "$S" checkout -q 9271618ebbdc5d21ac4dc4df9e72beb7ce644774
   git -C "$S" submodule -q update --init 3rd_party/marian-dev 3rd_party/ssplit-cpp
-  M=$S/3rd_party/marian-dev
   git -C "$M" submodule -q update --init --recursive src/3rd_party/sentencepiece src/3rd_party/ruy src/3rd_party/intgemm src/3rd_party/simd_utils
-  # What today's compilers and SDKs no longer let by: warnings as errors, a stub of fdopen over
-  # the SDK's own, and a constexpr of a value its enum has no room for.
-  perl -pi -e 's/-Wall; -Werror;/-Wall;/' "$M/CMakeLists.txt"
-  perl -pi -e 's/^#\s*define fdopen\(fd,mode\) NULL.*//' "$M/src/3rd_party/zlib/zutil.h"
-  perl -pi -e 's/constexpr (unicode_script::ScriptType kAnyType)/const $1/' "$M/src/3rd_party/sentencepiece/src/trainer_interface.cc"
-  # Our C face is built as part of the library, with its flags.
-  perl -pi -e 's/^(\s*)xh_scanner\.cpp/$1xh_scanner.cpp\n$1maser.cpp/' "$S/src/translator/CMakeLists.txt"
-  touch "$S/.patched"
+  touch "$S/.cloned"
 fi
+# What today's compilers and SDKs no longer let by: warnings as errors, a stub of fdopen over
+# the SDK's own, and a constexpr of a value its enum has no room for.
+perl -pi -e 's/-Wall; -Werror;/-Wall;/' "$M/CMakeLists.txt"
+perl -pi -e 's/^#\s*define fdopen\(fd,mode\) NULL.*//' "$M/src/3rd_party/zlib/zutil.h"
+perl -pi -e 's/constexpr (unicode_script::ScriptType kAnyType)/const $1/' "$M/src/3rd_party/sentencepiece/src/trainer_interface.cc"
+# Our C face is built as part of the library, with its flags.
+grep -q maser.cpp "$S/src/translator/CMakeLists.txt" ||
+  perl -pi -e 's/^(\s*)xh_scanner\.cpp/$1xh_scanner.cpp\n$1maser.cpp/' "$S/src/translator/CMakeLists.txt"
+# Nothing here trains a vocabulary: without Marian's one call of it, SentencePiece's trainer
+# (and its megabyte of tables) is left out by the linker.
+perl -pi -e 's/const auto status = sentencepiece::SentencePieceTrainer::Train\(command.str\(\)\);/ABORT("no SentencePiece trainer in this build"); sentencepiece::util::Status status;/' "$M/src/data/sentencepiece_vocab.cpp"
 cp src/bergamot.cpp "$S/src/translator/maser.cpp"
 case $(uname -m) in arm64|aarch64) ARCH=-DBUILD_ARCH=armv8-a ;; esac
 # (The policy floor is for CMake 4, which refuses what these projects say they were written for;
