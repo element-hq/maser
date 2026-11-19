@@ -9,7 +9,10 @@ impl Maser {
         let Kind::Msg { body, media, .. } = &i.kind else {
             return;
         };
-        let what = if body.is_empty() {
+        // (Shown translated, it is quoted so.)
+        let what = if let Some((_, Some(translated))) = self.translated.get(&i.id) {
+            translated.clone()
+        } else if body.is_empty() {
             media.as_ref().map(|m| m.name.clone()).unwrap_or_default()
         } else {
             body.clone()
