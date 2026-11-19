@@ -129,6 +129,38 @@ fn detect(text: &str, guess: bool) -> Option<Language> {
         .then(|| (code.to_owned(), lang.eng_name()))
 }
 
+/// Is `text` more like our language than `other` (the one a room is said to be in)? Between
+/// two, whatlang can tell for a sentence, which among them all it often cannot.
+// ponytail: five words, as `detect`: for fewer it is wrong too often ("merci beaucoup" is
+// English to it), and those are left to `same` once translated.
+fn ours(text: &str, local: &str, other: &str) -> bool {
+    let of = |code: &str| LANGS.iter().find(|l| l.1 == code).map(|l| l.0);
+    let (Some(local), Some(other)) = (of(local), of(other)) else {
+        return false;
+    };
+    text.split_whitespace().count() >= 5
+        && whatlang::Detector::with_allowlist(vec![local, other]).detect_lang(text) == Some(local)
+}
+
+/// Did translating change nothing but case and punctuation? (What was in our language already
+/// comes back from the engine as it went.)
+fn same(a: &str, b: &str) -> bool {
+    let letters = |s: &str| {
+        let kept = s.chars().filter(|c| c.is_alphanumeric());
+        kept.flat_map(char::to_lowercase).collect::<String>()
+    };
+    letters(a) == letters(b)
+}
+
+#[test]
+fn what_is_already_in_our_language_is_left() {
+    assert!(ours("The build is failing on main again :(", "en", "fr"));
+    assert!(!ours("je pense que c'est une bonne idée", "en", "fr"));
+    assert!(!ours("merci beaucoup", "en", "fr"));
+    assert!(same("see you tomorrow", "See You Tomorrow."));
+    assert!(!same("à demain", "see you tomorrow"));
+}
+
 impl Maser {
     /// Translate a message (its button): from whatever language it is most like, or from that
     /// one (the menu's "Translate from").
@@ -208,7 +240,7 @@ impl Maser {
 
     /// Send the messages `ids` that are in another language off to be translated into ours:
     /// from `from`, else from what each is most like. With `guess` any will do; without, one
-    /// that is clearly in ours, or with no `from` not clearly in any, is left.
+    /// that is more like ours than `from`, or with no `from` not clearly in any, is left.
     fn translate(&mut self, ids: &[String], guess: bool, from: Option<Language>) {
         let local = locale();
         let mut jobs = vec![];
@@ -217,7 +249,7 @@ impl Maser {
                 continue;
             };
             let lang = match (&from, detect(body, guess)) {
-                (Some(_), Some(l)) if l.0 == local && !guess => None,
+                (Some(from), _) if !guess && ours(body, &local, &from.0) => None,
                 (Some(from), _) => Some(from.clone()),
                 (None, l) => l.filter(|l| l.0 != local),
             };
@@ -651,7 +683,10 @@ pub(crate) async fn run(
     }
     for (from, batch) in by {
         let (ids, bodies): (Vec<String>, Vec<String>) = batch.into_iter().unzip();
-        let out = texts(client.as_ref(), &from, &to, bodies).await;
+        let out = texts(client.as_ref(), &from, &to, bodies.clone()).await;
+        // (What was in our language all along is not shown as translated.)
+        let out = out.into_iter().zip(bodies);
+        let out = out.map(|(got, body)| got.filter(|t| !same(t, &body)));
         ui.send(move |m| {
             for (id, got) in ids.into_iter().zip(out) {
                 // (Put back as it was while this was awaited: it stays so.)
