@@ -1825,6 +1825,7 @@ impl eframe::App for Maser {
             self.source_modal(ctx);
             self.search_modal(ctx);
             self.ring_toasts(ctx);
+            self.tones(ctx);
             self.dialog(ctx);
             self.add_account_modal(ctx);
             self.logout_modal(ctx);

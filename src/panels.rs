@@ -169,6 +169,7 @@ impl Maser {
     }
 
     pub(crate) fn call(&mut self, id: OwnedRoomId) {
+        self.ringback(&id);
         (self.call, self.call_room) = (
             Some(rtc::CallState {
                 status: tr("Joining…").into(),

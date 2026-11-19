@@ -8,7 +8,10 @@
 //! WebAudio for the microphone and the speaker, and its own Opus.
 
 use super::*;
-use std::{collections::VecDeque, sync::Mutex};
+use std::{
+    collections::{BTreeMap, VecDeque},
+    sync::Mutex,
+};
 
 #[cfg(target_arch = "wasm32")]
 #[path = "web/voice.rs"]
@@ -187,6 +190,8 @@ const SEEK: usize = 480;
 struct Play {
     pcm: Arc<Vec<i16>>,
     playing: bool,
+    /// At its end it starts again (a ringtone), where a message stops.
+    looped: bool,
     speed: f32,
     /// Where in `pcm` the next grain is due from.
     at: f64,
@@ -234,7 +239,7 @@ impl Play {
         self.carry = from + HOP;
         self.at += HOP as f64 * self.speed as f64;
         if self.at as usize >= pcm.len() {
-            self.playing = false;
+            self.playing = self.looped;
             self.seek(0.0);
         }
     }
@@ -280,6 +285,7 @@ impl Player {
         let play = Arc::new(Mutex::new(Play {
             pcm,
             playing: false,
+            looped: false,
             speed,
             at: 0.0,
             carry: 0,
@@ -352,9 +358,116 @@ pub(crate) struct Voice {
     recording: Option<Recording>,
     playing: Option<(String, Option<Player>)>,
     speed: usize,
+    tones: Tones,
+}
+
+/// A call's tones: the ringtone of one on offer and the ringback of one we ring with (Element
+/// Web's), and someone joining or leaving the call we are in (Element Call's).
+#[derive(Default)]
+struct Tones {
+    /// The ringtone or the ringback, while it goes round.
+    looping: Option<(&'static str, Player)>,
+    /// A join or a leave, until it has played.
+    once: Option<Player>,
+    /// How many were in our call last frame (none: no call, or not in yet).
+    were: usize,
+    /// We rang: the ringback goes until then, or until someone answers.
+    ringback: Option<crate::Instant>,
+}
+
+/// As long as a ring lasts (MSC4075's default lifetime).
+/// ponytail: the ringback runs its 30 s though the other side declines; stop it on their
+/// rtc.decline when that is handled.
+const RINGS_FOR: Duration = Duration::from_secs(30);
+/// Joins and leaves are quiet in a call larger than this (as in Element Call).
+const TONES_UP_TO: usize = 8;
+
+/// A tone's sound (assets/sounds, Ogg Opus), decoded when first asked for. None until it is (a
+/// browser decodes in its own time) or if it will not decode.
+fn tone(name: &'static str) -> Option<Arc<Vec<i16>>> {
+    static TONES: Mutex<BTreeMap<&str, Option<Arc<Vec<i16>>>>> = Mutex::new(BTreeMap::new());
+    let mut tones = TONES.lock().unwrap();
+    if let Some(pcm) = tones.get(name) {
+        return pcm.clone();
+    }
+    let bytes: &[u8] = match name {
+        "ring" => include_bytes!("../assets/sounds/ring.ogg"),
+        "ringback" => include_bytes!("../assets/sounds/ringback.ogg"),
+        "join" => include_bytes!("../assets/sounds/join.ogg"),
+        _ => include_bytes!("../assets/sounds/leave.ogg"),
+    };
+    #[cfg(not(target_arch = "wasm32"))]
+    let pcm = decode(bytes).ok().map(Arc::new);
+    #[cfg(target_arch = "wasm32")]
+    let pcm = {
+        wasm_bindgen_futures::spawn_local(async move {
+            let pcm = from_ogg(bytes.to_vec()).await.ok().map(Arc::new);
+            TONES.lock().unwrap().insert(name, pcm);
+        });
+        None
+    };
+    tones.insert(name, pcm.clone());
+    pcm
+}
+
+/// `name`'s tone, playing (once, or round and round).
+fn sound(name: &'static str, looped: bool) -> Option<Player> {
+    let player = Player::new(tone(name)?, 1.0).ok()?;
+    {
+        let mut p = player.play.lock().unwrap();
+        (p.playing, p.looped) = (true, looped);
+    }
+    Some(player)
 }
 
 impl Maser {
+    /// We are about to call `room`: a direct chat with no call going on is rung, and we hear it.
+    pub(crate) fn ringback(&mut self, room: &OwnedRoomId) {
+        let rings = self
+            .rooms
+            .iter()
+            .any(|s| s.id == *room && s.dm.is_some() && !s.call);
+        self.voice.tones.ringback = rings.then(|| crate::Instant::now() + RINGS_FOR);
+    }
+
+    /// Each frame: the tones that the calls on offer and the call we are in ask for.
+    pub(crate) fn tones(&mut self, ctx: &egui::Context) {
+        let call = self.call.as_ref().filter(|c| !c.ended);
+        let n = call.map_or(0, |c| c.participants.len());
+        let ringing = self.rings.iter().any(|r| r.ring);
+        let t = &mut self.voice.tones;
+        if call.is_none() || n > 1 {
+            t.ringback = None;
+        }
+        let want = match call {
+            None if ringing => Some("ring"),
+            Some(_)
+                if t.ringback
+                    .is_some_and(|until| crate::Instant::now() < until) =>
+            {
+                Some("ringback")
+            }
+            _ => None,
+        };
+        if t.looping.as_ref().map(|(name, _)| *name) != want {
+            t.looping = want.and_then(|name| Some((name, sound(name, true)?)));
+        }
+        if want.is_some() {
+            ctx.request_repaint_after(Duration::from_secs(1)); // a ringback lapses unprompted
+        }
+        // Someone came or went (us going included; us coming is not a change worth a tone).
+        if t.were > 0 && n != t.were && n.max(t.were) <= TONES_UP_TO {
+            t.once = sound(if n > t.were { "join" } else { "leave" }, false);
+        } else if t
+            .once
+            .as_ref()
+            .is_some_and(|p| !p.play.lock().unwrap().playing)
+        {
+            t.once = None;
+        }
+        t.were = n;
+    }
+
     /// "Send voice message" was chosen: start.
     pub(crate) fn record_voice(&mut self) {
         let heard = Arc::new(Mutex::new(Vec::new()));
@@ -657,6 +770,7 @@ fn slowed_down_keeps_a_deep_voice_in_step() {
     let mut p = Play {
         pcm: Arc::new((0..RATE).map(|i| buzz(i) as i16).collect()),
         playing: true,
+        looped: false,
         speed: 0.5,
         at: 0.0,
         carry: 0,
@@ -678,6 +792,7 @@ fn plays_through_at_any_speed() {
     let play = |speed| Play {
         pcm: pcm.clone(),
         playing: true,
+        looped: false,
         speed,
         at: 0.0,
         carry: 0,
@@ -700,4 +815,18 @@ fn plays_through_at_any_speed() {
     p.hop();
     let same = |(i, s): (usize, &f32)| (s * 32768.0 - pcm[i] as f32).abs() < 1.0;
     assert!(p.out.iter().enumerate().skip(HOP).all(same));
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn tones_decode() {
+    for (name, secs) in [
+        ("ring", 2.2),
+        ("ringback", 3.0),
+        ("join", 0.9),
+        ("leave", 0.9),
+    ] {
+        let len = tone(name).expect(name).len() as f64 / RATE as f64;
+        assert!((len - secs).abs() < 0.1, "{name} is {len} s");
+    }
 }
