@@ -1063,10 +1063,18 @@ impl Maser {
                         // (The pointer on the actions is on the message they are for, though they
                         // reach over the one above.)
                         let frame = ui.ctx().cumulative_frame_nr();
+                        let actions =
+                            egui::LayerId::new(egui::Order::Middle, egui::Id::new("msg actions"));
                         let on_bar = self
                             .bar
                             .as_ref()
-                            .filter(|(_, r, f)| *f + 1 >= frame && ui.rect_contains_pointer(*r))
+                            .filter(|(_, r, f)| {
+                                // (The bar is a layer of its own, over the timeline's.)
+                                let over = ui.ctx().pointer_hover_pos().filter(|p| r.contains(*p));
+                                let top = over.and_then(|p| ui.ctx().layer_id_at(p));
+                                *f + 1 >= frame
+                                    && (top == Some(actions) || ui.rect_contains_pointer(*r))
+                            })
                             .map(|(id, ..)| *id == i.id);
                         let hovered = (i.remote() || i.failed.is_some())
                             && on_bar.unwrap_or_else(|| ui.rect_contains_pointer(full));
@@ -1126,15 +1134,29 @@ impl Maser {
                                 Vec2::new(acts.len() as f32 * 30.0 + SPACE_1X, 32.0),
                             );
                             self.bar = Some((i.id.clone(), bar, frame));
-                            ui.painter().rect(
-                                bar,
-                                8.0,
-                                c(BG_CANVAS),
-                                Stroke::new(1.0, c(BORDER)),
-                                egui::StrokeKind::Inside,
-                            );
+                            // In a layer over the timeline: the bar reaches over the message
+                            // above, which is laid out after this one (the rows go bottom up)
+                            // and whose text and links would otherwise take the pointer there.
+                            let clip = ui.clip_rect();
+                            egui::Area::new(actions.id)
+                                .order(actions.order)
+                                .fixed_pos(bar.min)
+                                .constrain(false)
+                                .fade_in(false)
+                                .show(ui.ctx(), |ui| {
+                                    ui.set_clip_rect(clip);
+                                    ui.allocate_rect(bar, Sense::hover());
+                                    ui.painter().rect(
+                                        bar,
+                                        8.0,
+                                        c(BG_CANVAS),
+                                        Stroke::new(1.0, c(BORDER)),
+                                        egui::StrokeKind::Inside,
+                                    );
+                                });
                             let mut side = ui.new_child(
                                 egui::UiBuilder::new()
+                                    .layer_id(actions)
                                     .max_rect(bar.shrink(3.0))
                                     .layout(Layout::left_to_right(Align::Center)),
                             );
