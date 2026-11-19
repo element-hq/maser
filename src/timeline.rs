@@ -858,7 +858,17 @@ impl Maser {
                                                         self.thumb(ui, m, 48.0);
                                                         return;
                                                     }
+                                                    // (Shown translated, it is quoted so.)
+                                                    let translated = self
+                                                        .translated
+                                                        .get(to)
+                                                        .and_then(|t| t.1.as_ref());
                                                     let text = match to_html {
+                                                        _ if translated.is_some() => Text::plain(
+                                                            translated.map_or("", |t| t),
+                                                            FONT_SIZE_BODY_SM,
+                                                            c(TEXT_SECONDARY),
+                                                        ),
                                                         Some(h) => rich(
                                                             h,
                                                             "",
