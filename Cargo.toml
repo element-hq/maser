@@ -66,7 +66,12 @@ csfu-proto = { path = "../csfu/crates/csfu-proto" }
 csfu-client = { path = "../csfu/crates/csfu-client", default-features = false }
 
 # Everything but the web build: the SQLite stores, TLS, calls, audio, camera, files.
+# What language a message is in, for translating it.
+whatlang = "0.16"
+
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# The translation models come gzipped (the `bergamot` feature).
+flate2 = { version = "1", optional = true }
 matrix-sdk = { path = "../matrix-rust-sdk/crates/matrix-sdk", default-features = false, features = ["experimental-search"] }
 eframe = { version = "0.37", default-features = false, features = ["clipboard", "links", "system_fonts"] }
 tokio = { version = "1", features = ["rt-multi-thread"] }
@@ -109,12 +114,12 @@ chrono = { version = "0.4", default-features = false, features = ["wasmbind"] }
 wasm-bindgen = "=0.2.130"
 wasm-bindgen-futures = "0.4"
 js-sys = "0.3"
-# What language a message is in, for translating it (the engine itself is fetched when used).
-whatlang = "0.16"
 web-sys = { version = "0.3", features = ["Window", "Document", "Element", "HtmlCanvasElement", "Storage", "Location", "BroadcastChannel", "MessageEvent", "console", "HtmlElement", "HtmlMediaElement", "HtmlVideoElement", "CssStyleDeclaration", "Blob", "Url", "File", "FileList", "HtmlInputElement", "HtmlAnchorElement"] }
 
 [features]
 ffmpeg = ["dep:rusty_ffmpeg"]
+# Translation in the desktop build: Bergamot, linked in (bergamot.sh builds it, which wants cmake).
+bergamot = ["dep:flate2"]
 
 # Device location for sharing (CoreLocation; already in the graph via rfd's notification path).
 [target.'cfg(target_os = "macos")'.dependencies]
