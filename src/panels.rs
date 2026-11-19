@@ -447,12 +447,15 @@ impl Maser {
                             }
                             ui.vertical(|ui| {
                                 ui.set_width(tw);
-                                let _at = ui
-                                    .add(
-                                        egui::Image::from_texture((tex.0.id(), Vec2::new(tw, th)))
-                                            .corner_radius(6.0),
-                                    )
-                                    .rect;
+                                // Each picture whole, at its own shape, within its tile (the
+                                // tiles take our preview's shape; a peer's camera may differ).
+                                let (_at, _) =
+                                    ui.allocate_exact_size(Vec2::new(tw, th), Sense::hover());
+                                let s = tex.0.size_vec2();
+                                let fit = s * (tw / s.x).min(th / s.y);
+                                egui::Image::from_texture((tex.0.id(), fit))
+                                    .corner_radius(6.0)
+                                    .paint_at(ui, Rect::from_center_size(_at.center(), fit));
                                 // (In a browser the picture is a <video> laid over this.)
                                 #[cfg(target_arch = "wasm32")]
                                 rtc::place_tile(id, _at, ui.ctx().zoom_factor());
