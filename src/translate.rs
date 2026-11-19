@@ -22,13 +22,15 @@ pub(crate) struct Auto {
     seen: HashSet<String>,
     /// What most of a room's foreign messages are in (`Maser::room_language`), for that room
     /// and that many items.
-    most: Option<((Option<OwnedRoomId>, usize), Option<&'static str>)>,
+    most: Option<((Option<OwnedRoomId>, usize), Option<Language>)>,
+    /// The room header's button's menu is open (the pointer is over the button, or the menu).
+    menu: bool,
     /// A message's "Translate from" is open: its id, and where.
     pub(crate) pick: Option<(String, egui::Pos2)>,
 }
 
 /// The user's language, as the two letters the models are named by.
-fn locale() -> String {
+pub(crate) fn locale() -> String {
     crate::env::var("MASER_LOCALE")
         .ok()
         .or_else(sys_locale::get_locale)
@@ -172,22 +174,36 @@ impl Maser {
 
     /// What most of the room's messages that are not in our language are in, as far as loaded
     /// (worked out again when more are).
-    pub(crate) fn room_language(&mut self) -> Option<&'static str> {
+    pub(crate) fn room_language(&mut self) -> Option<Language> {
         let key = (self.selected.clone(), self.items.len());
         if self.auto.most.as_ref().is_none_or(|m| m.0 != key) {
             let local = locale();
-            let mut count: HashMap<&str, usize> = HashMap::new();
+            let mut count: HashMap<Language, usize> = HashMap::new();
             for i in &self.items {
                 if let Kind::Msg { body, .. } = &i.kind
-                    && let Some((_, name)) = detect(body, false).filter(|l| l.0 != local)
+                    && let Some(lang) = detect(body, false).filter(|l| l.0 != local)
                 {
-                    *count.entry(name).or_default() += 1;
+                    *count.entry(lang).or_default() += 1;
                 }
             }
             let most = count.into_iter().max_by_key(|c| c.1).map(|c| c.0);
             self.auto.most = Some((key, most));
         }
-        self.auto.most.as_ref().and_then(|m| m.1)
+        self.auto.most.as_ref().and_then(|m| m.1.clone())
+    }
+
+    /// The language what we send in the open room is to be translated into, where its menu asks
+    /// for that: the one its messages are translated from (chosen, or what most are in).
+    pub(crate) fn translate_into(&mut self) -> Option<String> {
+        let room = self.selected.as_ref()?.to_string();
+        let from = self.translating_room()?.clone();
+        if !AVAILABLE || !self.layout.translate_sent.contains(&room) {
+            return None;
+        }
+        match from.is_empty() {
+            true => self.room_language().map(|l| l.0),
+            false => Some(from),
+        }
     }
 
     /// After a frame's timeline: the messages it showed untranslated, where the room's button is
@@ -235,40 +251,82 @@ impl Maser {
         }
     }
 
-    /// The room header's translate button, and while it is on the language it translates from
-    /// (a list to choose from: at first whatever each message is most like).
+    /// The room header's translate button (a click turns it on or off), and its menu while the
+    /// pointer is over either (or after a right click): the language to translate from (at first
+    /// whatever each message is most like), and whether what we send is translated into it.
     pub(crate) fn translate_button(&mut self, ui: &mut egui::Ui) {
+        let Some(room) = self.selected.as_ref().map(|r| r.to_string()) else {
+            return;
+        };
         let on = self.translating_room().cloned();
-        let b = self.icon_button(ui, "translate").on_hover_text(match on {
-            Some(_) => tr("Stop translating this room"),
-            None => tr("Translate this room"),
-        });
+        let b = self.icon_button(ui, "translate");
         if b.clicked() {
             self.translate_room(on.is_none().then_some(""));
         }
-        let Some(from) = on else {
+        if on.is_some() {
+            ui.painter()
+                .circle_stroke(b.rect.center(), 15.0, Stroke::new(2.0, c(ACCENT)));
+        }
+        self.auto.menu |= b.hovered() || b.secondary_clicked();
+        if !self.auto.menu {
             return;
-        };
-        ui.painter()
-            .circle_stroke(b.rect.center(), 15.0, Stroke::new(2.0, c(ACCENT)));
-        let (auto, all) = (Self::auto_label(self.room_language()), languages());
-        let shown = all
-            .iter()
-            .find(|l| l.0 == from)
-            .map_or(auto.as_str(), |l| l.1);
-        let mut pick = None;
-        egui::ComboBox::from_id_salt("translate from")
-            .selected_text(shown)
-            .show_ui(ui, |ui| {
-                if ui.selectable_label(from.is_empty(), &auto).clicked() {
-                    pick = Some(String::new());
-                }
-                for (code, name) in &all {
-                    if ui.selectable_label(*code == from, *name).clicked() {
-                        pick = Some(code.clone());
-                    }
+        }
+        let guess = self.room_language().map(|l| l.1);
+        let (auto, all) = (Self::auto_label(guess), languages());
+        let mut sent = self.layout.translate_sent.contains(&room);
+        let (mut pick, mut send) = (None, None);
+        let menu = egui::Id::unique("translate menu");
+        let shown = egui::Popup::new(
+            menu,
+            ui.ctx().clone(),
+            egui::PopupAnchor::Position(b.rect.left_bottom()),
+            egui::LayerId::new(egui::Order::Foreground, menu),
+        )
+        .kind(egui::PopupKind::Menu)
+        .layout(Layout::top_down_justified(Align::Min))
+        .style(menu_style)
+        .show(|ui| {
+            // (Not a row of the menu: inset as the rows' text is.)
+            ui.set_min_width(240.0);
+            ui.horizontal(|ui| {
+                ui.add_space(SPACE_3X);
+                if ui
+                    .checkbox(&mut sent, tr("Translate what I send too"))
+                    .changed()
+                {
+                    send = Some(sent);
                 }
             });
+            ui.separator();
+            egui::ScrollArea::vertical()
+                .max_height(320.0)
+                .show(ui, |ui| {
+                    let from = on.as_deref();
+                    if ui.selectable_label(from == Some(""), &auto).clicked() {
+                        pick = Some(String::new());
+                    }
+                    for (code, name) in &all {
+                        if ui
+                            .selectable_label(from == Some(code.as_str()), *name)
+                            .clicked()
+                        {
+                            pick = Some(code.clone());
+                        }
+                    }
+                });
+        });
+        // Open while the pointer is over the button or the menu.
+        let over = |r: Rect| ui.ctx().pointer_latest_pos().is_some_and(|p| r.contains(p));
+        self.auto.menu = over(b.rect.expand(SPACE_1X))
+            || shown.is_some_and(|s| over(s.response.rect.expand(SPACE_2X)));
+        if let Some(sent) = send {
+            self.layout.translate_sent.retain(|r| *r != room);
+            if sent {
+                self.layout.translate_sent.push(room);
+                // (Which is of the language the room is read from: reading is on with it.)
+                pick = pick.or(on.is_none().then(String::new));
+            }
+        }
         if let Some(code) = pick {
             self.translate_room(Some(&code));
         }
@@ -330,37 +388,104 @@ extern "C" {
     fn translate(from: &str, to: &str, texts: js_sys::Array) -> js_sys::Promise;
 }
 
+/// `texts` from one language into another by the engine: each, or `None` where it could not.
+#[cfg(target_arch = "wasm32")]
+async fn engine(from: &str, to: &str, texts: &[String]) -> Vec<Option<String>> {
+    let array = texts.iter().map(|t| wasm_bindgen::JsValue::from_str(t));
+    let done = wasm_bindgen_futures::JsFuture::from(translate(from, to, array.collect()));
+    let mut out: Vec<Option<String>> = match done.await {
+        Ok(out) => js_sys::Array::from(&out)
+            .iter()
+            .map(|t| t.as_string())
+            .collect(),
+        Err(e) => {
+            crate::note(&format!("translate {from} to {to}: {e:?}"));
+            vec![]
+        }
+    };
+    out.resize(texts.len(), None);
+    out
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+async fn engine(_: &str, _: &str, texts: &[String]) -> Vec<Option<String>> {
+    vec![None; texts.len()]
+}
+
+/// Where a translation is remembered in an account's store: by the languages and the text (its
+/// FNV-1a hash), so an edited message is translated afresh and "ok" only once.
+fn key(from: &str, to: &str, text: &str) -> Vec<u8> {
+    let hash = text.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| {
+        (h ^ b as u64).wrapping_mul(0x0100_0000_01b3)
+    });
+    format!("maser.translate.{from}.{to}.{hash:016x}").into_bytes()
+}
+
+/// `texts` from one language into another: those translated before from the account's store, the
+/// rest by the engine (and remembered there). `None` for one that could not be.
+pub(crate) async fn texts(
+    client: Option<&matrix_sdk::Client>,
+    from: &str,
+    to: &str,
+    texts: Vec<String>,
+) -> Vec<Option<String>> {
+    let store = client.map(|c| c.state_store());
+    let mut out = vec![None; texts.len()];
+    for (n, text) in texts.iter().enumerate() {
+        if let Some(store) = &store
+            && let Ok(Some(known)) = store.get_custom_value(&key(from, to, text)).await
+        {
+            out[n] = String::from_utf8(known).ok();
+        }
+    }
+    let new: Vec<usize> = (0..texts.len()).filter(|n| out[*n].is_none()).collect();
+    if new.is_empty() {
+        return out;
+    }
+    let asked: Vec<String> = new.iter().map(|n| texts[*n].clone()).collect();
+    for (n, got) in new.into_iter().zip(engine(from, to, &asked).await) {
+        if let (Some(store), Some(got)) = (&store, &got) {
+            let value = got.clone().into_bytes();
+            let _ = store
+                .set_custom_value_no_read(&key(from, to, &texts[n]), value)
+                .await;
+        }
+        out[n] = got;
+    }
+    out
+}
+
 /// Translate `jobs` (message id, its language, its text) into `to`, a language's worth at a time,
 /// and give the view each result; what cannot be translated goes back to as it was.
-#[cfg(target_arch = "wasm32")]
-pub(crate) async fn run(jobs: Vec<(String, String, String)>, to: String, ui: UiSender) {
+pub(crate) async fn run(
+    jobs: Vec<(String, String, String)>,
+    to: String,
+    ui: UiSender,
+    client: Option<matrix_sdk::Client>,
+) {
     let mut by: std::collections::BTreeMap<String, Vec<(String, String)>> = Default::default();
     for (id, from, text) in jobs {
         by.entry(from).or_default().push((id, text));
     }
     for (from, batch) in by {
-        let texts = batch
-            .iter()
-            .map(|(_, t)| wasm_bindgen::JsValue::from_str(t));
-        let done = wasm_bindgen_futures::JsFuture::from(translate(&from, &to, texts.collect()));
-        let out = match done.await {
-            Ok(out) => js_sys::Array::from(&out)
-                .iter()
-                .map(|t| t.as_string())
-                .collect(),
-            Err(e) => {
-                crate::note(&format!("translate {from} to {to}: {e:?}"));
-                vec![]
-            }
-        };
+        let (ids, bodies): (Vec<String>, Vec<String>) = batch.into_iter().unzip();
+        let out = texts(client.as_ref(), &from, &to, bodies).await;
         ui.send(move |m| {
-            for (n, (id, _)) in batch.into_iter().enumerate() {
+            for (id, got) in ids.into_iter().zip(out) {
                 // (Put back as it was while this was awaited: it stays so.)
-                match (out.get(n).cloned().flatten(), m.translated.get_mut(&id)) {
+                match (got, m.translated.get_mut(&id)) {
                     (Some(t), Some(slot)) => slot.1 = Some(t),
                     _ => drop(m.translated.remove(&id)),
                 }
             }
         });
     }
+}
+
+#[test]
+fn a_translation_is_remembered_by_its_languages_and_text() {
+    assert_eq!(key("nl", "en", "ok"), key("nl", "en", "ok"));
+    assert_ne!(key("nl", "en", "ok"), key("de", "en", "ok"));
+    assert_ne!(key("nl", "en", "ok"), key("nl", "en", "oké"));
+    assert!(key("nl", "en", "ok").starts_with(b"maser.translate.nl.en."));
 }

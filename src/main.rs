@@ -408,6 +408,9 @@ struct Persisted {
     /// from what (a language's code; empty: whatever each is most like).
     #[serde(default)]
     translate: HashMap<String, String>,
+    /// Those of them where what we send is translated too (into that language).
+    #[serde(default)]
+    translate_sent: Vec<String>,
     /// The interface's language ("en", "fr", "de"; empty: the system's).
     #[serde(default)]
     lang: String,
@@ -746,8 +749,9 @@ enum Cmd {
     MoreThreads(OwnedRoomId),
     /// List the room's attachments (for the files panel).
     Files(OwnedRoomId),
-    /// Send a text message, as a reply when an event id is given.
-    Send(OwnedRoomId, String, Option<String>),
+    /// Send a text message, as a reply when an event id is given; translated first into a
+    /// language (from ours), when one is given.
+    Send(OwnedRoomId, String, Option<String>, Option<String>),
     /// Replace a message of ours (timeline item id) with new text.
     Edit(OwnedRoomId, String, String),
     /// Remove a message (timeline item id).
