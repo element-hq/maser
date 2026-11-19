@@ -82,12 +82,13 @@ its hash, `?MASER_SFU_HASH=<base64 SHA-256 of the DER certificate>`:
 ```
 
 Messages can be translated there (an experiment: the translate button on a message's hover
-bar): Bergamot, Mozilla's engine, as a 5 MB wasm module of its own that `web/build.sh` fetches
+bar for that message, and the one in the room's header for every message in view of the room
+while it is on): Bergamot, Mozilla's engine, as a 5 MB wasm module of its own that `web/build.sh` fetches
 from npm and the page loads when first asked, with a model of 20 to 30 MB per language pair
 from Mozilla's bucket of those Firefox uses (directly on localhost; elsewhere by way of
 `translate-models/` beside the page, which the host must proxy there: `web/_redirects` does
-on Netlify). It translates that message and those about it that are not in the
-browser's language, out to three in a row that are.
+on Netlify). The room's button leaves alone what is in the browser's language, and what is
+too short to tell.
 
 The test hooks below are query parameters there (`?MASER_OPEN=room%20name&MASER_KEYS=...`;
 spaces as `%20`, not `+`). Message search there has no index: it scans the events the rooms'

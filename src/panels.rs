@@ -108,6 +108,7 @@ impl Maser {
                 "threads" => tr("Threads"),
                 "info" => tr("Room info"),
                 "search" => tr("Search"),
+                "translate" => tr("Translate"),
                 "user-add" => tr("Invite"),
                 "download" => tr("Download"),
                 "send" => tr("Send"),
@@ -1624,6 +1625,21 @@ impl Maser {
                         {
                             self.call(id);
                         }
+                        if room.is_some() && crate::translate::AVAILABLE {
+                            let on = self.translating_room();
+                            let b = self.icon_button(ui, "translate").on_hover_text(if on {
+                                tr("Stop translating this room")
+                            } else {
+                                tr("Translate this room")
+                            });
+                            if on {
+                                let ring = Stroke::new(2.0, c(ACCENT));
+                                ui.painter().circle_stroke(b.rect.center(), 15.0, ring);
+                            }
+                            if b.clicked() {
+                                self.translate_room();
+                            }
+                        }
                         if room.is_some()
                             && self
                                 .icon_button(ui, "search")
@@ -1649,6 +1665,7 @@ impl Maser {
             });
         self.call_bar(ui);
         egui::CentralPanel::default().show(ui, |ui| self.timeline(ui));
+        self.translate_seen();
     }
 }
 
