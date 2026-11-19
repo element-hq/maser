@@ -88,8 +88,10 @@ from npm and the page loads when first asked, with a model of 20 to 30 MB per la
 from Mozilla's bucket of those Firefox uses (directly on localhost; elsewhere by way of
 `translate-models/` beside the page, which the host must proxy there: `web/_redirects` does
 on Netlify). The room's button leaves alone what is in the browser's language, and what is
-too short to tell. Each guesses the language: the list beside the room's button, and "Translate
-from…" in a message's menu, say it instead.
+too short to tell. Each guesses the language: the menu under the room's button (on hover, or a right
+click), and "Translate from…" in a message's menu, say it instead. That menu can also have what
+you send in the room translated into its language. Translations are remembered (in the
+account's store), so each text is translated once.
 
 The test hooks below are query parameters there (`?MASER_OPEN=room%20name&MASER_KEYS=...`;
 spaces as `%20`, not `+`). Message search there has no index: it scans the events the rooms'

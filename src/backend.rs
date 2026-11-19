@@ -920,20 +920,46 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                         // All of it has been sent: the view, which was waiting, can show the room.
                         ui.send(|m| m.opened = true);
                     }
-                    Cmd::Send(id, body, reply) => {
+                    Cmd::Send(id, body, reply, into) => {
                         if let Some(s) = accounts.get_mut(cur)
                             && let Some(tl) = s.timeline(&id).await
                         {
-                            let content = text_content(&body);
-                            match reply.and_then(|r| ruma::OwnedEventId::try_from(r).ok()) {
-                                Some(to) => {
-                                    if let Err(e) = tl.send_reply(content.into(), to).await {
-                                        eprintln!("maser: reply: {e}");
+                            let (client, translated) = (s.client.clone(), into.is_some());
+                            let send = async move {
+                                // Into the room's language first, where that is asked for (as it
+                                // was written, should that fail).
+                                // ponytail: as plain text: a pill or formatting in it goes through
+                                // the engine as its Markdown, and may not come out whole.
+                                let body = match into {
+                                    Some(to) => {
+                                        let from = crate::translate::locale();
+                                        let asked = vec![body.clone()];
+                                        crate::translate::texts(Some(&client), &from, &to, asked)
+                                            .await
+                                            .pop()
+                                            .flatten()
+                                            .unwrap_or(body)
+                                    }
+                                    None => body,
+                                };
+                                let content = text_content(&body);
+                                match reply.and_then(|r| ruma::OwnedEventId::try_from(r).ok()) {
+                                    Some(to) => {
+                                        if let Err(e) = tl.send_reply(content.into(), to).await {
+                                            eprintln!("maser: reply: {e}");
+                                        }
+                                    }
+                                    None => {
+                                        let _ = tl.send(content.into()).await;
                                     }
                                 }
-                                None => {
-                                    let _ = tl.send(content.into()).await;
-                                }
+                            };
+                            // (Translating takes a while, the first time a long while: not in
+                            // the way of the other commands.)
+                            if translated {
+                                crate::spawn(send);
+                            } else {
+                                send.await;
                             }
                         }
                     }
@@ -976,10 +1002,8 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                         }
                     }
                     Cmd::Translate(jobs, to) => {
-                        #[cfg(target_arch = "wasm32")]
-                        crate::spawn(crate::translate::run(jobs, to, ui.clone()));
-                        #[cfg(not(target_arch = "wasm32"))]
-                        let _ = (jobs, to);
+                        let client = accounts.get(cur).map(|s| s.client.clone());
+                        crate::spawn(crate::translate::run(jobs, to, ui.clone(), client));
                     }
                     Cmd::Retry(room, item) => {
                         if let Some(s) = accounts.get_mut(cur)

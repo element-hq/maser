@@ -288,14 +288,15 @@ impl Maser {
         (self.draft.clear(), self.draft_pills.clear());
         let body = emote_expand(&body, &self.emotes);
         self.send(Cmd::Typing(room.clone(), false));
+        let into = self.translate_into();
         match std::mem::take(&mut self.compose) {
             Compose::Reply(id, ..) => {
                 self.rescroll = 3;
-                self.send(Cmd::Send(room, body, Some(id)));
+                self.send(Cmd::Send(room, body, Some(id), into));
             }
             Compose::New => {
                 self.rescroll = 3;
-                self.send(Cmd::Send(room, body, None));
+                self.send(Cmd::Send(room, body, None, into));
             }
         }
     }

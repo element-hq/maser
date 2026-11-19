@@ -450,11 +450,10 @@
   "Translate": "Translate",
   "(translated)": "(translated)",
   "(translating…)": "(translating…)",
-  "Translate this room": "Translate this room",
-  "Stop translating this room": "Stop translating this room",
   "Translated from {lang}": "Translated from {lang}",
   "Translate from…": "Translate from…",
   "Auto ({lang})": "Auto ({lang})",
   "Auto": "Auto",
+  "Translate what I send too": "Translate what I send too",
   "Translating…": "Translating…"
 }
