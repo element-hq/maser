@@ -1626,19 +1626,7 @@ impl Maser {
                             self.call(id);
                         }
                         if room.is_some() && crate::translate::AVAILABLE {
-                            let on = self.translating_room();
-                            let b = self.icon_button(ui, "translate").on_hover_text(if on {
-                                tr("Stop translating this room")
-                            } else {
-                                tr("Translate this room")
-                            });
-                            if on {
-                                let ring = Stroke::new(2.0, c(ACCENT));
-                                ui.painter().circle_stroke(b.rect.center(), 15.0, ring);
-                            }
-                            if b.clicked() {
-                                self.translate_room();
-                            }
+                            self.translate_button(ui);
                         }
                         if room.is_some()
                             && self

@@ -345,7 +345,7 @@ that `cross.sh` builds with only what an mp4/mov/webm needs (H.264, HEVC, VP8, V
 Opus, Vorbis; no AV1; ~3 MB; LGPL). `./cross.sh mac` builds this Mac a binary with the FFmpeg
 player in AVPlayer's place, which is how it is tested. Hook: `play` (newest video, muted).
 
-Hooks for those: `act:menu|reply|edit|remove|history|source|link|translate|react`, `translateroom` (the room header's translate button) (on the newest
+Hooks for those: `act:menu|reply|edit|remove|history|source|link|translate|react`, `translateroom` (the room header's translate button; `translatefrom:<code>` turns it on from that language, `act:translatefrom` opens the newest message's list of languages) (on the newest
 message each applies to), `cancel`, `goto:<matrix URI>`, `dialog:dm|create|invite|settings|explore`,
 `find:<text>`, `choose`, `roomname:`/`roomtopic:`/`roomavatar:<value>`, `public`, `encrypt`,
 `submit`, `quit`.

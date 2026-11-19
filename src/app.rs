@@ -1234,7 +1234,10 @@ impl eframe::App for Maser {
                                 "history" => self.follow(&format!("maser:edits/{}", i.id)),
                                 "link" => self.send(Cmd::Link(room, i.id)),
                                 "source" => self.view_source(room, i.id),
-                                "translate" => self.translate_one(&i.id),
+                                "translate" => self.translate_one(&i.id, None),
+                                "translatefrom" => {
+                                    self.auto.pick = Some((i.id, ctx.content_rect().center()))
+                                }
                                 _ => {
                                     self.send(Cmd::React(room, i.id, QUICK_REACTIONS[0].to_owned()))
                                 }
@@ -1404,8 +1407,14 @@ impl eframe::App for Maser {
                     None if k == "threads" => self.toggle_threads(),
                     None if k == "info" => self.panel = Panel::Info,
                     None if k == "search" => self.search = Some(Search::default()),
-                    // translateroom is the room header's translate button (on, or off again).
-                    None if k == "translateroom" => self.translate_room(),
+                    // translateroom is the room header's translate button (on, or off again);
+                    // translatefrom:<code> turns it on from that language; act:translatefrom
+                    // opens the newest message's list of languages.
+                    None if k == "translateroom" => {
+                        let on = self.translating_room().is_some();
+                        self.translate_room((!on).then_some(""));
+                    }
+                    Some(("translatefrom", code)) => self.translate_room(Some(code)),
                     None if k == "light" || k == "dark" => {
                         self.layout.light = k == "light";
                         apply_theme(ctx, self.layout.light);
@@ -1808,6 +1817,7 @@ impl eframe::App for Maser {
             {
                 self.follow(&url);
             }
+            self.language_menu(ctx);
             self.message_menu(ctx);
             self.within(true, |m| m.message_menu(ctx));
             self.emoji_picker(ctx);
