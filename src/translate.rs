@@ -635,6 +635,33 @@ fn key(from: &str, to: &str, text: &str) -> Vec<u8> {
     format!("maser.translate.{from}.{to}.{hash:016x}").into_bytes()
 }
 
+/// `text` as the models would have it written: English's "I" as a capital (typed "i", as chat
+/// is, they take it for a letter of the alphabet and leave it: "i type" comes out "i tape").
+fn tidy(from: &str, text: &str) -> String {
+    if from != "en" {
+        return text.to_owned();
+    }
+    let chars: Vec<char> = text.chars().collect();
+    let word = |n: usize| {
+        (n == 0 || chars[n - 1].is_whitespace())
+            && chars
+                .get(n + 1)
+                .is_none_or(|c| c.is_whitespace() || "'’,?!".contains(*c))
+    };
+    let fix = |(n, c): (usize, &char)| if *c == 'i' && word(n) { 'I' } else { *c };
+    chars.iter().enumerate().map(fix).collect()
+}
+
+#[test]
+fn englishs_i_is_a_capital_for_the_models() {
+    assert_eq!(
+        tidy("en", "in this mode, i type; i'm, can i?"),
+        "in this mode, I type; I'm, can I?"
+    );
+    assert_eq!(tidy("en", "i.e. this, taxi, hi"), "i.e. this, taxi, hi");
+    assert_eq!(tidy("nl", "i type"), "i type");
+}
+
 /// `texts` from one language into another: those translated before from the account's store, the
 /// rest by the engine (and remembered there). `None` for one that could not be.
 pub(crate) async fn texts(
@@ -643,6 +670,8 @@ pub(crate) async fn texts(
     to: &str,
     texts: Vec<String>,
 ) -> Vec<Option<String>> {
+    // (Remembered by the text as the model was given it.)
+    let texts: Vec<String> = texts.iter().map(|t| tidy(from, t)).collect();
     let store = client.map(|c| c.state_store());
     let mut out = vec![None; texts.len()];
     for (n, text) in texts.iter().enumerate() {
