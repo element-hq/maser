@@ -150,6 +150,8 @@ matrix-sdk-ui = { path = "../matrix-rust-sdk/crates/matrix-sdk-ui" }
 [patch.crates-io]
 # Opus from bundled source, statically (see vendor/audiopus_sys).
 audiopus_sys = { path = "vendor/audiopus_sys" }
+# nokhwa's AVFoundation bindings with set_all mended (see "maser:" in its src/lib.rs).
+nokhwa-bindings-macos = { path = "vendor/nokhwa-bindings-macos" }
 const_panic = { git = "https://github.com/jplatte/const_panic", rev = "e0b317a9a7bde2d48a7d15b6a60d70e4a41d3b5f" }
 
 [profile.release]
