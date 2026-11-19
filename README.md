@@ -98,7 +98,7 @@ account's store), so each text is translated once.
 
 The desktop app has the same with `cargo build --release --features bergamot`: the engine is
 then linked in (`bergamot.sh` builds it the first time, which wants cmake and a few minutes;
-some 6 MB more of binary) and the models are kept in `~/.maser/translate` once fetched. So
+some 5 MB more of binary) and the models are kept in `~/.maser/translate` once fetched. So
 far only on an arm64 Mac.
 
 The test hooks below are query parameters there (`?MASER_OPEN=room%20name&MASER_KEYS=...`;
