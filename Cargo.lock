@@ -4023,6 +4023,7 @@ dependencies = [
  "emojis",
  "env-libvpx-sys",
  "epaint",
+ "flate2",
  "futures-core",
  "futures-util",
  "image",

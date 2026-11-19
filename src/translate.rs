@@ -1,6 +1,7 @@
 //! Machine translation of messages into the user's own language: an experiment, in the web build
-//! only. Bergamot translates (Mozilla's engine, as its own wasm module in a worker: fetched when
-//! first asked for, with a model per pair of languages, by `web/translate.js`); whatlang says what
+//! and desktop builds with the `bergamot` feature. Bergamot translates (Mozilla's engine: on the
+//! web as its own wasm module in a worker, fetched when first asked for by `web/translate.js`;
+//! on the desktop linked in, `native` below; a model per pair of languages); whatlang says what
 //! language a message is in. A message's button translates it; the room header's, everything
 //! in view of the room for as long as it is on. Either guesses the language, or is told it.
 // ponytail: whatlang, not CLD2/3 (C++, and no build of either for this wasm target): swap `detect`
@@ -10,7 +11,7 @@
 use super::*;
 
 /// Is there an engine in this build?
-pub(crate) const AVAILABLE: bool = cfg!(target_arch = "wasm32");
+pub(crate) const AVAILABLE: bool = cfg!(any(target_arch = "wasm32", feature = "bergamot"));
 
 /// What the room header's button has asked for, in the rooms it is on in (`Persisted::translate`:
 /// remembered): every message in view translated.
@@ -43,19 +44,7 @@ pub(crate) fn locale() -> String {
 // ponytail: the names are English whatever our language; a table per language if that grates.
 type Language = (String, &'static str);
 
-#[cfg(not(target_arch = "wasm32"))]
-fn detect(_: &str, _: bool) -> Option<Language> {
-    None
-}
-
-/// The languages to choose from, by name.
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn languages() -> Vec<Language> {
-    vec![]
-}
-
 /// The languages whatlang tells apart, as the models name them.
-#[cfg(target_arch = "wasm32")]
 const LANGS: [(whatlang::Lang, &str); 47] = {
     use whatlang::Lang::*;
     [
@@ -109,7 +98,7 @@ const LANGS: [(whatlang::Lang, &str); 47] = {
     ]
 };
 
-#[cfg(target_arch = "wasm32")]
+/// The languages to choose from, by name.
 pub(crate) fn languages() -> Vec<Language> {
     let mut all: Vec<Language> = LANGS
         .iter()
@@ -120,7 +109,6 @@ pub(crate) fn languages() -> Vec<Language> {
 }
 
 /// The language of `text`, if whatlang is sure of it, it is a sentence, or `guess` will do.
-#[cfg(target_arch = "wasm32")]
 fn detect(text: &str, guess: bool) -> Option<Language> {
     use whatlang::Lang::*;
     let info = whatlang::detect(text)?;
@@ -407,10 +395,204 @@ async fn engine(from: &str, to: &str, texts: &[String]) -> Vec<Option<String>> {
     out
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(any(target_arch = "wasm32", feature = "bergamot")))]
 async fn engine(_: &str, _: &str, texts: &[String]) -> Vec<Option<String>> {
     vec![None; texts.len()]
 }
+
+/// The desktop build's engine: Bergamot linked in (bergamot.sh, src/bergamot.cpp), with the
+/// models the web build uses, kept in `~/.maser/translate` once fetched.
+#[cfg(feature = "bergamot")]
+mod native {
+    use std::{
+        collections::HashMap,
+        ffi::{CStr, CString, c_char, c_void},
+        io::Read,
+        path::{Path, PathBuf},
+        sync::Mutex,
+    };
+
+    unsafe extern "C" {
+        fn berg_model(yaml: *const c_char) -> *mut c_void;
+        fn berg_translate(
+            model: *mut c_void,
+            pivot: *mut c_void,
+            text: *const c_char,
+        ) -> *mut c_char;
+        fn berg_free(s: *mut c_char);
+    }
+
+    const BUCKET: &str =
+        "https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/";
+
+    /// The models loaded, by pair ("nl-en"): held for as long as one is being translated with
+    /// (the engine does one thing at a time).
+    // ponytail: a model stays in memory (some 50 MB) once used; drop the least used if many are.
+    static LOADED: Mutex<Option<HashMap<String, usize>>> = Mutex::new(None);
+    /// Mozilla's list of the models there are.
+    static REGISTRY: tokio::sync::OnceCell<serde_json::Value> = tokio::sync::OnceCell::const_new();
+
+    async fn get(url: &str) -> Option<Vec<u8>> {
+        let got = matrix_sdk::reqwest::get(url).await.ok()?;
+        Some(got.error_for_status().ok()?.bytes().await.ok()?.to_vec())
+    }
+
+    /// Write `bytes` to `path` whole or not at all.
+    fn write(path: &Path, bytes: &[u8]) -> Option<()> {
+        let tmp = path.with_extension("part");
+        std::fs::write(&tmp, bytes).ok()?;
+        std::fs::rename(tmp, path).ok()
+    }
+
+    /// The list of models: fetched, or (offline) as it last was.
+    async fn registry(dir: &Path) -> Option<&'static serde_json::Value> {
+        let fetch = async {
+            let kept = dir.join("models.json");
+            let bytes = match get(&format!("{BUCKET}db/models.json")).await {
+                Some(bytes) => {
+                    write(&kept, &bytes);
+                    bytes
+                }
+                None => std::fs::read(kept).map_err(drop)?,
+            };
+            serde_json::from_slice(&bytes).map_err(drop)
+        };
+        REGISTRY.get_or_try_init(|| fetch).await.ok()
+    }
+
+    /// The files of the released model for `pair`, as the engine's name for each and its path
+    /// in the bucket.
+    fn files(registry: &serde_json::Value, pair: &str) -> Option<Vec<(String, String)>> {
+        let released = |m: &&serde_json::Value| {
+            matches!(
+                m["releaseStatus"].as_str(),
+                Some("Release" | "Release Desktop")
+            )
+        };
+        let model = registry["models"][pair].as_array()?.iter().find(released)?;
+        let files = model["files"].as_object()?.iter();
+        Some(
+            files
+                .filter_map(|(part, f)| Some((part.clone(), f["path"].as_str()?.to_owned())))
+                .collect(),
+        )
+    }
+
+    /// The engine's configuration for a model of these files (as Firefox has it).
+    fn config(files: &HashMap<String, PathBuf>) -> Option<String> {
+        let of = |part: &str| {
+            files
+                .get(part)
+                .map(|p| format!("{:?}", p.to_string_lossy()))
+        };
+        let src = of("srcVocab").or_else(|| of("vocab"))?;
+        let trg = of("trgVocab").or_else(|| of("vocab"))?;
+        let shortlist = of("lexicalShortlist")
+            .map(|l| format!("shortlist: [{l}, false]\n"))
+            .unwrap_or_default();
+        Some(format!(
+            "models: [{}]\nvocabs: [{src}, {trg}]\n{shortlist}beam-size: 1\nnormalize: 1.0\n\
+             word-penalty: 0\nmax-length-break: 128\nmini-batch-words: 1024\nworkspace: 128\n\
+             max-length-factor: 2.0\nskip-cost: true\ncpu-threads: 0\nquiet: true\n\
+             quiet-translation: true\ngemm-precision: int8shiftAlphaAll\nalignment: soft\n",
+            of("model")?
+        ))
+    }
+
+    /// The model for `pair`, loaded: its files fetched first if they never were (gunzipped,
+    /// which checks them).
+    async fn model(dir: &Path, pair: &str) -> Option<usize> {
+        if let Some(model) = LOADED.lock().unwrap().get_or_insert_default().get(pair) {
+            return Some(*model);
+        }
+        let dir = dir.join(pair);
+        std::fs::create_dir_all(&dir).ok()?;
+        let mut have = HashMap::new();
+        for (part, path) in files(registry(dir.parent()?).await?, pair)? {
+            let name = path.rsplit('/').next()?.trim_end_matches(".gz");
+            let file = dir.join(name);
+            if !file.exists() {
+                crate::note(&format!("translate: fetching {name}"));
+                let gz = get(&format!("{BUCKET}{path}")).await?;
+                let mut bytes = vec![];
+                flate2::read::GzDecoder::new(&gz[..])
+                    .read_to_end(&mut bytes)
+                    .ok()?;
+                write(&file, &bytes)?;
+            }
+            have.insert(part, file);
+        }
+        let yaml = CString::new(config(&have)?).ok()?;
+        // SAFETY: a NUL-terminated string, read before this returns.
+        let load = move || unsafe { berg_model(yaml.as_ptr()) } as usize;
+        let model = crate::spawn_blocking(load).await.ok()?;
+        if model == 0 {
+            // (Not to be stuck with files the engine cannot use.)
+            let _ = std::fs::remove_dir_all(&dir);
+            return None;
+        }
+        let mut loaded = LOADED.lock().unwrap();
+        Some(
+            *loaded
+                .get_or_insert_default()
+                .entry(pair.to_owned())
+                .or_insert(model),
+        )
+    }
+
+    pub(super) async fn engine(from: &str, to: &str, texts: &[String]) -> Vec<Option<String>> {
+        let dir = crate::data_dir().join("translate");
+        let none = vec![None; texts.len()];
+        let direct = format!("{from}-{to}");
+        let Some(known) = registry(&dir).await else {
+            return none;
+        };
+        // (By way of English where there is no model for the pair.)
+        let (first, pivot) = if files(known, &direct).is_some() {
+            (model(&dir, &direct).await, Some(0))
+        } else {
+            let first = model(&dir, &format!("{from}-en")).await;
+            (first, model(&dir, &format!("en-{to}")).await)
+        };
+        let (Some(first), Some(pivot)) = (first, pivot) else {
+            crate::note(&format!("translate: no model for {from} to {to}"));
+            return none;
+        };
+        let texts = texts.to_vec();
+        let translate = move || {
+            let _one_at_a_time = LOADED.lock().unwrap();
+            let one = |text: &String| {
+                let text = CString::new(text.as_str()).ok()?;
+                // SAFETY: the models are never freed; the engine copies the text, and what it
+                // gives back is ours until `berg_free`.
+                unsafe {
+                    let out = berg_translate(first as _, pivot as _, text.as_ptr());
+                    (!out.is_null()).then(|| {
+                        let got = CStr::from_ptr(out).to_string_lossy().into_owned();
+                        berg_free(out);
+                        got
+                    })
+                }
+            };
+            texts.iter().map(one).collect()
+        };
+        crate::spawn_blocking(translate).await.unwrap_or(none)
+    }
+
+    /// Needs the network the first time (some 20 MB): `cargo test --features bergamot -- --ignored`.
+    #[tokio::test]
+    #[ignore]
+    async fn dutch_is_translated() {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let out = engine("nl", "en", &["Goedemorgen, hoe gaat het?".into()]).await;
+        assert!(
+            out[0].as_deref().is_some_and(|t| t.contains("morning")),
+            "{out:?}"
+        );
+    }
+}
+#[cfg(feature = "bergamot")]
+use native::engine;
 
 /// Where a translation is remembered in an account's store: by the languages and the text (its
 /// FNV-1a hash), so an edited message is translated afresh and "ok" only once.
