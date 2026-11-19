@@ -719,7 +719,7 @@ impl Maser {
                             && media.is_none()
                             && loc.is_none()
                             && !*removed;
-                        let auto = self.translating_room();
+                        let auto = self.translating_room().is_some();
                         let colour = if *removed {
                             c(TEXT_SECONDARY)
                         } else {
@@ -1167,7 +1167,7 @@ impl Maser {
                                 }
                                 match act {
                                     "reply" => self.start_reply(i),
-                                    "translate" => self.translate_one(&i.id),
+                                    "translate" => self.translate_one(&i.id, None),
                                     "retry" => {
                                         if let Some(room) = self.selected.clone() {
                                             self.send(Cmd::Retry(room, Some(i.id.clone())));

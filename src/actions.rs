@@ -216,6 +216,18 @@ impl Maser {
             if ui.button(tr("Copy link to message")).clicked() {
                 self.send(Cmd::Link(room.clone(), id.clone()));
             }
+            let text = matches!(
+                &i.kind,
+                Kind::Msg {
+                    media: None,
+                    loc: None,
+                    removed: false,
+                    ..
+                }
+            );
+            if crate::translate::AVAILABLE && text && ui.button(tr("Translate from…")).clicked() {
+                self.auto.pick = Some((id.clone(), pos));
+            }
             if ui.button(tr("View source")).clicked() {
                 self.view_source(room.clone(), id.clone());
             }

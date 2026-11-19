@@ -452,5 +452,8 @@
   "Translate this room": "Traduire ce salon",
   "Stop translating this room": "Ne plus traduire ce salon",
   "Translated from {lang}": "Traduit depuis : {lang}",
+  "Translate from…": "Traduire depuis…",
+  "Auto ({lang})": "Auto ({lang})",
+  "Auto": "Auto",
   "Translating…": "Traduction…"
 }

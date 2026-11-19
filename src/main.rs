@@ -404,9 +404,10 @@ struct Persisted {
     /// The light theme, not the dark.
     #[serde(default)]
     light: bool,
-    /// The rooms (by id) whose messages in view are translated (the room header's button).
+    /// The rooms (by id) whose messages in view are translated (the room header's button), and
+    /// from what (a language's code; empty: whatever each is most like).
     #[serde(default)]
-    translate: Vec<String>,
+    translate: HashMap<String, String>,
     /// The interface's language ("en", "fr", "de"; empty: the system's).
     #[serde(default)]
     lang: String,
