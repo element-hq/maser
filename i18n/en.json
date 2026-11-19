@@ -452,5 +452,8 @@
   "Translate": "Translate",
   "(translated)": "(translated)",
   "(translating…)": "(translating…)",
+  "Translate this room": "Translate this room",
+  "Stop translating this room": "Stop translating this room",
+  "Translated from {lang}": "Translated from {lang}",
   "Translating…": "Translating…"
 }

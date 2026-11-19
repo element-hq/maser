@@ -18,6 +18,7 @@ impl Maser {
             layout_dirty: None,
             probed: None,
             translated: HashMap::new(),
+            auto: Default::default(),
             verified: None,
             verify: Verify::Idle,
             recovery_key: String::new(),
@@ -1198,7 +1199,7 @@ impl eframe::App for Maser {
                         }
                     }
                     // Message actions on the newest message they apply to: act:menu|emoji (the
-                    // picker)|reply|edit|remove|history|source|link|react,
+                    // picker)|reply|edit|remove|history|source|link|translate|react,
                     // cancel (the reply or edit), goto:<matrix URI or matrix.to URL> (as clicking
                     // that link).
                     Some(("act", what)) => {
@@ -1233,6 +1234,7 @@ impl eframe::App for Maser {
                                 "history" => self.follow(&format!("maser:edits/{}", i.id)),
                                 "link" => self.send(Cmd::Link(room, i.id)),
                                 "source" => self.view_source(room, i.id),
+                                "translate" => self.translate_one(&i.id),
                                 _ => {
                                     self.send(Cmd::React(room, i.id, QUICK_REACTIONS[0].to_owned()))
                                 }
@@ -1402,6 +1404,8 @@ impl eframe::App for Maser {
                     None if k == "threads" => self.toggle_threads(),
                     None if k == "info" => self.panel = Panel::Info,
                     None if k == "search" => self.search = Some(Search::default()),
+                    // translateroom is the room header's translate button (on, or off again).
+                    None if k == "translateroom" => self.translate_room(),
                     None if k == "light" || k == "dark" => {
                         self.layout.light = k == "light";
                         apply_theme(ctx, self.layout.light);

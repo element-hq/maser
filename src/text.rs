@@ -979,6 +979,10 @@ impl Text {
             if !url.starts_with("maser:") && !galley.text().contains(&url) {
                 resp = resp.on_hover_text_at_pointer(&url);
             }
+            // (A translation's mark: what it was translated from.)
+            if let Some((_, lang)) = url.split_once("#from=") {
+                resp = resp.on_hover_text_at_pointer(tf!("Translated from {lang}", lang));
+            }
             if resp.clicked() {
                 // Ours and Matrix permalinks go to `Maser::follow` (next frame); the rest to the
                 // browser.

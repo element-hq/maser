@@ -404,6 +404,9 @@ struct Persisted {
     /// The light theme, not the dark.
     #[serde(default)]
     light: bool,
+    /// The rooms (by id) whose messages in view are translated (the room header's button).
+    #[serde(default)]
+    translate: Vec<String>,
     /// The interface's language ("en", "fr", "de"; empty: the system's).
     #[serde(default)]
     lang: String,
@@ -1053,8 +1056,11 @@ struct Maser {
     /// The homeserver last asked how it logs in (`Cmd::Probe`), and whether by OIDC: `None` until
     /// it answers.
     probed: Option<(String, Option<bool>)>,
-    /// Messages shown translated (by id): into what, or `None` while that is awaited.
-    translated: HashMap<String, Option<String>>,
+    /// Messages shown translated (by id): the language each was in (its English name) and what
+    /// it says in ours, or `None` while that is awaited.
+    translated: HashMap<String, (&'static str, Option<String>)>,
+    /// Translating everything in view (the room header's button).
+    auto: translate::Auto,
     /// Is this device cross-signed by its owner (None: not known yet)? Drives the verify modal.
     verified: Option<bool>,
     verify: Verify,

@@ -713,6 +713,13 @@ impl Maser {
                         let i = &items[0];
                         let last = last_id.as_ref() == Some(&i.id);
                         let grouped = b.grouped;
+                        // Someone else's words, as text: what the translate buttons are for.
+                        let translatable = crate::translate::AVAILABLE
+                            && i.remote()
+                            && media.is_none()
+                            && loc.is_none()
+                            && !*removed;
+                        let auto = self.translating_room();
                         let colour = if *removed {
                             c(TEXT_SECONDARY)
                         } else {
@@ -739,14 +746,26 @@ impl Maser {
                             text
                         };
                         // Translated: that in its place, marked (a click on the mark puts it back).
+                        // (What it was in rides on the mark's link, for its hover.)
                         let text = match self.translated.get(&i.id) {
-                            Some(Some(t)) => Text::plain(&format!("{lead}{t}"), BODY, colour)
-                                .leading(LINE)
-                                .note(tr("(translated)"), &format!("maser:original/{}", i.id)),
-                            Some(None) => {
+                            Some((from, Some(t))) => {
+                                Text::plain(&format!("{lead}{t}"), BODY, colour)
+                                    .leading(LINE)
+                                    .note(
+                                        tr("(translated)"),
+                                        &format!("maser:original/{}#from={from}", i.id),
+                                    )
+                            }
+                            Some((_, None)) => {
                                 text.note(tr("(translating…)"), &format!("maser:original/{}", i.id))
                             }
-                            None => text,
+                            None => {
+                                // The room's button is on: this one, in view, is to be looked at.
+                                if translatable && auto {
+                                    self.auto.want.push(i.id.clone());
+                                }
+                                text
+                            }
                         };
                         // Element Web's group layout, measured off it: a new sender's avatar 16 px
                         // under the last line before it (3 of them that line's own), the name 4 px
@@ -1083,9 +1102,7 @@ impl Maser {
                                 "retry" => i.failed.is_some(),
                                 "more" => true,
                                 _ if !i.remote() => false,
-                                "translate" => {
-                                    crate::translate::AVAILABLE && media.is_none() && loc.is_none()
-                                }
+                                "translate" => translatable,
                                 "threads" => !self.in_thread,
                                 "edit" => i.editable,
                                 _ => true,
@@ -1119,7 +1136,7 @@ impl Maser {
                                 // Being translated (the engine and a model are fetched when
                                 // first used, which takes a while): a spinner for the button.
                                 if act == "translate"
-                                    && matches!(self.translated.get(&i.id), Some(None))
+                                    && matches!(self.translated.get(&i.id), Some((_, None)))
                                 {
                                     egui::Spinner::new().paint_at(
                                         &side,
@@ -1150,7 +1167,7 @@ impl Maser {
                                 }
                                 match act {
                                     "reply" => self.start_reply(i),
-                                    "translate" => self.translate_from(&i.id),
+                                    "translate" => self.translate_one(&i.id),
                                     "retry" => {
                                         if let Some(room) = self.selected.clone() {
                                             self.send(Cmd::Retry(room, Some(i.id.clone())));

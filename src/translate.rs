@@ -1,7 +1,8 @@
 //! Machine translation of messages into the user's own language: an experiment, in the web build
 //! only. Bergamot translates (Mozilla's engine, as its own wasm module in a worker: fetched when
 //! first asked for, with a model per pair of languages, by `web/translate.js`); whatlang says what
-//! language a message is in.
+//! language a message is in. A message's button translates it; the room header's, everything
+//! in view of the room for as long as it is on.
 // ponytail: whatlang, not CLD2/3 (C++, and no build of either for this wasm target): swap `detect`
 // if short messages are guessed badly. Models are fetched afresh each page load (the browser's
 // HTTP cache aside): keep them in the Cache API if that costs.
@@ -11,54 +12,14 @@ use super::*;
 /// Is there an engine in this build?
 pub(crate) const AVAILABLE: bool = cfg!(target_arch = "wasm32");
 
-/// Which of `msgs` (their bodies, in the timeline's order) to translate, and from what, when
-/// the one at `at` is asked for: those not in `local`, sweeping out from it both ways until three
-/// in a row are in `local`. `detect` says what language a text is in, if it can tell (asked of
-/// the one at `at` with `true`: its best guess will do).
-pub(crate) fn sweep(
-    msgs: &[&str],
-    at: usize,
-    local: &str,
-    detect: impl Fn(&str, bool) -> Option<String>,
-) -> Vec<(usize, String)> {
-    let mut out = vec![];
-    let mut go = |range: &mut dyn Iterator<Item = usize>| {
-        let mut ours = 0;
-        for n in range {
-            match detect(msgs[n], n == at) {
-                Some(l) if l == local => {
-                    ours += 1;
-                    if ours == 3 {
-                        break;
-                    }
-                }
-                Some(l) => {
-                    ours = 0;
-                    out.push((n, l));
-                }
-                None => {}
-            }
-        }
-    };
-    go(&mut (at..msgs.len()));
-    go(&mut (0..at).rev());
-    out
-}
-
-#[test]
-fn sweep_stops_at_three_of_ours_in_a_row() {
-    // (The "language" of a text is its first word; "?" cannot be told.)
-    let detect = |t: &str, _| t.split(' ').next().filter(|l| *l != "?").map(str::to_owned);
-    let msgs = [
-        "fr far", "en 1", "en 2", "en 3", "de a", "en x", "?", "en y", "fr b", "fr asked", "?",
-        "en 4", "es c", "en 5", "en 6", "?", "en 7", "it far",
-    ];
-    let mut got = sweep(&msgs, 9, "en", detect);
-    got.sort();
-    // Out from "fr asked": back past two of ours (and one unknown) to "de a", then stopped by
-    // three; on past one of ours to "es c", then stopped by three (an unknown among them).
-    let want = [(4, "de"), (8, "fr"), (9, "fr"), (12, "es")];
-    assert_eq!(got, want.map(|(n, l)| (n, l.to_owned())));
+/// What the room header's button has asked for, in the rooms it is on in (`Persisted::translate`:
+/// remembered): every message in view translated.
+#[derive(Default)]
+pub(crate) struct Auto {
+    /// Messages in view this frame that are not translated.
+    pub(crate) want: Vec<String>,
+    /// Those looked at already (ours to read as they are, or sent off: not asked again).
+    seen: HashSet<String>,
 }
 
 /// The user's language, as the two letters the models are named by.
@@ -71,17 +32,23 @@ fn locale() -> String {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn detect(_: &str, _: bool) -> Option<String> {
+fn detect(_: &str, _: bool) -> Option<(String, &'static str)> {
     None
 }
 
-/// The language of `text` (as two letters, for those there are models for), if whatlang is sure
-/// of it or `guess` will do.
+/// The language of `text` (as two letters, for those there are models for, and its name in
+/// English), if whatlang is sure of it, it is a sentence, or `guess` will do.
+// ponytail: the name is English whatever our language; a table per language if that grates.
 #[cfg(target_arch = "wasm32")]
-fn detect(text: &str, guess: bool) -> Option<String> {
+fn detect(text: &str, guess: bool) -> Option<(String, &'static str)> {
     use whatlang::Lang::*;
     let info = whatlang::detect(text)?;
-    let code = match info.lang() {
+    // (Dutch is often taken for Afrikaans, which there is no model for: Dutch's does for both.)
+    let lang = match info.lang() {
+        Afr => Nld,
+        lang => lang,
+    };
+    let code = match lang {
         Eng => "en",
         Fra => "fr",
         Deu => "de",
@@ -127,43 +94,70 @@ fn detect(text: &str, guess: bool) -> Option<String> {
         Tha => "th",
         Aze => "az",
         Ind => "id",
-        Afr => "af",
         Cat => "ca",
         Tgl => "tl",
         other => other.code(),
     };
-    (guess || info.is_reliable()).then(|| code.to_owned())
+    // (whatlang is seldom "reliable" between close languages, Dutch and Afrikaans say, however
+    // long the text: a sentence's best guess is taken too.)
+    // ponytail: five words; a short English line taken for something else comes out as
+    // nonsense marked "(translated)", which a click on the mark puts back.
+    (guess || info.is_reliable() || text.split_whitespace().count() >= 5)
+        .then(|| (code.to_owned(), lang.eng_name()))
 }
 
 impl Maser {
-    /// Translate a message, and those about it that are not in our language either (see `sweep`).
-    pub(crate) fn translate_from(&mut self, id: &str) {
-        let texts: Vec<(&str, &str)> = self
-            .items
-            .iter()
-            .filter_map(|i| match &i.kind {
-                Kind::Msg {
-                    body,
-                    media: None,
-                    loc: None,
-                    removed: false,
-                    ..
-                } if i.id == id || !self.translated.contains_key(&i.id) => {
-                    Some((i.id.as_str(), body.as_str()))
-                }
-                _ => None,
-            })
-            .collect();
-        let Some(at) = texts.iter().position(|t| t.0 == id) else {
+    /// Translate a message (its button): from whatever language it is most like.
+    pub(crate) fn translate_one(&mut self, id: &str) {
+        self.translate(&[id.to_owned()], true);
+    }
+
+    /// Is the room header's button on in the room that is open?
+    pub(crate) fn translating_room(&self) -> bool {
+        let on = |r: &OwnedRoomId| self.layout.translate.iter().any(|t| t == r.as_str());
+        self.selected.as_ref().is_some_and(on)
+    }
+
+    /// The room header's button: translate what is in view of this room, and what comes into
+    /// view, or put it all back as it was written.
+    pub(crate) fn translate_room(&mut self) {
+        let Some(room) = self.selected.as_ref().map(|r| r.to_string()) else {
             return;
         };
-        let (local, bodies): (_, Vec<&str>) = (locale(), texts.iter().map(|t| t.1).collect());
-        let jobs: Vec<(String, String, String)> = sweep(&bodies, at, &local, detect)
-            .into_iter()
-            .map(|(n, from)| (texts[n].0.to_owned(), from, texts[n].1.to_owned()))
-            .collect();
-        for (id, ..) in &jobs {
-            self.translated.insert(id.clone(), None);
+        let on = &mut self.layout.translate;
+        if !on.contains(&room) {
+            on.push(room);
+        } else {
+            on.retain(|r| *r != room);
+            for i in &self.items {
+                self.translated.remove(&i.id);
+            }
+            self.auto.seen.clear();
+        }
+    }
+
+    /// After a frame's timeline: the messages it showed untranslated, where the room's button is
+    /// on, go to be translated (those whose language is clear, and not ours).
+    pub(crate) fn translate_seen(&mut self) {
+        let mut want = std::mem::take(&mut self.auto.want);
+        want.retain(|id| self.auto.seen.insert(id.clone()));
+        if !want.is_empty() {
+            self.translate(&want, false);
+        }
+    }
+
+    /// Send the messages `ids` that are in another language (a `guess` at which will do, or not)
+    /// off to be translated into ours.
+    fn translate(&mut self, ids: &[String], guess: bool) {
+        let local = locale();
+        let mut jobs = vec![];
+        for i in self.items.iter().filter(|i| ids.contains(&i.id)) {
+            if let Kind::Msg { body, .. } = &i.kind
+                && let Some((from, name)) = detect(body, guess).filter(|l| l.0 != local)
+            {
+                self.translated.insert(i.id.clone(), (name, None));
+                jobs.push((i.id.clone(), from, body.clone()));
+            }
         }
         if !jobs.is_empty() {
             self.send(Cmd::Translate(jobs, local));
@@ -202,10 +196,11 @@ pub(crate) async fn run(jobs: Vec<(String, String, String)>, to: String, ui: UiS
         };
         ui.send(move |m| {
             for (n, (id, _)) in batch.into_iter().enumerate() {
-                match out.get(n).cloned().flatten() {
-                    Some(t) => m.translated.insert(id, Some(t)),
-                    None => m.translated.remove(&id),
-                };
+                // (Put back as it was while this was awaited: it stays so.)
+                match (out.get(n).cloned().flatten(), m.translated.get_mut(&id)) {
+                    (Some(t), Some(slot)) => slot.1 = Some(t),
+                    _ => drop(m.translated.remove(&id)),
+                }
             }
         });
     }
