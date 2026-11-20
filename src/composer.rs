@@ -1000,6 +1000,9 @@ impl Maser {
     }
 
     pub(crate) fn composer(&mut self, ui: &mut egui::Ui) {
+        if self.forward_bar(ui) {
+            return;
+        }
         // (The frame it changes in is laid out again unseen: its bar comes or goes, and the panel
         // is for a frame the height it was.)
         if self.rich_adopt() {

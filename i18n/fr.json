@@ -458,5 +458,13 @@
   "Auto ({lang})": "Auto ({lang})",
   "Auto": "Auto",
   "Translate what I send too": "Traduire aussi ce que j’envoie",
-  "Translating…": "Traduction…"
+  "Translating…": "Traduction…",
+  "Forward": "Transférer",
+  "Forward messages": "Transférer des messages",
+  "{n} selected": "{n} sélectionné(s)",
+  "Search for people or rooms": "Rechercher des personnes ou des salons",
+  "Suggested": "Suggestions",
+  "Maximum messages selected": "Nombre maximal de messages sélectionné",
+  "Messages forwarded": "Messages transférés",
+  "No rooms match": "Aucun salon ne correspond"
 }

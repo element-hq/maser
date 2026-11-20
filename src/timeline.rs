@@ -713,6 +713,11 @@ impl Maser {
                         let i = &items[0];
                         let last = last_id.as_ref() == Some(&i.id);
                         let grouped = b.grouped;
+                        // Being picked from (to forward): a checkbox where the avatars were, and
+                        // the row is what is clicked.
+                        let picking = self.picking().is_some();
+                        let picked = self.picking().is_some_and(|f| f.ids.contains(&i.id));
+                        let pickable = picking && i.remote() && !*removed;
                         // Someone else's words, as text: what the translate buttons are for.
                         let translatable = crate::translate::AVAILABLE
                             && i.remote()
@@ -795,7 +800,7 @@ impl Maser {
                         let bg = ui.painter().add(egui::Shape::Noop);
                         let row = ui
                             .horizontal_top(|ui| {
-                                if grouped {
+                                if grouped || picking {
                                     ui.add_space(indent + AVATAR + gap);
                                 } else {
                                     let who = Member {
@@ -1024,8 +1029,20 @@ impl Maser {
                         let key = ui.interact(
                             lit,
                             ui.scope_id().with(("msg", &i.id)),
-                            Sense::focusable_noninteractive(),
+                            if pickable {
+                                Sense::click()
+                            } else {
+                                Sense::focusable_noninteractive()
+                            },
                         );
+                        if pickable && key.clicked() {
+                            self.pick_message(&i.id);
+                        }
+                        let key = if pickable {
+                            key.on_hover_cursor(egui::CursorIcon::PointingHand)
+                        } else {
+                            key
+                        };
                         key.widget_info(|| {
                             let said = match &i.kind {
                                 Kind::Msg { body, .. } => format!("{}: {body}", i.sender),
@@ -1048,7 +1065,7 @@ impl Maser {
                                 ui.ctx().request_repaint();
                             }
                             let enter = ui.input(|p| p.key_pressed(egui::Key::Enter));
-                            if (enter || menu_key(ui.ctx())) && self.menu.is_none() {
+                            if !picking && (enter || menu_key(ui.ctx())) && self.menu.is_none() {
                                 self.menu = Some((i.id.clone(), lit.left_bottom()));
                                 menu_from(ui.ctx(), key.id);
                                 ui.ctx().request_discard("menu");
@@ -1076,7 +1093,8 @@ impl Maser {
                                     && (top == Some(actions) || ui.rect_contains_pointer(*r))
                             })
                             .map(|(id, ..)| *id == i.id);
-                        let hovered = (i.remote() || i.failed.is_some())
+                        let hovered = !picking
+                            && (i.remote() || i.failed.is_some())
                             && on_bar.unwrap_or_else(|| ui.rect_contains_pointer(full));
                         if let Some(a) = flash {
                             ui.painter().set(
@@ -1088,7 +1106,10 @@ impl Maser {
                                 ),
                             );
                             ui.ctx().request_repaint();
-                        } else if hovered || self.menu.as_ref().is_some_and(|(id, _)| *id == i.id) {
+                        } else if hovered
+                            || (pickable && key.hovered())
+                            || self.menu.as_ref().is_some_and(|(id, _)| *id == i.id)
+                        {
                             ui.painter()
                                 .set(bg, egui::Shape::rect_filled(lit, 8.0, veil(6)));
                         }
@@ -1230,7 +1251,20 @@ impl Maser {
                         // beside the avatar, so no time).
                         let at =
                             row.top() + LINE_PAD.0 + LINE / 2.0 + if grouped { 0.0 } else { 29.0 };
-                        if grouped || !*emote {
+                        if pickable {
+                            // Beside its first line of text; beside the middle of a picture.
+                            let top = row.top() + if grouped { 0.0 } else { 29.0 };
+                            let y = match (media, loc) {
+                                (None, None) if !grouped && *emote => at - 29.0,
+                                (None, None) => at,
+                                _ => (top + row.bottom()) / 2.0,
+                            };
+                            let at = Rect::from_center_size(
+                                pos2(row.left() + indent + AVATAR / 2.0, y),
+                                Vec2::splat(SPACE_5X),
+                            );
+                            tick_box(ui, at, picked, key.hovered(), true);
+                        } else if !picking && (grouped || !*emote) {
                             stamp(ui, row, indent, at, i.ts, last);
                         }
                         // The root of the open thread: its timestamp goes to where it is in the
@@ -1473,6 +1507,9 @@ impl Maser {
         self.page_hold &= !scrolled;
         if at_px < 400.0 && !self.page_hold {
             self.paginate();
+        }
+        if !self.in_thread {
+            self.toast(ui, view);
         }
     }
 }

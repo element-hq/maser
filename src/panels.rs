@@ -31,6 +31,8 @@ impl Maser {
             .or_insert_with(|| {
                 let png: &[u8] = match name {
                     "close" => include_bytes!("../assets/icons/close.png"),
+                    "forward" => include_bytes!("../assets/icons/forward.png"),
+                    "check" => include_bytes!("../assets/icons/check.png"),
                     "react" => include_bytes!("../assets/icons/reaction-add.png"),
                     "reply" => include_bytes!("../assets/icons/reply.png"),
                     "retry" => include_bytes!("../assets/icons/restart.png"),

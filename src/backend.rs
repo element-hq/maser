@@ -1375,6 +1375,31 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                             });
                         }
                     }
+                    // As new messages of ours: what each says now (its latest edit), without what
+                    // it replied to, its thread, its mentions or its reactions. Through the send
+                    // queue, so they show as any message being sent does.
+                    Cmd::Forward(room, ids, to) => {
+                        if let Some(s) = accounts.get_mut(cur)
+                            && let Some(tl) = s.timeline(&room).await
+                        {
+                            let mut said = vec![];
+                            for id in ids {
+                                if let Ok(ev) = ruma::OwnedEventId::try_from(id)
+                                    && let Some(i) = tl.item_by_event_id(&ev).await
+                                    && let Some(m) = i.content().as_message()
+                                {
+                                    said.push(RoomMessageEventContent::new(m.msgtype().clone()));
+                                }
+                            }
+                            for r in to.iter().filter_map(|r| s.client.get_room(r)) {
+                                for c in &said {
+                                    if let Err(e) = r.send_queue().send(c.clone().into()).await {
+                                        eprintln!("maser: forward: {e}");
+                                    }
+                                }
+                            }
+                        }
+                    }
                     Cmd::Link(room, event) => {
                         if let Some(s) = accounts.get(cur)
                             && let Some(r) = s.client.get_room(&room)

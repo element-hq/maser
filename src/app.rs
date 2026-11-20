@@ -65,6 +65,8 @@ impl Maser {
             focus_composer: false,
             menu: None,
             removing: None,
+            forward: None,
+            toast: None,
             history: None,
             search: None,
             source: None,
@@ -713,7 +715,7 @@ impl Maser {
         (self.draft, self.draft_pills) = self.drafts.remove(&id).unwrap_or_default();
         self.rich_arrive(&id);
         (self.files, self.files_asked) = (None, None);
-        self.emoji = None;
+        (self.emoji, self.forward) = (None, None);
         self.emotes.clear();
         (
             self.menu,
@@ -1229,6 +1231,7 @@ impl eframe::App for Maser {
                                     ))
                                 }
                                 "reply" => self.start_reply(&i),
+                                "forward" => self.start_forward(&i.id),
                                 "edit" => self.start_edit(&i),
                                 "remove" => self.send(Cmd::Redact(room, i.id)),
                                 "history" => self.follow(&format!("maser:edits/{}", i.id)),
@@ -1244,6 +1247,8 @@ impl eframe::App for Maser {
                             }
                         }
                     }
+                    Some((what @ ("fwdpick" | "fwdto"), arg)) => self.forward_hook(what, arg),
+                    None if k == "fwdgo" => self.forward_hook(k, ""),
                     Some(("goto", url)) => self.follow(url),
                     // lang:fr|de|en switches the interface's language.
                     Some(("lang", code)) => {
@@ -1827,6 +1832,7 @@ impl eframe::App for Maser {
             self.main(ui);
             self.remove_modal(ctx);
             self.within(true, |m| m.remove_modal(ctx));
+            self.forward_modal(ctx);
             self.moderate_modal(ctx);
             self.upload_modal(ctx);
             self.settings_modal(ctx);
