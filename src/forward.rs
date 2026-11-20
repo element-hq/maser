@@ -110,29 +110,33 @@ impl Maser {
         };
         let icon = self.icon(ui.ctx(), "forward");
         let (mut cancel, mut go) = (false, false);
-        egui::Panel::bottom(("forward bar", self.in_thread)).show(ui, |ui| {
-            ui.add_space(SPACE_6X);
-            let row = Vec2::new(ui.available_width(), SPACE_9X);
-            ui.allocate_ui_with_layout(row, Layout::left_to_right(Align::Center), |ui| {
-                ui.spacing_mut().item_spacing.x = SPACE_3X;
-                ui.add_space(SPACE_6X);
-                ui.add(egui::Image::new((icon, Vec2::splat(SPACE_6X))).tint(c(ICON_PRIMARY)));
-                ui.label(
-                    RichText::new(tf!("{n} selected", n))
-                        .size(FONT_SIZE_BODY_MD)
-                        .color(c(TEXT_PRIMARY)),
-                );
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.spacing_mut().item_spacing.x = SPACE_4X;
+        // (The designs' bar: 6x around a row as tall as its buttons.)
+        let frame = egui::Frame::new()
+            .fill(ui.visuals().panel_fill)
+            .inner_margin(egui::Margin::symmetric(0, SPACE_6X as i8));
+        egui::Panel::bottom(("forward bar", self.in_thread))
+            .frame(frame)
+            .show(ui, |ui| {
+                let row = Vec2::new(ui.available_width(), SPACE_9X);
+                ui.allocate_ui_with_layout(row, Layout::left_to_right(Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = SPACE_3X;
                     ui.add_space(SPACE_6X);
-                    go = ui
-                        .add_enabled(n > 0, action(tr("Forward"), Act::Primary))
-                        .clicked();
-                    cancel = ui.add(action(tr("Cancel"), Act::Secondary)).clicked();
+                    ui.add(egui::Image::new((icon, Vec2::splat(SPACE_6X))).tint(c(ICON_PRIMARY)));
+                    ui.label(
+                        RichText::new(tf!("{n} selected", n))
+                            .size(FONT_SIZE_BODY_MD)
+                            .color(c(TEXT_PRIMARY)),
+                    );
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = SPACE_4X;
+                        ui.add_space(SPACE_6X);
+                        go = ui
+                            .add_enabled(n > 0, action(tr("Forward"), Act::Primary))
+                            .clicked();
+                        cancel = ui.add(action(tr("Cancel"), Act::Secondary)).clicked();
+                    });
                 });
             });
-            ui.add_space(SPACE_6X);
-        });
         // (Esc is the dialog's own while that is open.)
         let dialog = self.forward.as_ref().is_some_and(|f| f.to.is_some());
         if cancel || (!dialog && ui.input(|i| i.key_pressed(egui::Key::Escape))) {

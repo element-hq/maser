@@ -480,10 +480,10 @@ impl Maser {
     /// we are in and those with notifications missed in their rooms (the count is their badge),
     /// in tree order; click to switch to one. The rest are in the switcher.
     pub(crate) fn space_panel(&mut self, ui: &mut egui::Ui) {
-        // Element Web's collapsed space panel (_SpacePanel.pcss): 68 px wide, its 32 px buttons 16
-        // px apart (ours after the layout's own spacing), the user's avatar at the top a
-        // little larger.
-        const RAIL: f32 = 68.0;
+        // Element Web's collapsed space panel: 64 px wide (as the designs have it), its 32 px
+        // buttons 16 px apart (ours after the layout's own spacing), the user's avatar at the
+        // top a little larger.
+        const RAIL: f32 = SPACE_16X;
         let gap = 16.0 - ui.spacing().item_spacing.y;
         let missed = |m: &Maser, within: Option<&HashSet<OwnedRoomId>>| {
             m.rooms

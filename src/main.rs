@@ -642,8 +642,9 @@ const DECORATIVE: [(Tok, Tok); 6] = [
 /// Compound's `useIdColorHash`: sum of UTF-16 code units mod 6.
 /// Member list row height.
 const MEMBER_ROW: f32 = SPACE_11X;
-/// Room header and members-panel header share this height so their hairlines line up.
-const HEADER: f32 = SPACE_14X;
+/// Room header and members-panel header share this height so their hairlines line up (as the
+/// designs have it: 64 px).
+const HEADER: f32 = SPACE_16X;
 
 fn decorative(id: &str) -> (Tok, Tok) {
     DECORATIVE[(id.encode_utf16().map(u32::from).sum::<u32>() % 6) as usize]
