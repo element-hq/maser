@@ -256,10 +256,10 @@ pub(crate) enum Act {
 /// A Compound button (Button.module.css at its `md` size: a 36 px pill, semibold):
 /// `ui.add(action("Save", Act::Primary))`. Buttons inline in panels and menus are plain
 /// `ui.button`s, which the style keeps smaller.
-pub(crate) struct Action(String, Act, bool);
+pub(crate) struct Action(String, Act, bool, Option<Vec2>);
 
 pub(crate) fn action(text: impl Into<String>, kind: Act) -> Action {
-    Action(text.into(), kind, false)
+    Action(text.into(), kind, false, None)
 }
 
 impl Action {
@@ -268,11 +268,17 @@ impl Action {
         self.2 = true;
         self
     }
+
+    /// Of this size, whatever its text takes (two of a width, side by side).
+    pub(crate) fn sized(mut self, size: Vec2) -> Self {
+        self.3 = Some(size);
+        self
+    }
 }
 
 impl egui::Widget for Action {
     fn ui(self, ui: &mut Ui) -> egui::Response {
-        let Action(text, kind, small) = self;
+        let Action(text, kind, small, sized) = self;
         let on = ui.is_enabled();
         let ink = match (on, kind) {
             (false, _) => TEXT_DISABLED,
@@ -287,10 +293,10 @@ impl egui::Widget for Action {
                 f32::INFINITY,
                 egui::TextStyle::Button,
             );
-        let size = match small {
+        let size = sized.unwrap_or(match small {
             true => Vec2::new(galley.size().x + 2.0 * SPACE_4X, SPACE_8X),
             false => Vec2::new(galley.size().x + 2.0 * SPACE_5X, SPACE_9X),
-        };
+        });
         let (rect, r) = ui.allocate_exact_size(size, Sense::click());
         r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, on, &text));
         let (over, down) = (r.hovered(), r.is_pointer_button_down_on());
@@ -454,6 +460,33 @@ pub(crate) fn radio<T: PartialEq>(
     r
 }
 
+/// A Compound checkbox's box (20 px), ticked or not.
+pub(crate) fn tick_box(ui: &Ui, at: Rect, on: bool, over: bool, enabled: bool) {
+    let (fill, edge, mark) = box_colours(on, over, enabled);
+    if over && !on {
+        lift(ui, at, 4.0);
+    }
+    let p = ui.painter();
+    if let Some(fill) = fill {
+        p.rect_filled(at, 4.0, c(fill));
+    }
+    p.rect_stroke(
+        at,
+        4.0,
+        Stroke::new(BORDER_WIDTH_1, c(edge)),
+        StrokeKind::Inside,
+    );
+    if let Some(mark) = mark {
+        // (Compound's check icon, as it sits in a 20 px box.)
+        let o = at.min.to_vec2();
+        let tick = [pos2(5.5, 10.4), pos2(8.6, 13.5), pos2(14.6, 7.0)];
+        p.line(
+            tick.iter().map(|p| *p + o).collect(),
+            Stroke::new(1.7, c(mark)),
+        );
+    }
+}
+
 /// A Compound checkbox.
 pub(crate) fn checkbox(ui: &mut Ui, value: &mut bool, label: &str) -> egui::Response {
     let (on, enabled) = (*value, ui.is_enabled());
@@ -464,31 +497,7 @@ pub(crate) fn checkbox(ui: &mut Ui, value: &mut bool, label: &str) -> egui::Resp
         label,
         "",
         Vec2::splat(20.0),
-        |ui, at, over| {
-            let (fill, edge, mark) = box_colours(on, over, enabled);
-            if over && !on {
-                lift(ui, at, 4.0);
-            }
-            let p = ui.painter();
-            if let Some(fill) = fill {
-                p.rect_filled(at, 4.0, c(fill));
-            }
-            p.rect_stroke(
-                at,
-                4.0,
-                Stroke::new(BORDER_WIDTH_1, c(edge)),
-                StrokeKind::Inside,
-            );
-            if let Some(mark) = mark {
-                // (Compound's check icon, as it sits in a 20 px box.)
-                let o = at.min.to_vec2();
-                let tick = [pos2(5.5, 10.4), pos2(8.6, 13.5), pos2(14.6, 7.0)];
-                p.line(
-                    tick.iter().map(|p| *p + o).collect(),
-                    Stroke::new(1.7, c(mark)),
-                );
-            }
-        },
+        |ui, at, over| tick_box(ui, at, on, over, enabled),
     );
     if r.clicked() {
         *value = !on;

@@ -205,6 +205,11 @@ impl Maser {
             });
             ui.separator();
             menu_focus(ui);
+            if matches!(i.kind, Kind::Msg { removed: false, .. })
+                && ui.button(tr("Forward")).clicked()
+            {
+                self.start_forward(&id);
+            }
             if ui.button(tr("Reply")).clicked() {
                 self.start_reply(&i);
             }

@@ -25,6 +25,7 @@ mod controls;
 mod cpd;
 mod emoji;
 mod files;
+mod forward;
 mod geo;
 mod i18n;
 mod live;
@@ -759,6 +760,8 @@ enum Cmd {
     Edit(OwnedRoomId, String, String),
     /// Remove a message (timeline item id).
     Redact(OwnedRoomId, String),
+    /// Send what these messages of a room say (in this order) on to other rooms.
+    Forward(OwnedRoomId, Vec<String>, Vec<OwnedRoomId>),
     /// Translate these (message id, its language, its text) into a language.
     Translate(Vec<(String, String, String)>, String),
     /// Send again what failed to send in the room: the one item, or all of them.
@@ -1147,6 +1150,10 @@ struct Maser {
     emoji: Option<(Option<String>, egui::Pos2)>,
     /// A message (item id) waiting for "Remove?" to be confirmed.
     removing: Option<String>,
+    /// Messages being picked to forward, and then where to.
+    forward: Option<forward::Forwarding>,
+    /// What was just done, shown for a moment: its text, whether it is ticked, and until when.
+    toast: Option<(String, bool, f64)>,
     /// The edit-history modal: the event and its versions (timestamp, body), oldest first; None
     /// while loading.
     history: Option<(String, Option<Vec<(u64, String)>>)>,
