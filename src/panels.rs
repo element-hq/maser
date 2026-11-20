@@ -1532,20 +1532,18 @@ impl Maser {
                                 // truncates (or wraps) short of them
                                 let room = ui.available_width() - (5.0 * 40.0 + SPACE_4X);
                                 ui.set_max_width(room.max(0.0));
-                                // The column fills the row's height, so without a topic centre the
-                                // name by hand.
-                                if topic.is_none() {
-                                    ui.add_space(
-                                        (ui.available_height()
-                                            - ui.fonts_mut(|f| {
-                                                f.row_height(&FontId::proportional(
-                                                    FONT_SIZE_BODY_LG,
-                                                ))
-                                            }))
-                                        .max(0.0)
-                                            / 2.0,
-                                    );
+                                // The column fills the row's height: the name, and under it one
+                                // line of topic, are put at its middle by hand (an opened topic
+                                // grows down from there).
+                                let line = |ui: &egui::Ui, size| {
+                                    ui.fonts_mut(|f| f.row_height(&FontId::proportional(size)))
+                                };
+                                let mut text = line(ui, FONT_SIZE_BODY_LG);
+                                if topic.is_some() {
+                                    text +=
+                                        ui.spacing().item_spacing.y + line(ui, FONT_SIZE_BODY_SM);
                                 }
+                                ui.add_space((ui.available_height() - text).max(0.0) / 2.0);
                                 ui.add(
                                     Label::new(bold(&r.name).size(FONT_SIZE_BODY_LG)).truncate(),
                                 );

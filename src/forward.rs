@@ -42,7 +42,8 @@ pub(crate) struct To {
     focused: bool,
 }
 
-/// A room that can be forwarded to: its id, name, what is under the name, and its avatar.
+/// A room that can be forwarded to: its id, name, what is under the name (its alias, or whose
+/// chat it is: never its id), and its avatar.
 type Dest = (OwnedRoomId, String, String, Option<OwnedMxcUri>);
 
 impl Maser {
@@ -176,7 +177,7 @@ impl Maser {
             (
                 r.id.clone(),
                 r.name.clone(),
-                under.unwrap_or_else(|| r.id.to_string()),
+                under.unwrap_or_default(),
                 r.avatar.clone(),
             )
         };
@@ -288,11 +289,14 @@ impl Maser {
             p.layout_job(job)
         };
         let name = line(&d.1, true, FONT_SIZE_BODY_MD, TEXT_PRIMARY);
-        let under = line(&d.2, false, FONT_SIZE_BODY_SM, TEXT_SECONDARY);
-        let top = rect.center().y - (name.size().y + under.size().y) / 2.0;
+        let under = (!d.2.is_empty()).then(|| line(&d.2, false, FONT_SIZE_BODY_SM, TEXT_SECONDARY));
+        let both = name.size().y + under.as_ref().map_or(0.0, |u| u.size().y);
+        let top = rect.center().y - both / 2.0;
         let below = top + name.size().y;
         p.galley(pos2(left, top), name, Color32::PLACEHOLDER);
-        p.galley(pos2(left, below), under, Color32::PLACEHOLDER);
+        if let Some(under) = under {
+            p.galley(pos2(left, below), under, Color32::PLACEHOLDER);
+        }
         p.hline(
             rect.x_range(),
             rect.bottom(),
