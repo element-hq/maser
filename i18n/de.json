@@ -52,6 +52,8 @@
   "Filter pills": "Filter-Chips",
   "Unread, People, Rooms and Mentions, over the list.": "Ungelesen, Personen, Räume und Erwähnungen, über der Liste.",
   "People and rooms in one section": "Personen und Räume in einem Abschnitt",
+  "Show all spaces": "Alle Spaces anzeigen",
+  "Otherwise the space panel shows only those with something unread.": "Sonst zeigt die Space-Leiste nur die mit Ungelesenem.",
   "The csfu server your side of a call publishes on (host:port). Used from the next call.": "Der csfu-Server, über den deine Seite eines Anrufs sendet (Host:Port). Gilt ab dem nächsten Anruf.",
   "Custom emoji": "Eigene Emoji",
   "Yours, for every room. A room's own are in its settings.": "Deine, für alle Räume. Die eines Raums stehen in dessen Einstellungen.",
