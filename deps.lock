@@ -1,4 +1,4 @@
-matrix-rust-sdk 4d32770a28d57a85bf056e7eab2c6132d05b616e
-ruma eed10865fdd12ec9baa7e19ae7e44ee83569e742
-matrix-rust-rtc dc0e4e1d64516ef5aba00508da4d3d5c1ec1f83e
-matrix-rich-text-editor a17402701537835ee9900ced5bd712147d31c55f
+matrix-rust-sdk 7c2648a06957d1e3efb1260b3cd308326ae87225
+ruma e4bba606fb06a89f233a06a55db4ab8854d167bb
+matrix-rust-rtc 2b49399f5f4e58352dfc3ba2ff98946fb260ac64
+matrix-rich-text-editor 89603c5f029889abef1e0ac01a55fa8cf78fff33
