@@ -96,7 +96,7 @@ const STICKY_DAY: f64 = 3.0;
 /// The avatar column at the left of every timeline row (the composer keeps to it too). A row's
 /// hh:mm goes in it (under the avatar, where there is one): shown while the row is hovered,
 /// always on the newest item.
-pub(crate) const AVATAR: f32 = 30.0;
+pub(crate) const AVATAR: f32 = SPACE_8X;
 
 /// How far in from the panel's own margin (a grid unit) the avatar column starts, and the gap
 /// between it and the message bodies: two grid units from the edge and two between (Element

@@ -1520,12 +1520,12 @@ impl Maser {
                 self.hairline = Self::header(ui, |ui| {
                     match &room {
                         Some(r) => {
-                            // In the timeline's columns: the avatar over its avatars, name and
-                            // topic over its message bodies.
-                            let (indent, gap) = columns(false);
+                            // Over the timeline's columns: the avatar (the designs' 40 px) from
+                            // where its avatars start, the name 3x on from it.
+                            let (indent, _) = columns(false);
                             ui.add_space(indent);
-                            self.avatar(ui, r.avatar.as_ref(), r.id.as_str(), &r.name, AVATAR);
-                            ui.add_space(gap - ui.spacing().item_spacing.x);
+                            self.avatar(ui, r.avatar.as_ref(), r.id.as_str(), &r.name, SPACE_10X);
+                            ui.add_space(SPACE_3X - ui.spacing().item_spacing.x);
                             let topic = self.topic.clone().filter(|(t, _)| !t.trim().is_empty());
                             ui.vertical(|ui| {
                                 // room for the five buttons and a gap before them, so the topic
