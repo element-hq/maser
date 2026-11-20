@@ -297,7 +297,7 @@ impl Maser {
     /// True when clicked.
     pub(crate) fn emoji_cell(&mut self, ui: &mut egui::Ui, key: &str, size: f32) -> bool {
         let (r, resp) = ui.allocate_exact_size(Vec2::splat(size), Sense::click());
-        if resp.hovered() {
+        if resp.hovered() || resp.has_focus() {
             ui.painter().rect_filled(r, 6.0, veil(16));
         }
         let name = if key.starts_with("mxc://") {
@@ -394,14 +394,22 @@ impl Maser {
         .open_bool(&mut open)
         .show(|ui| {
             ui.set_width(COLS as f32 * CELL);
-            ui.add(
+            let search = ui.add(
                 TextEdit::singleline(&mut self.emoji_q)
                     .hint_text(tr("Search emoji"))
                     .desired_width(f32::INFINITY),
-            )
-            .request_focus();
+            );
+            // The keyboard starts in the search (and stays there over an Enter that found
+            // nothing), but Tab may take it on to the emoji.
+            let now = ctx.cumulative_frame_nr();
+            let last: Option<u64> = ctx.data_mut(|d| d.get_temp(id));
+            ctx.data_mut(|d| d.insert_temp(id, now));
+            let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
+            if last.is_none_or(|l| l + 1 < now) || search.lost_focus() && enter {
+                search.request_focus();
+            }
             // Enter takes the first found.
-            if ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+            if enter && (search.has_focus() || search.lost_focus()) {
                 pick = rows
                     .iter()
                     .find_map(|r| r.as_ref().ok()?.first().map(|c| c.0.clone()));
