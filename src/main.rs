@@ -435,6 +435,9 @@ struct Persisted {
     /// People and rooms are one section of it ("Chats"), not two.
     #[serde(default)]
     combined: bool,
+    /// The space panel shows every space, not only those with something unread.
+    #[serde(default)]
+    all_spaces: bool,
     /// Animated images play all the time, not only while pointed at.
     #[serde(default)]
     autoplay: bool,

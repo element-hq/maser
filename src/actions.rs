@@ -17,6 +17,7 @@ enum Setting {
     SortBy,
     Pills,
     Combined,
+    AllSpaces,
     Sfu,
     Emoji,
     About,
@@ -30,7 +31,7 @@ const SETTINGS_HEIGHT: f32 = SPACE_64X;
 /// search field finds it by and marks.
 // ponytail: these repeat the literals in `setting`; a setting drawn into a list would end that.
 // Buttons, the language chosen and the version are shown but not searched.
-const SETTINGS: [(usize, Setting, &[&str]); 12] = [
+const SETTINGS: [(usize, Setting, &[&str]); 13] = [
     (0, Setting::Theme, &["Theme", "Dark", "Light"]),
     (
         0,
@@ -82,6 +83,14 @@ const SETTINGS: [(usize, Setting, &[&str]); 12] = [
         ],
     ),
     (1, Setting::Combined, &["People and rooms in one section"]),
+    (
+        1,
+        Setting::AllSpaces,
+        &[
+            "Show all spaces",
+            "Otherwise the space panel shows only those with something unread.",
+        ],
+    ),
     (
         2,
         Setting::Sfu,
@@ -517,6 +526,14 @@ impl Maser {
                     &mut self.layout.combined,
                     tr("People and rooms in one section"),
                     "",
+                );
+            }
+            Setting::AllSpaces => {
+                toggle(
+                    ui,
+                    &mut self.layout.all_spaces,
+                    tr("Show all spaces"),
+                    tr("Otherwise the space panel shows only those with something unread."),
                 );
             }
             Setting::Sfu => {

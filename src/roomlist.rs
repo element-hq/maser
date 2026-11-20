@@ -507,11 +507,12 @@ impl Maser {
                     .collect(),
             );
         }
+        let all = self.layout.all_spaces;
         let mut spaces: Vec<_> = self
             .rail_cache
             .iter()
             .flatten()
-            .filter(|(id, _, _, n)| *n > 0 || Some(id) == self.space.as_ref())
+            .filter(|(id, _, _, n)| all || *n > 0 || Some(id) == self.space.as_ref())
             .cloned()
             .collect();
         spaces.sort_by_key(|s| self.rail_rank(s.0.as_str()));

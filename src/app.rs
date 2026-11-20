@@ -1531,6 +1531,7 @@ impl eframe::App for Maser {
                         }
                     }
                     Some(("combined", yn)) => self.layout.combined = yn == "yes",
+                    Some(("allspaces", yn)) => self.layout.all_spaces = yn == "yes",
                     // point:<x>,<y> moves the pointer there (points); press clicks where it is.
                     // (Pointer events count only from a frame's start: they go in with the next
                     // one's input.)
