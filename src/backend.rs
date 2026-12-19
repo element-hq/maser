@@ -1112,7 +1112,8 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                                 // cache at start if that is not enough.
                                 #[cfg(not(target_arch = "wasm32"))]
                                 if let Some(r) = client.get_room(&open)
-                                    && let Ok((cache, _drop)) = r.event_cache().await
+                                    && let Some(ec) = client.event_cache()
+                                    && let Ok((cache, _drop)) = ec.room(&open).await
                                     && let Ok(events) = cache.events().await
                                 {
                                     let rules =
@@ -1217,11 +1218,14 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                                         continue;
                                     };
                                     if !cached.contains_key(&room) {
-                                        let events = match r.event_cache().await {
-                                            Ok((cache, _drop)) => {
-                                                cache.events().await.unwrap_or_default()
-                                            }
-                                            Err(_) => vec![],
+                                        let events = match client.event_cache() {
+                                            Some(ec) => match ec.room(&room).await {
+                                                Ok((cache, _drop)) => {
+                                                    cache.events().await.unwrap_or_default()
+                                                }
+                                                Err(_) => vec![],
+                                            },
+                                            None => vec![],
                                         };
                                         cached.insert(room.clone(), events);
                                     }

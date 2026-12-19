@@ -473,7 +473,8 @@ impl Sdk {
             });
             let c = client.clone();
             crate::spawn(async move {
-                let mut reports = c.event_cache().subscribe_to_decryption_reports();
+                let Some(cache) = c.event_cache() else { return };
+                let mut reports = cache.subscribe_to_decryption_reports();
                 while let Some(r) = reports.next().await {
                     eprintln!("redecrypt: t {:.3} {r:?}", t());
                 }
@@ -1927,11 +1928,8 @@ pub(crate) fn thread_rows(service: &ThreadListService) -> Vec<ThreadRow> {
 pub(crate) async fn thread_unread(room: &Room, rows: &mut [ThreadRow]) {
     for t in rows {
         if let Ok(root) = matrix_sdk::ruma::EventId::parse(&t.root)
-            && let Ok((cache, _)) = room
-                .client()
-                .event_cache()
-                .thread(room.room_id(), &root)
-                .await
+            && let Some(ec) = room.client().event_cache()
+            && let Ok((cache, _)) = ec.thread(room.room_id(), &root).await
         {
             t.unread = cache.num_unread_messages().await.unwrap_or(0);
             t.notifs = cache.num_unread_notifications().await.unwrap_or(0);
@@ -2418,21 +2416,34 @@ pub(crate) async fn download(
     // ponytail: a response without a Content-Length (total 0) shows no bar; fall back to the
     // event's size if servers omit it.
     let told = Arc::new(AtomicU64::new(0));
-    let report: Arc<matrix_sdk::RecvProgress> = Arc::new({
+    let request = MediaRequestParameters { source, format };
+    let mut get = media.get_media_content(&request, true);
+    let mut progress = get.subscribe_to_recv_progress();
+    let report = {
         let (ui, key, told) = (ui.clone(), key.to_owned(), told.clone());
-        move |got, total| {
-            let pct = (got * 100).checked_div(total).unwrap_or(0).max(1);
-            if total > 0 && told.swap(pct, Relaxed) != pct {
-                let key = key.clone();
-                ui.send(move |m| {
-                    m.downloads.insert(key, pct as f32 / 100.0);
-                });
+        async move {
+            while let Some(p) = progress.next().await {
+                let pct = (p.current as u64 * 100)
+                    .checked_div(p.total as u64)
+                    .unwrap_or(0)
+                    .max(1);
+                if p.total > 0 && told.swap(pct, Relaxed) != pct {
+                    let key = key.clone();
+                    ui.send(move |m| {
+                        m.downloads.insert(key, pct as f32 / 100.0);
+                    });
+                }
             }
         }
-    });
-    let request = MediaRequestParameters { source, format };
-    let get = media.get_media_content(&request, true);
-    let out = matrix_sdk::RECV_PROGRESS.scope(report, get).await;
+    };
+    let out = {
+        use futures_util::future::{Either, select};
+        match select(std::pin::pin!(get.into_future()), std::pin::pin!(report)).await {
+            Either::Left((out, _)) => out,
+            // (The progress stream ended first: the request is still to be waited for.)
+            Either::Right(((), get)) => get.await,
+        }
+    };
     if told.load(Relaxed) > 0 {
         let key = key.to_owned();
         ui.send(move |m| {

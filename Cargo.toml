@@ -5,16 +5,18 @@ edition = "2024"
 publish = false
 
 [dependencies]
-# Sibling checkouts (branch `maser`, forked from laser's `laser` branch): ../matrix-rust-sdk, ../ruma.
-# verification: SAS flows; backups: secret storage + recovery (recovery key) + key backup.
-matrix-sdk = { path = "../matrix-rust-sdk/crates/matrix-sdk", default-features = false, features = ["e2e-encryption", "verification", "backups", "markdown"] }
-matrix-sdk-base = { path = "../matrix-rust-sdk/crates/matrix-sdk-base", default-features = false }
+# The hadron stack: ../matrix-rust-sdk-hadron is a worktree of ../matrix-rust-sdk on branch
+# `maser-hadron` (../sdk-transport's branch with maser's SDK patches on top), on
+# crates.io ruma (no ../ruma, so no event allowlist). experimental-portable: hadron rooms (MLS, held
+# by their members' devices) and the seam their transports plug into (src/transport.rs).
+matrix-sdk = { path = "../matrix-rust-sdk-hadron/crates/matrix-sdk", default-features = false, features = ["e2e-encryption", "markdown", "experimental-portable"] }
+matrix-sdk-base = { path = "../matrix-rust-sdk-hadron/crates/matrix-sdk-base", default-features = false }
 # spawn, sleep and JoinHandle that are tokio's natively and the page's event loop in a browser.
-matrix-sdk-common = { path = "../matrix-rust-sdk/crates/matrix-sdk-common", default-features = false }
+matrix-sdk-common = { path = "../matrix-rust-sdk-hadron/crates/matrix-sdk-common", default-features = false }
 # std's Instant and SystemTime (which panic on wasm32-unknown-unknown), and the browser's clock there.
 web-time = "1"
 # `html`: ruma-html (html5ever) parses + sanitises formatted bodies for rich text.
-matrix-sdk-ui = { path = "../matrix-rust-sdk/crates/matrix-sdk-ui", default-features = false, features = ["html"] }
+matrix-sdk-ui = { path = "../matrix-rust-sdk-hadron/crates/matrix-sdk-ui", default-features = false }
 # eframe with the GL backend (wgpu is far larger); accesskit for screen readers; system_fonts
 # for monospace, other scripts and the platform colour emoji font (color_fonts renders them).
 # No default_fonts: Inter is bundled instead (assets/fonts).
@@ -56,11 +58,11 @@ ogg = "0.9"
 # MatrixRTC calling. Signalling: matrix-rust-rtc (../matrix-rust-rtc, local commits: no LiveKit
 # token override, JoinTransport::Custom, its matrix-sdk bridge on wasm); it pins matrix-sdk by
 # wire format here, the rest by target.
-matrix-rtc-core = { path = "../matrix-rust-rtc/crates/matrix-rtc-core" }
-matrix-rtc-call = { path = "../matrix-rust-rtc/crates/matrix-rtc-call" }
-matrix-rtc-matrix-sdk = { path = "../matrix-rust-rtc/crates/matrix-rtc-matrix-sdk" }
-matrix-rtc-transport = { path = "../matrix-rust-rtc/crates/matrix-rtc-transport" }
-matrix-rtc-call-sdk = { path = "../matrix-rust-rtc/crates/matrix-rtc-call-sdk", default-features = false }
+matrix-rtc-core = { path = "../matrix-rust-rtc-hadron/crates/matrix-rtc-core" }
+matrix-rtc-call = { path = "../matrix-rust-rtc-hadron/crates/matrix-rtc-call" }
+matrix-rtc-matrix-sdk = { path = "../matrix-rust-rtc-hadron/crates/matrix-rtc-matrix-sdk" }
+matrix-rtc-transport = { path = "../matrix-rust-rtc-hadron/crates/matrix-rtc-transport" }
+matrix-rtc-call-sdk = { path = "../matrix-rust-rtc-hadron/crates/matrix-rtc-call-sdk", default-features = false }
 
 # Everything but the web build: the SQLite stores, TLS, calls, audio, camera, files.
 # What language a message is in, for translating it.
@@ -69,16 +71,21 @@ whatlang = "0.16"
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 # The translation models come gzipped (the `bergamot` feature).
 flate2 = { version = "1", optional = true }
-matrix-sdk = { path = "../matrix-rust-sdk/crates/matrix-sdk", default-features = false, features = ["experimental-search"] }
+matrix-sdk = { path = "../matrix-rust-sdk-hadron/crates/matrix-sdk", default-features = false, features = ["experimental-search"] }
 eframe = { version = "0.37", default-features = false, features = ["clipboard", "links", "system_fonts"] }
 tokio = { version = "1", features = ["rt-multi-thread"] }
 # State, crypto, event-cache (offline history) and media (avatars/thumbnails offline) stores.
 # System libsqlite3 (macOS ships one): the `bundled` feature would compile sqlite in.
-matrix-sdk-sqlite = { path = "../matrix-rust-sdk/crates/matrix-sdk-sqlite", default-features = false, features = ["state-store", "crypto-store", "event-cache-store", "media-store"] }
+matrix-sdk-sqlite = { path = "../matrix-rust-sdk-hadron/crates/matrix-sdk-sqlite", default-features = false, features = ["state-store", "crypto-store", "event-cache-store", "media-store"] }
 # reqwest is built with `rustls-no-provider`; ring is much smaller than the default aws-lc-rs.
 rustls = { version = "0.23", default-features = false, features = ["ring"] }
 # Release signatures (update.rs); already in the tree via the SDK's crypto.
 ed25519-dalek = { version = "3", default-features = false }
+# Hadron's transports besides Matrix itself (src/transport.rs), native only. iroh: a direct route
+# between devices beside the homeserver. Pigeonhole: the Katzenpost mixnet in the homeserver's
+# place; it links pigeonhole_protocols, which is AGPL-3.0-only, and so is a binary built with it.
+matrix-sdk-portable-iroh = { path = "../matrix-rust-sdk-hadron/crates/matrix-sdk-portable-iroh", optional = true }
+matrix-sdk-portable-pigeonhole = { path = "../matrix-rust-sdk-hadron/crates/matrix-sdk-portable-pigeonhole", optional = true }
 # the system libopus: `brew install opus`). In a browser those are its own (src/web/rtc.rs).
 # Microphone capture and playback.
 cpal = "0.15"
@@ -97,10 +104,10 @@ rusty_ffmpeg = { version = "0.17", optional = true }
 
 # The web build (web/build.sh): IndexedDB stores, the browser's fetch, media and codecs.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-matrix-sdk = { path = "../matrix-rust-sdk/crates/matrix-sdk", default-features = false, features = ["js", "indexeddb"] }
-matrix-sdk-base = { path = "../matrix-rust-sdk/crates/matrix-sdk-base", default-features = false, features = ["js"] }
-matrix-sdk-ui = { path = "../matrix-rust-sdk/crates/matrix-sdk-ui", default-features = false, features = ["js"] }
-matrix-sdk-common = { path = "../matrix-rust-sdk/crates/matrix-sdk-common", default-features = false, features = ["js"] }
+matrix-sdk = { path = "../matrix-rust-sdk-hadron/crates/matrix-sdk", default-features = false, features = ["js", "indexeddb"] }
+matrix-sdk-base = { path = "../matrix-rust-sdk-hadron/crates/matrix-sdk-base", default-features = false, features = ["js"] }
+matrix-sdk-ui = { path = "../matrix-rust-sdk-hadron/crates/matrix-sdk-ui", default-features = false, features = ["js"] }
+matrix-sdk-common = { path = "../matrix-rust-sdk-hadron/crates/matrix-sdk-common", default-features = false, features = ["js"] }
 # No system fonts in a browser: egui's own emoji and symbol fonts.
 eframe = { version = "0.37", default-features = false, features = ["default_fonts"] }
 chrono = { version = "0.4", default-features = false, features = ["wasmbind"] }
@@ -110,6 +117,9 @@ js-sys = "0.3"
 web-sys = { version = "0.3", features = ["Window", "Document", "Element", "HtmlCanvasElement", "Storage", "Location", "BroadcastChannel", "MessageEvent", "console", "HtmlElement", "HtmlMediaElement", "HtmlVideoElement", "CssStyleDeclaration", "Blob", "Url", "File", "FileList", "HtmlInputElement", "HtmlAnchorElement"] }
 
 [features]
+default = ["iroh"]
+iroh = ["dep:matrix-sdk-portable-iroh"]
+pigeonhole = ["dep:matrix-sdk-portable-pigeonhole"]
 ffmpeg = ["dep:rusty_ffmpeg"]
 # Translation in the desktop build: Bergamot, linked in (bergamot.sh builds it, which wants cmake).
 bergamot = ["dep:flate2"]
@@ -136,23 +146,18 @@ nokhwa = { version = "0.10", default-features = false, features = ["input-msmf"]
 # Also video playback, from Media Foundation.
 windows = { version = "0.54", features = ["Devices_Geolocation", "Foundation", "Win32_Foundation", "Win32_Media_MediaFoundation", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant"] }
 
-# Mirror the SDK workspace's patches so the dependency graph resolves identically.
+# matrix-rust-rtc names ruma by git rev; the hadron SDK is on crates.io's.
 [patch."https://github.com/ruma/ruma"]
-ruma = { path = "../ruma/crates/ruma" }
-ruma-common = { path = "../ruma/crates/ruma-common" }
-ruma-events = { path = "../ruma/crates/ruma-events" }
-ruma-client-api = { path = "../ruma/crates/ruma-client-api" }
-ruma-html = { path = "../ruma/crates/ruma-html" }
-ruma-identifiers-validation = { path = "../ruma/crates/ruma-identifiers-validation" }
-ruma-macros = { path = "../ruma/crates/ruma-macros" }
+ruma = "0.18.0"
 
 # matrix-rust-rtc names matrix-sdk by git rev; resolve it to the sibling checkout.
 [patch."https://github.com/matrix-org/matrix-rust-sdk"]
-matrix-sdk = { path = "../matrix-rust-sdk/crates/matrix-sdk" }
-matrix-sdk-base = { path = "../matrix-rust-sdk/crates/matrix-sdk-base" }
-matrix-sdk-ui = { path = "../matrix-rust-sdk/crates/matrix-sdk-ui" }
+matrix-sdk = { path = "../matrix-rust-sdk-hadron/crates/matrix-sdk" }
+matrix-sdk-base = { path = "../matrix-rust-sdk-hadron/crates/matrix-sdk-base" }
+matrix-sdk-ui = { path = "../matrix-rust-sdk-hadron/crates/matrix-sdk-ui" }
 
 [patch.crates-io]
+async-compat = { git = "https://github.com/element-hq/async-compat", rev = "5a27c8b290f1f1dcfc0c4ec22c464e38528aa591" }
 # Opus from bundled source, statically (see vendor/audiopus_sys).
 audiopus_sys = { path = "vendor/audiopus_sys" }
 # nokhwa's AVFoundation bindings with set_all mended (see "maser:" in its src/lib.rs).
