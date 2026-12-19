@@ -2304,6 +2304,10 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                                         .await
                                     }
                                 };
+                                match &r {
+                                    Ok(key) => note(&format!("hadron: recovery key {key}")),
+                                    Err(e) => note(&format!("hadron: no recovery: {e}")),
+                                }
                                 ui.send(move |m| {
                                     m.hadron.keys.insert(u, r);
                                 });
@@ -2381,6 +2385,11 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                         && let Some(user) = s.client.user_id().map(|u| u.to_owned())
                     {
                         s.voucher = Some(now.clone());
+                        match &now {
+                            Some(Some(code)) => note(&format!("pigeonhole: voucher {code}")),
+                            Some(None) => note("pigeonhole: asking for a place in the group"),
+                            None => note("pigeonhole: in the group"),
+                        }
                         ui.send(move |m| {
                             match now {
                                 Some(code) => m.hadron.vouchers.insert(user, code),

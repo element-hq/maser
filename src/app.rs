@@ -1084,6 +1084,18 @@ impl eframe::App for Maser {
                         }
                     }
                     Some(("bootstrap", pw)) => self.send(Cmd::Bootstrap(pw.to_owned())),
+                    // Hadron (the first account's): setup makes its recovery key (logged), as
+                    // Settings, Transport does; admit:<code> lets a device into its mixnet group.
+                    None if k == "setup" => {
+                        if let Some(a) = self.accounts.first() {
+                            self.send(Cmd::SetUp(a.user.clone()));
+                        }
+                    }
+                    Some(("admit", code)) => {
+                        if let Some(a) = self.accounts.first() {
+                            self.send(Cmd::Admit(a.user.clone(), code.to_owned()));
+                        }
+                    }
                     Some(("say", text)) => {
                         self.draft = text.replace('_', " ");
                         self.send_draft();
@@ -1695,12 +1707,14 @@ impl eframe::App for Maser {
                             self.dialog = Some(d);
                         }
                     }
-                    None if k == "public" || k == "encrypt" => {
+                    None if k == "public" || k == "encrypt" || k == "hadron" => {
                         if let Some(Dialog::Create(f, _) | Dialog::Settings(_, f)) =
                             &mut self.dialog
                         {
                             if k == "public" {
                                 f.public = true;
+                            } else if k == "hadron" {
+                                f.hadron = true;
                             } else {
                                 f.encrypt = true;
                             }
@@ -1942,6 +1956,21 @@ impl eframe::App for Maser {
         } else if self.restoring {
             self.main(ui); // empty skeleton in the saved layout
         } else {
+            // Smoke test: MASER_PIGEONHOLE="@user:domain daemon group [found]" logs in on a
+            // mixnet (a build with the pigeonhole feature).
+            if let Ok(how) = crate::env::var("MASER_PIGEONHOLE")
+                && let [user, daemon, group, found @ ..] =
+                    how.split_whitespace().collect::<Vec<_>>().as_slice()
+            {
+                unsafe { crate::env::remove_var("MASER_PIGEONHOLE") };
+                self.hadron.login.pigeonhole = Some(transport::Pigeonhole {
+                    daemon: daemon.to_string(),
+                    group: group.to_string(),
+                    found: !found.is_empty(),
+                });
+                self.user = user.to_string();
+                self.password_login();
+            }
             // Smoke test: MASER_LOGIN="user:password" logs in from the login page, at MASER_HS.
             if let Ok(up) = crate::env::var("MASER_LOGIN")
                 && let Some((u, p)) = up.split_once(':')
