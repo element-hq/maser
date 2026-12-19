@@ -17,6 +17,7 @@ impl Maser {
             hs: self.hs(),
             user: self.user.clone(),
             pass: self.pass.clone(),
+            transport: self.hadron.login.clone(),
         });
     }
 
@@ -144,6 +145,69 @@ impl Maser {
 
     /// Homeserver, then what it takes to log in there: a password, or the browser (OAuth/MAS).
     fn login_form(&mut self, ui: &mut egui::Ui) {
+        // What carries the account: a homeserver, or (where this build can) a mixnet with none.
+        if transport::PIGEONHOLE {
+            let mut mixnet = self.hadron.login.pigeonhole.is_some();
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = SPACE_6X;
+                radio(ui, &mut mixnet, false, tr("Matrix"));
+                radio(ui, &mut mixnet, true, tr("Katzenpost mixnet"));
+            });
+            if mixnet != self.hadron.login.pigeonhole.is_some() {
+                self.hadron.login.pigeonhole = mixnet.then(|| transport::Pigeonhole {
+                    daemon: "127.0.0.1:33000".into(),
+                    group: "hadron".into(),
+                    found: false,
+                });
+                self.user.clear();
+            }
+            ui.add_space(SPACE_2X);
+        }
+        if let Some(p) = &mut self.hadron.login.pigeonhole {
+            let field = |ui: &mut egui::Ui, text: &mut String, hint: &str| {
+                ui.add(
+                    TextEdit::singleline(text)
+                        .margin(FIELD)
+                        .hint_text(hint)
+                        .desired_width(f32::INFINITY),
+                )
+            };
+            field(
+                ui,
+                &mut self.user,
+                tr("User id (@name:domain, of your choosing)"),
+            );
+            field(
+                ui,
+                &mut p.daemon,
+                tr("Katzenpost client daemon (socket or host:port)"),
+            );
+            field(ui, &mut p.group, tr("Group"));
+            toggle(
+                ui,
+                &mut p.found,
+                tr("Found the group"),
+                tr("Otherwise one of its members lets this device in, with a code it is shown."),
+            );
+            if transport::IROH {
+                transport::route(ui, &mut self.hadron.login.iroh);
+            }
+            if !self.logging_in && ui.add(action(tr("Log in"), Act::Primary)).clicked() {
+                (self.status, self.logging_in) = (tr("Reaching the mixnet…").into(), true);
+                self.send(Cmd::Login {
+                    hs: String::new(),
+                    user: self.user.clone(),
+                    pass: String::new(),
+                    transport: self.hadron.login.clone(),
+                });
+            }
+            if self.logging_in && ui.add(action(tr("Cancel"), Act::Secondary)).clicked() {
+                LOGIN_CANCEL.notify_waiters();
+            }
+            ui.add_space(SPACE_2X);
+            ui.small(&self.status);
+            return;
+        }
         {
             let hs = ui.add(
                 TextEdit::singleline(&mut self.hs)
@@ -164,6 +228,9 @@ impl Maser {
                 ui.small(tr("Discovering login mechanisms…"));
                 return;
             };
+            if transport::IROH {
+                transport::route(ui, &mut self.hadron.login.iroh);
+            }
             if !oidc {
                 ui.add(
                     TextEdit::singleline(&mut self.user)
@@ -188,7 +255,10 @@ impl Maser {
             // Browser (OAuth) login only where the server reported it: elsewhere it can only fail.
             if oidc && !self.logging_in && ui.add(action(tr("Log in"), Act::Primary)).clicked() {
                 (self.status, self.logging_in) = (tr("Continue in your browser…").into(), true);
-                self.send(Cmd::Oidc { hs: self.hs() });
+                self.send(Cmd::Oidc {
+                    hs: self.hs(),
+                    transport: self.hadron.login.clone(),
+                });
             }
             // A server that does not answer (or a browser tab closed) need not be waited out.
             if self.logging_in && ui.add(action(tr("Cancel"), Act::Secondary)).clicked() {

@@ -41,6 +41,7 @@ mod sdk;
 mod text;
 mod timeline;
 mod translate;
+mod transport;
 #[cfg_attr(target_arch = "wasm32", path = "web/update.rs")]
 mod update;
 mod video;
@@ -233,6 +234,8 @@ struct Account {
     hs: String,
     /// Logged in through the server's account service (MAS), which then has a page to manage it.
     oidc: bool,
+    /// What carries its hadron rooms.
+    transport: transport::Transport,
 }
 
 /// What an account can be colour coded with (the nth account starts with the nth).
@@ -728,15 +731,26 @@ fn brief(ts: u64) -> String {
 enum Cmd {
     /// The directory, new chats and rooms, invites and room settings (see `rooms`).
     Rooms(RoomCmd),
+    /// On a mixnet (`transport.pigeonhole`) there is no homeserver or password: `user` is the
+    /// whole user id.
     Login {
         hs: String,
         user: String,
         pass: String,
+        transport: transport::Transport,
     },
     /// OIDC (MAS): open the browser, wait for the loopback redirect.
     Oidc {
         hs: String,
+        transport: transport::Transport,
     },
+    /// Whether that account has a direct route (iroh) beside its server, from its next start.
+    SetIroh(OwnedUserId, transport::Iroh),
+    /// Give the device whose code this is a place in that account's mixnet group.
+    Admit(OwnedUserId, String),
+    /// Set that account's recovery up (and with it its hadron identity); the view is told the
+    /// recovery key.
+    SetUp(OwnedUserId),
     /// Does this homeserver advertise OAuth 2.0 (native OIDC) login? Hides the password form.
     Probe {
         hs: String,
@@ -1124,6 +1138,8 @@ struct Maser {
     /// Layout changed and not yet written (written once it has been still for half a second).
     layout_dirty: Option<crate::Instant>,
     status: String,
+    /// Transports: what the login form has chosen, and what settings shows of each account's.
+    hadron: transport::Form,
     hs: String,
     user: String,
     pass: String,

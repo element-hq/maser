@@ -21,6 +21,8 @@ pub(crate) struct RoomForm {
     /// A newly picked avatar image.
     pub(crate) avatar: Option<PathBuf>,
     pub(crate) public: bool,
+    /// A hadron room (creating only): encrypted with MLS and held by its members' devices.
+    pub(crate) hadron: bool,
     /// Encrypted already (settings only): it cannot be turned off again.
     pub(crate) encrypted: bool,
     /// Turn encryption on (settings only).
@@ -64,6 +66,8 @@ pub(crate) enum RoomCmd {
         avatar: Option<PathBuf>,
         public: bool,
         invite: Vec<OwnedUserId>,
+        /// Held by its members' devices, not the server (always, with no server).
+        hadron: bool,
     },
     Invite(OwnedRoomId, Vec<OwnedUserId>),
     /// Favourite (true) or low priority (false), on or off.
@@ -274,6 +278,7 @@ impl Maser {
                 avatar: f.avatar.clone(),
                 public: f.public,
                 invite: p.users(),
+                hadron: f.hadron && !f.public,
             },
             Some(Dialog::Invite(room, p)) if !p.users().is_empty() => {
                 RoomCmd::Invite(room.clone(), p.users())
@@ -346,6 +351,17 @@ impl Maser {
                             true,
                             tr("Public: anyone can find and join it"),
                         );
+                        if !f.public {
+                            toggle(
+                                ui,
+                                &mut f.hadron,
+                                tr("Hadron"),
+                                tr(
+                                    "Encrypted with MLS and held by its members' devices, not by \
+                                     the server. Needs recovery set up (Settings, Transport).",
+                                ),
+                            );
+                        }
                         ui.add_space(SPACE_2X);
                         ui.label(
                             RichText::new(tr("Invite people"))
@@ -1202,6 +1218,25 @@ pub(crate) fn run(client: Client, ui: UiSender, cmd: RoomCmd) {
                 Err(e) => Err(e.to_string()),
             },
             // One person: the chat we already have with them, if any.
+            // With no server there is no room but a hadron one.
+            // ponytail: a new room each time; find the one we have with them (m.direct is
+            // account data, which a transport carries) if that gets in the way.
+            RoomCmd::StartDm(users) if client.photon().is_portable() => {
+                transport::create_room(&client, None, &users)
+                    .await
+                    .map(Some)
+            }
+            RoomCmd::Create {
+                name,
+                invite,
+                hadron,
+                ..
+            } if hadron || client.photon().is_portable() => {
+                // ponytail: no avatar (it would be an upload, which is the server's to take).
+                transport::create_room(&client, Some(&name), &invite)
+                    .await
+                    .map(Some)
+            }
             RoomCmd::StartDm(users) => match users.as_slice() {
                 [u] => match client.get_dm_room(u) {
                     Some(r) => Ok(r),
@@ -1216,6 +1251,7 @@ pub(crate) fn run(client: Client, ui: UiSender, cmd: RoomCmd) {
                 avatar,
                 public,
                 invite,
+                ..
             } => match client
                 .create_room(new_room(Some(name), public, false, invite))
                 .await

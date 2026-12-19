@@ -20,18 +20,26 @@ enum Setting {
     AllSpaces,
     Sfu,
     Emoji,
+    Transport,
     About,
 }
 
 /// The settings dialog's tabs.
-const SETTINGS_TABS: [&str; 5] = ["Appearance", "Room list", "Calls", "Emoji", "About"];
+const SETTINGS_TABS: [&str; 6] = [
+    "Appearance",
+    "Room list",
+    "Calls",
+    "Emoji",
+    "Transport",
+    "About",
+];
 /// The height of what is under them.
 const SETTINGS_HEIGHT: f32 = SPACE_64X;
 /// Every setting: the tab it is under, and the text it shows (in English), which is what the
 /// search field finds it by and marks.
 // ponytail: these repeat the literals in `setting`; a setting drawn into a list would end that.
 // Buttons, the language chosen and the version are shown but not searched.
-const SETTINGS: [(usize, Setting, &[&str]); 13] = [
+const SETTINGS: [(usize, Setting, &[&str]); 14] = [
     (0, Setting::Theme, &["Theme", "Dark", "Light"]),
     (
         0,
@@ -107,7 +115,18 @@ const SETTINGS: [(usize, Setting, &[&str]); 13] = [
             "Yours, for every room. A room's own are in its settings.",
         ],
     ),
-    (4, Setting::About, &["maser"]),
+    (
+        4,
+        Setting::Transport,
+        &[
+            "Hadron rooms are encrypted with MLS and held by their members' devices, not by a \
+             server. This is what carries each account's.",
+            "Direct route between devices (iroh)",
+            "Set up recovery",
+            "Admit a device",
+        ],
+    ),
+    (5, Setting::About, &["maser"]),
 ];
 
 /// Whether every one of `words` (lower case) is somewhere in `texts`.
@@ -413,6 +432,111 @@ impl Maser {
     }
 
     /// One of the app's settings, as it is in the settings dialog.
+    /// What carries each account's hadron rooms, and what there is to do about it: a direct
+    /// route on or off, recovery (a user's devices share one place in a room, which goes into
+    /// none until recovery is set up), and on a mixnet, who is let into the group.
+    fn transports(&mut self, ui: &mut egui::Ui) {
+        use transport::{IROH, route};
+        help(
+            ui,
+            tr(
+                "Hadron rooms are encrypted with MLS and held by their members' devices, not by \
+                 a server. This is what carries each account's.",
+            ),
+        );
+        let code = |ui: &mut egui::Ui, text: &str| {
+            ui.add(egui::Label::new(RichText::new(text).monospace()).selectable(true));
+        };
+        for n in 0..self.accounts.len() {
+            let a = self.accounts[n].clone();
+            ui.push_id(n, |ui| {
+                ui.add_space(SPACE_3X);
+                field_label(ui, a.user.as_str());
+                match &a.transport.pigeonhole {
+                    Some(p) => help(
+                        ui,
+                        &tf!(
+                            "Katzenpost Pigeonhole: the group {group}, through the client daemon \
+                             at {daemon}. No homeserver.",
+                            group = p.group,
+                            daemon = p.daemon
+                        ),
+                    ),
+                    None => help(
+                        ui,
+                        &tf!("Matrix: to-device messages through {hs}.", hs = a.hs),
+                    ),
+                }
+                let mut iroh = a.transport.iroh;
+                if IROH && route(ui, &mut iroh) {
+                    self.accounts[n].transport.iroh = iroh;
+                    self.send(Cmd::SetIroh(a.user.clone(), iroh));
+                }
+                if IROH && iroh != transport::Iroh::Off {
+                    help(
+                        ui,
+                        tr(
+                            "The members of this account's rooms learn this device's address. A \
+                             change takes effect when maser next starts.",
+                        ),
+                    );
+                }
+                match (self.hadron.vouchers.get(&a.user), &a.transport.pigeonhole) {
+                    (Some(None), _) => help(ui, tr("Asking the mixnet for a place in the group…")),
+                    (Some(Some(voucher)), _) => {
+                        help(
+                            ui,
+                            tr(
+                                "Waiting for a place in the group. Give this code to someone in \
+                                 it:",
+                            ),
+                        );
+                        code(ui, voucher);
+                    }
+                    (None, Some(_)) => {
+                        field_label(ui, tr("Admit a device"));
+                        ui.add(
+                            TextEdit::singleline(&mut self.hadron.admit)
+                                .margin(INPUT)
+                                .hint_text(tr("The code it was shown"))
+                                .desired_width(f32::INFINITY),
+                        );
+                        if ui.add(action(tr("Admit"), Act::Secondary)).clicked()
+                            && !self.hadron.admit.trim().is_empty()
+                        {
+                            let code = std::mem::take(&mut self.hadron.admit);
+                            self.hadron.admitted.clear();
+                            self.send(Cmd::Admit(a.user.clone(), code));
+                        }
+                        help(ui, &self.hadron.admitted);
+                    }
+                    (None, None) => {}
+                }
+                if ui
+                    .add(action(tr("Set up recovery"), Act::Secondary))
+                    .clicked()
+                {
+                    self.hadron.keys.remove(&a.user);
+                    self.send(Cmd::SetUp(a.user.clone()));
+                }
+                match self.hadron.keys.get(&a.user) {
+                    Some(Ok(key)) => {
+                        help(
+                            ui,
+                            tr(
+                                "The recovery key: what another device of this account is let in \
+                                 with. Keep it somewhere safe.",
+                            ),
+                        );
+                        code(ui, key);
+                    }
+                    Some(Err(e)) => help(ui, e),
+                    None => {}
+                }
+            });
+        }
+    }
+
     fn setting(&mut self, ui: &mut egui::Ui, setting: Setting, pack: &mut bool) {
         // (AndyB's list is an order of its own: how the others are sorted is not its business.)
         let sorted = self.layout.list != ListStyle::AndyB;
@@ -566,6 +690,7 @@ impl Maser {
                     .add(action(tr("Edit my emoji…"), Act::Secondary))
                     .clicked();
             }
+            Setting::Transport => self.transports(ui),
             Setting::About => {
                 field_label(ui, &format!("maser {}", crate::update::VERSION));
                 // (Builds that update themselves: releases, run from the app bundle.)

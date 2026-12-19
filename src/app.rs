@@ -113,6 +113,7 @@ impl Maser {
             call: None,
             call_room: None,
             logging_in: false,
+            hadron: Default::default(),
             row_rects: vec![],
             centre: Rect::NOTHING,
             rings: vec![],
@@ -1368,6 +1369,7 @@ impl eframe::App for Maser {
                                 hs: a.hs.clone(),
                                 user: u.to_owned(),
                                 pass: p.to_owned(),
+                                transport: a.transport.clone(),
                             });
                         }
                     }

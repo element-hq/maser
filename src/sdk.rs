@@ -161,6 +161,11 @@ pub(crate) async fn build_client(
         true => builder.homeserver_url(hs),
         false => builder.server_name_or_homeserver_url(hs),
     };
+    // An account with no homeserver: what its transport does not answer fails once, at once.
+    let builder = match hs.starts_with(transport::NOWHERE) {
+        true => builder.request_config(matrix_sdk::config::RequestConfig::new().disable_retry()),
+        false => builder,
+    };
     #[cfg(not(target_arch = "wasm32"))]
     let builder = {
         use matrix_sdk::{config::StoreConfig, cross_process_lock::CrossProcessLockConfig};
@@ -248,6 +253,10 @@ pub(crate) async fn build_client(
 pub(crate) struct Sdk {
     pub(crate) client: Client,
     pub(crate) sync: Arc<SyncService>,
+    /// What carries its hadron rooms, as connected.
+    pub(crate) transport: transport::Live,
+    /// What the view was last told of our wait for a place in a mixnet group.
+    pub(crate) voucher: Option<Option<Option<String>>>,
     pub(crate) timelines: HashMap<OwnedRoomId, Arc<Timeline>>,
     /// The open room's live timeline: current items + the diff stream feeding them.
     pub(crate) live: Option<(Vector<Arc<TimelineItem>>, Diffs, Arc<Timeline>)>,
@@ -418,6 +427,7 @@ impl Sdk {
         avatar_tx: UnboundedSender<(String, Arc<Image>)>,
         ui: UiSender,
     ) -> anyhow_lite::Result<Sdk> {
+        let transport = transport::connect(&client, &dir).await?;
         let sas: Flow = Default::default();
         // Attachments on their way up say how far they are (`Item::upload`).
         client.send_queue().enable_upload_progress(true);
@@ -677,41 +687,47 @@ impl Sdk {
                 .await
                 .map_err(|e| e.to_string())?,
         );
-        sync.start().await;
-        // A sync that fails (the network gone, the laptop asleep) stops for good unless started
-        // again: so it is, every few seconds until it runs. Each change of state is logged.
-        crate::spawn({
-            let (sync, who) = (
-                sync.clone(),
-                client.user_id().map(|u| u.to_string()).unwrap_or_default(),
-            );
-            async move {
-                use matrix_sdk_ui::sync_service::State;
-                let mut states = sync.state();
-                let mut state = states.get();
-                loop {
-                    crate::note(&format!("sync {who}: {state:?}"));
-                    // (Stopped by us, on logging out or switching the account off: Idle or
-                    // Terminated, left alone.)
-                    while matches!(state, State::Error(_)) {
-                        crate::sleep(Duration::from_secs(5)).await;
-                        sync.start().await;
-                        state = states.get();
-                        if matches!(state, State::Error(_)) {
-                            let _ = states.next().await;
+        // (With a transport in the homeserver's place there is nothing to sync with: what
+        // arrives, arrives through it.)
+        if transport.syncs() {
+            sync.start().await;
+            // A sync that fails (the network gone, the laptop asleep) stops for good unless started
+            // again: so it is, every few seconds until it runs. Each change of state is logged.
+            crate::spawn({
+                let (sync, who) = (
+                    sync.clone(),
+                    client.user_id().map(|u| u.to_string()).unwrap_or_default(),
+                );
+                async move {
+                    use matrix_sdk_ui::sync_service::State;
+                    let mut states = sync.state();
+                    let mut state = states.get();
+                    loop {
+                        crate::note(&format!("sync {who}: {state:?}"));
+                        // (Stopped by us, on logging out or switching the account off: Idle or
+                        // Terminated, left alone.)
+                        while matches!(state, State::Error(_)) {
+                            crate::sleep(Duration::from_secs(5)).await;
+                            sync.start().await;
                             state = states.get();
+                            if matches!(state, State::Error(_)) {
+                                let _ = states.next().await;
+                                state = states.get();
+                            }
                         }
+                        let Some(next) = states.next().await else {
+                            return;
+                        };
+                        state = next;
                     }
-                    let Some(next) = states.next().await else {
-                        return;
-                    };
-                    state = next;
                 }
-            }
-        });
+            });
+        }
         Ok(Sdk {
             client,
             sync,
+            transport,
+            voucher: None,
             timelines: HashMap::new(),
             live: None,
             dir,

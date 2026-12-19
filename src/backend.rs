@@ -91,6 +91,7 @@ fn announce(accounts: &[Sdk], ui: &UiSender) {
                 user,
                 hs: s.client.homeserver().to_string(),
                 oidc: matches!(s.client.session(), Some(matrix_sdk::AuthSession::OAuth(_))),
+                transport: s.transport.config.clone(),
             })
         })
         .collect();
@@ -517,19 +518,40 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                             });
                         }
                     }
-                    Cmd::Login { hs, user, pass } => {
+                    Cmd::Login {
+                        hs,
+                        user,
+                        pass,
+                        transport,
+                    } => {
                         let dir = free_slot(&accounts);
                         let r = cancellable(async {
-                            let client = build_client(&hs, &dir, false).await?;
-                            client
-                                .matrix_auth()
-                                .login_username(&user, &pass)
-                                .initial_device_display_name("maser")
-                                .await
-                                .map_err(|e| e.to_string())?;
-                            if let Some(matrix_sdk::AuthSession::Matrix(s)) = client.session() {
+                            let client = if transport.pigeonhole.is_some() {
+                                // No homeserver to log in to: a session of our own making, which
+                                // the mixnet's group then learns the keys of.
+                                let client = build_client(transport::NOWHERE, &dir, true).await?;
+                                let s = transport::session(&user)?;
+                                client
+                                    .restore_session(s.clone())
+                                    .await
+                                    .map_err(|e| e.to_string())?;
                                 save_session(&dir.join("session.json"), &client, Saved::Matrix(s));
-                            }
+                                client
+                            } else {
+                                let client = build_client(&hs, &dir, false).await?;
+                                client
+                                    .matrix_auth()
+                                    .login_username(&user, &pass)
+                                    .initial_device_display_name("maser")
+                                    .await
+                                    .map_err(|e| e.to_string())?;
+                                if let Some(matrix_sdk::AuthSession::Matrix(s)) = client.session() {
+                                    let file = dir.join("session.json");
+                                    save_session(&file, &client, Saved::Matrix(s));
+                                }
+                                client
+                            };
+                            transport.save(&dir);
                             Sdk::start(client, dir.clone(), avatar_tx.clone(), ui.clone()).await
                         })
                         .await;
@@ -556,7 +578,7 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                             });
                         });
                     }
-                    Cmd::Oidc { hs } => {
+                    Cmd::Oidc { hs, transport } => {
                         let dir = free_slot(&accounts);
                         let r = cancellable(async {
                             let client = build_client(&hs, &dir, false).await?;
@@ -573,6 +595,7 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                                     user: s.user,
                                 },
                             );
+                            transport.save(&dir);
                             Sdk::start(client, dir.clone(), avatar_tx.clone(), ui.clone()).await
                         })
                         .await;
@@ -2118,9 +2141,20 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                     }
                     Cmd::Recover(key) => {
                         if let Some(s) = accounts.get(cur) {
-                            let (enc, ui) = (s.client.encryption(), ui.clone());
+                            let (client, ui) = (s.client.clone(), ui.clone());
                             crate::spawn(async move {
-                                let v = match enc.recovery().recover(&key).await {
+                                // (With no homeserver there is no key backup to take up: the
+                                // secrets, and our rooms.)
+                                let r = match client.photon().is_portable() {
+                                    true => transport::recover(&client, &key).await,
+                                    false => client
+                                        .encryption()
+                                        .recovery()
+                                        .recover(&key)
+                                        .await
+                                        .map_err(|e| e.to_string()),
+                                };
+                                let v = match r {
                                     Ok(()) => Verify::Done,
                                     Err(e) => Verify::Failed(tf!("Recovery failed: {e}", e)),
                                 };
@@ -2253,9 +2287,53 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                             }
                         }
                     }
+                    Cmd::SetUp(u) => {
+                        if let Some(s) = accounts.iter().find(|s| is(s, &u)) {
+                            let (client, ui) = (s.client.clone(), ui.clone());
+                            crate::spawn(async move {
+                                let r = match client.photon().is_portable() {
+                                    true => transport::set_up(&client).await,
+                                    false => {
+                                        async {
+                                            let enc = client.encryption();
+                                            enc.bootstrap_cross_signing_if_needed(None)
+                                                .await
+                                                .map_err(|e| e.to_string())?;
+                                            enc.recovery().enable().await.map_err(|e| e.to_string())
+                                        }
+                                        .await
+                                    }
+                                };
+                                ui.send(move |m| {
+                                    m.hadron.keys.insert(u, r);
+                                });
+                            });
+                        }
+                    }
+                    Cmd::Admit(u, code) => {
+                        if let Some(s) = accounts.iter().find(|s| is(s, &u)) {
+                            let (live, ui) = (s.transport.clone(), ui.clone());
+                            crate::spawn(async move {
+                                let said = match live.admit(&code).await {
+                                    Ok(()) => tr("Admitted: it has a place once the mixnet has \
+                                                  carried it there.")
+                                    .to_owned(),
+                                    Err(e) => e,
+                                };
+                                ui.send(move |m| m.hadron.admitted = said);
+                            });
+                        }
+                    }
+                    Cmd::SetIroh(u, iroh) => {
+                        if let Some(s) = accounts.iter_mut().find(|s| is(s, &u)) {
+                            s.transport.config.iroh = iroh;
+                            s.transport.config.save(&s.dir);
+                        }
+                    }
                     Cmd::Logout(u) => {
                         if let Some(i) = accounts.iter().position(|s| is(s, &u)) {
                             let s = accounts.remove(i);
+                            s.client.photon().disconnect_portable();
                             let _ = s.client.logout().await;
                             let _ = s.sync.stop().await;
                             cur = 0;
@@ -2295,6 +2373,22 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                 }
             }
             Wake::Tick => {
+                // An account waiting for a place in its mixnet group: the code to hand over,
+                // when there is one, and when it is in.
+                for s in accounts.iter_mut().filter(|s| !s.transport.syncs()) {
+                    let now = s.transport.voucher().await.ok();
+                    if s.voucher.as_ref() != Some(&now)
+                        && let Some(user) = s.client.user_id().map(|u| u.to_owned())
+                    {
+                        s.voucher = Some(now.clone());
+                        ui.send(move |m| {
+                            match now {
+                                Some(code) => m.hadron.vouchers.insert(user, code),
+                                None => m.hadron.vouchers.remove(&user),
+                            };
+                        });
+                    }
+                }
                 if !accounts.is_empty() {
                     // One list from every account that is on; a room several of them are in appears
                     // once.
