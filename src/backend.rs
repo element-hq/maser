@@ -1178,7 +1178,10 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                                     };
                                     let mut found = vec![];
                                     for r in rooms {
-                                        let Ok((cache, _drop)) = r.event_cache().await else {
+                                        let Some(ec) = client.event_cache() else {
+                                            continue;
+                                        };
+                                        let Ok((cache, _drop)) = ec.room(r.room_id()).await else {
                                             continue;
                                         };
                                         for e in cache.events().await.unwrap_or_default() {
