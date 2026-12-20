@@ -179,6 +179,13 @@ impl Live {
     }
 }
 
+/// The key agreement this build's MLS groups use (the `pq` feature: the two do not interoperate).
+pub(crate) const KEY_AGREEMENT: &str = if cfg!(feature = "pq") {
+    "X-Wing"
+} else {
+    "X25519"
+};
+
 /// Start an account's hadron traffic over what it was logged in on. Before anything else is
 /// asked of the client: a transport in the homeserver's place takes its first key upload.
 pub(crate) async fn connect(client: &Client, dir: &std::path::Path) -> anyhow_lite::Result<Live> {

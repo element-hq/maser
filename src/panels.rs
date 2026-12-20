@@ -62,6 +62,7 @@ impl Maser {
                     "document" => include_bytes!("../assets/icons/document.png"),
                     "download" => include_bytes!("../assets/icons/download.png"),
                     "verified" => include_bytes!("../assets/icons/verified.png"),
+                    "invisible" => include_bytes!("../assets/icons/invisible.png"),
                     "error" => include_bytes!("../assets/icons/error-solid.png"),
                     "bold" => include_bytes!("../assets/icons/bold.png"),
                     "italic" => include_bytes!("../assets/icons/italic.png"),
@@ -86,6 +87,55 @@ impl Maser {
                 ctx.load_texture(name, img, MIPPED)
             })
             .id()
+    }
+
+    /// The mark of an invisible chat (a hadron room), as Element Tachyon has it beside the room's
+    /// name: an eye struck through.
+    pub(crate) fn invisible_mark(&mut self, ui: &mut egui::Ui, size: f32) {
+        let tex = self.icon(ui.ctx(), "invisible");
+        let (rect, resp) = ui.allocate_exact_size(Vec2::splat(size), Sense::hover());
+        egui::Image::from_texture((tex, Vec2::splat(SPACE_12X)))
+            .tint(c(TEXT_SECONDARY))
+            .paint_at(ui, rect);
+        resp.on_hover_text(tr("Invisible chat"));
+    }
+
+    /// How a room is encrypted, for its info: a title and what it means.
+    fn encryption(&self, r: &RoomSummary) -> (String, &'static str) {
+        // A mixnet account whose transport carries rooms itself has no MLS in them.
+        let group = self.accounts.iter().any(|a| {
+            r.who.contains(&a.user) && a.transport.pigeonhole.as_ref().is_some_and(|p| p.rooms)
+        });
+        match (r.hadron, group) {
+            (true, true) => (
+                tr("Encrypted (Pigeonhole)").into(),
+                tr(
+                    "An invisible chat: a Katzenpost Pigeonhole group of its own, which the \
+                     mixnet encrypts between its members' devices (no MLS). No server sees it.",
+                ),
+            ),
+            (true, false) => (
+                tf!(
+                    "Encrypted (Hadron, {suite})",
+                    suite = transport::KEY_AGREEMENT
+                ),
+                match cfg!(feature = "pq") {
+                    true => tr(
+                        "An invisible chat: messages are end-to-end encrypted with MLS between \
+                         the members' devices, using X-Wing key agreement. No server sees it.",
+                    ),
+                    false => tr(
+                        "An invisible chat: messages are end-to-end encrypted with MLS between \
+                         the members' devices, using X25519 key agreement. No server sees it.",
+                    ),
+                },
+            ),
+            (false, _) if r.encrypted => (
+                tr("Encrypted").into(),
+                tr("Messages in this room are end-to-end encrypted."),
+            ),
+            _ => (tr("Not encrypted").into(), ""),
+        }
     }
 
     /// A Compound icon in a 32 px round button.
@@ -799,6 +849,34 @@ impl Maser {
                                                 .size(FONT_SIZE_BODY_SM)
                                                 .color(c(TEXT_SECONDARY)),
                                         );
+                                    }
+                                    // How it is encrypted, as Tachyon's badge and security row.
+                                    let (title, what) = self.encryption(&r);
+                                    ui.add_space(SPACE_2X);
+                                    ui.horizontal(|ui| {
+                                        // (centred by hand: a row takes the width it is given)
+                                        let text = ui.painter().layout_no_wrap(
+                                            title.clone(),
+                                            FontId::proportional(FONT_SIZE_BODY_SM),
+                                            c(if r.hadron || r.encrypted {
+                                                ACCENT
+                                            } else {
+                                                TEXT_SECONDARY
+                                            }),
+                                        );
+                                        let mark = if r.hadron { 16.0 + SPACE_1X } else { 0.0 };
+                                        ui.add_space(
+                                            ((ui.available_width() - text.size().x - mark) / 2.0)
+                                                .max(0.0),
+                                        );
+                                        ui.spacing_mut().item_spacing.x = SPACE_1X;
+                                        if r.hadron {
+                                            self.invisible_mark(ui, 16.0);
+                                        }
+                                        ui.label(text);
+                                    });
+                                    if !what.is_empty() {
+                                        help(ui, what);
                                     }
                                 });
                                 if let Some((plain, html)) =
@@ -1544,9 +1622,21 @@ impl Maser {
                                         ui.spacing().item_spacing.y + line(ui, FONT_SIZE_BODY_SM);
                                 }
                                 ui.add_space((ui.available_height() - text).max(0.0) / 2.0);
-                                ui.add(
-                                    Label::new(bold(&r.name).size(FONT_SIZE_BODY_LG)).truncate(),
-                                );
+                                // (a row no taller than the name, which the sum above counts)
+                                ui.spacing_mut().interact_size.y = 0.0;
+                                ui.horizontal(|ui| {
+                                    let mark = if r.hadron { 16.0 + SPACE_2X } else { 0.0 };
+                                    ui.scope(|ui| {
+                                        ui.set_max_width(ui.available_width() - mark);
+                                        ui.add(
+                                            Label::new(bold(&r.name).size(FONT_SIZE_BODY_LG))
+                                                .truncate(),
+                                        );
+                                    });
+                                    if r.hadron {
+                                        self.invisible_mark(ui, 16.0);
+                                    }
+                                });
                                 if let Some((plain, html)) = topic {
                                     let text = match html {
                                         Some(h) => {

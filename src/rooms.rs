@@ -278,7 +278,7 @@ impl Maser {
                 avatar: f.avatar.clone(),
                 public: f.public,
                 invite: p.users(),
-                hadron: f.hadron && !f.public,
+                hadron: f.hadron,
             },
             Some(Dialog::Invite(room, p)) if !p.users().is_empty() => {
                 RoomCmd::Invite(room.clone(), p.users())
@@ -339,27 +339,57 @@ impl Maser {
                     Dialog::Create(f, p) => {
                         self.room_form(ui, f, None);
                         ui.add_space(SPACE_2X);
-                        radio(
-                            ui,
-                            &mut f.public,
-                            false,
-                            tr("Private: by invitation only, encrypted"),
-                        );
-                        radio(
-                            ui,
-                            &mut f.public,
-                            true,
-                            tr("Public: anyone can find and join it"),
-                        );
-                        if !f.public {
-                            toggle(
+                        // The room's type, as Element Tachyon asks it. With no homeserver (every
+                        // account on a mixnet) there is only the one.
+                        field_label(ui, tr("Room type"));
+                        if self
+                            .accounts
+                            .iter()
+                            .all(|a| a.transport.pigeonhole.is_some())
+                        {
+                            f.hadron = true;
+                        } else {
+                            radio(
                                 ui,
                                 &mut f.hadron,
-                                tr("Hadron"),
+                                false,
+                                tr("Standard: a room on your homeserver"),
+                            );
+                        }
+                        ui.horizontal(|ui| {
+                            radio(ui, &mut f.hadron, true, tr("Invisible chat (Hadron)"));
+                            self.invisible_mark(ui, 16.0);
+                        });
+                        if f.hadron {
+                            help(
+                                ui,
                                 tr(
-                                    "Encrypted with MLS and held by its members' devices, not by \
-                                     the server. Needs recovery set up (Settings, Transport).",
+                                    "Kept only on its members' devices. No server sees the room, \
+                                     or who is in it. Needs recovery set up (Settings, Transport).",
                                 ),
+                            );
+                            ui.label(marked(
+                                tr(
+                                    "Experimental. An invisible chat exists only on its members' \
+                                     devices: nothing is kept on a server, so it cannot be \
+                                     restored if every member signs out or loses their device.",
+                                ),
+                                FONT_SIZE_BODY_SM,
+                                TEXT_CRITICAL_PRIMARY,
+                            ));
+                        } else {
+                            ui.add_space(SPACE_2X);
+                            radio(
+                                ui,
+                                &mut f.public,
+                                false,
+                                tr("Private: by invitation only, encrypted"),
+                            );
+                            radio(
+                                ui,
+                                &mut f.public,
+                                true,
+                                tr("Public: anyone can find and join it"),
                             );
                         }
                         ui.add_space(SPACE_2X);

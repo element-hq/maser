@@ -1286,7 +1286,21 @@ impl Maser {
                                 self.avatar(ui, r.avatar.as_ref(), r.id.as_str(), &r.name, 40.0);
                                 ui.vertical(|ui| {
                                     ui.set_max_width(ui.available_width());
-                                    ui.add(Label::new(bold(&r.name)).truncate().selectable(false));
+                                    let name =
+                                        Label::new(bold(&r.name)).truncate().selectable(false);
+                                    if r.hadron {
+                                        // (a row no taller than the name, as without the mark)
+                                        ui.spacing_mut().interact_size.y = 0.0;
+                                        ui.horizontal(|ui| {
+                                            ui.scope(|ui| {
+                                                ui.set_max_width(ui.available_width() - 22.0);
+                                                ui.add(name);
+                                            });
+                                            self.invisible_mark(ui, 14.0);
+                                        });
+                                    } else {
+                                        ui.add(name);
+                                    }
                                     // Formatted as the timeline has it (its first line's worth),
                                     // links and all.
                                     // ponytail: parsed afresh each frame for each row on screen;

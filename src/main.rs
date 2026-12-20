@@ -159,6 +159,8 @@ struct RoomSummary {
     /// When the previewed event was sent (0: none).
     at: u64,
     encrypted: bool,
+    /// An invisible chat (a hadron room): held by its members' devices, which no server sees.
+    hadron: bool,
     section: Section,
     /// Missed notifications (the green count; merely unread shows a grey dot).
     notifs: u64,

@@ -1142,6 +1142,7 @@ impl Sdk {
                     rich,
                     at: ts,
                     encrypted: r.encryption_state().is_encrypted(),
+                    hadron: r.is_photon(),
                     section: if invite {
                         Section::Invite
                     } else if r.is_favourite() {
