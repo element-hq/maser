@@ -141,6 +141,11 @@ a marker and a LIVE/ENDED badge; clicking opens a pannable map lightbox that re-
 frame, so a live share keeps moving. A stop `beacon_info` only applies if its fields match the
 start's (the SDK matches by sender and content). Hook step `map` opens the lightbox on the newest
 location item. walkers costs about 285 KB; the beacon event types are in the ruma allowlist.
+Calling (`src/rtc.rs`): only what the rest of the app needs of a call (its state for the strip,
+the handle to mute it or hang up, the tiles' frames). What makes a call is not in this crate: a
+build that has calls is a binary of its own, built on this one as a library, which hands its
+implementation to `rtc::install` before `maser::run`. With none installed there is no call
+button, an incoming call does not ring, and Settings says so.
 Key backup: the client is built with `BackupDownloadStrategy::AfterDecryptionFailure` (the SDK
 default is `Manual`, under which recovery restores the backup key but no event ever asks the
 backup for anything). Each undecryptable event then triggers one key download; the event cache's

@@ -314,7 +314,7 @@ impl Player {
             }
         };
         #[cfg(not(target_arch = "wasm32"))]
-        let _speaker = crate::rtc::devices::speaker(&dev, cfg, source)?;
+        let _speaker = crate::devices::speaker(&dev, cfg, source)?;
         #[cfg(target_arch = "wasm32")]
         let _speaker = web::speaker(source)?;
         Ok(Self { play, _speaker })
@@ -474,7 +474,7 @@ impl Maser {
         let sink = heard.clone();
         let heard_more = move |pcm: Vec<i16>| sink.lock().unwrap().extend(pcm);
         #[cfg(not(target_arch = "wasm32"))]
-        let mic = crate::rtc::devices::microphone(self.layout.mic.as_deref(), heard_more);
+        let mic = crate::devices::microphone(self.layout.mic.as_deref(), heard_more);
         #[cfg(target_arch = "wasm32")]
         let mic = web::microphone(self.layout.mic.as_deref(), heard_more);
         let (live, error) = match mic {

@@ -54,7 +54,7 @@ fn table(json: &str) -> Table {
 }
 
 /// `en` in the language in use (itself, where there is no translation).
-pub(crate) fn tr(en: &str) -> &str {
+pub fn tr(en: &str) -> &str {
     static TABLES: OnceLock<[Table; 2]> = OnceLock::new();
     let column = match lang() {
         Lang::En => return en,
@@ -71,7 +71,7 @@ pub(crate) fn tr(en: &str) -> &str {
 }
 
 /// `text` with each `{name}` that is one of `args` replaced by its value.
-pub(crate) fn fill(text: &str, args: &[(&str, &dyn Display)]) -> String {
+pub fn fill(text: &str, args: &[(&str, &dyn Display)]) -> String {
     let (mut out, mut rest) = (String::new(), text);
     while let Some(open) = rest.find('{') {
         out.push_str(&rest[..open]);

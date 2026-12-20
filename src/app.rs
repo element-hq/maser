@@ -843,7 +843,9 @@ impl eframe::App for Maser {
             p.hide(); // until the timeline lays it out again, this frame
         }
         #[cfg(target_arch = "wasm32")]
-        rtc::hide_tiles(); // likewise a call's
+        if let Some(c) = rtc::calls() {
+            (c.hide_tiles)(); // likewise a call's
+        }
         // A test run's window sits off the right of the screen but for a strip, out of the way of
         // whoever is at the machine (wholly off, macOS would stop painting it and stall the
         // steps). How far down varies by process, so two of them do not cover each other.

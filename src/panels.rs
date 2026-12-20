@@ -172,6 +172,7 @@ impl Maser {
     }
 
     pub(crate) fn call(&mut self, id: OwnedRoomId) {
+        let Some(calls) = rtc::calls() else { return };
         self.ringback(&id);
         (self.call, self.call_room) = (
             Some(rtc::CallState {
@@ -188,7 +189,7 @@ impl Maser {
         let sfu = self.layout.sfu.trim();
         self.send(Cmd::Call(
             id,
-            if sfu.is_empty() { rtc::SFU } else { sfu }.to_owned(),
+            if sfu.is_empty() { calls.sfu } else { sfu }.to_owned(),
         ));
     }
 
@@ -461,7 +462,9 @@ impl Maser {
                                     .paint_at(ui, Rect::from_center_size(_at.center(), fit));
                                 // (In a browser the picture is a <video> laid over this.)
                                 #[cfg(target_arch = "wasm32")]
-                                rtc::place_tile(id, _at, ui.ctx().zoom_factor());
+                                if let Some(c) = rtc::calls() {
+                                    (c.place_tile)(id, _at, ui.ctx().zoom_factor());
+                                }
                                 ui.add(
                                     Label::new(
                                         RichText::new(if id == "you" {
@@ -1618,7 +1621,8 @@ impl Maser {
                                 self.toggle_threads();
                             }
                         }
-                        if room.is_some()
+                        if rtc::calls().is_some()
+                            && room.is_some()
                             && self.call.as_ref().is_none_or(|c| c.ended)
                             && self.icon_button(ui, "video-call").clicked()
                             && let Some(id) = self.selected.clone()

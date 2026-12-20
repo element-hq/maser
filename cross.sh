@@ -8,6 +8,8 @@
 # does FFmpeg (Linux's video player; Windows has Media Foundation).
 set -e
 cd "$(dirname "$0")"
+# MASER_CALLS: the directory of a crate that builds maser with calls, to build in maser's place.
+C=${MASER_CALLS:+--manifest-path $MASER_CALLS/Cargo.toml}
 SR=target-cross/sysroot-$1; mkdir -p "$SR"
 deb() { # deb pool-dir package [head]: newest (or with `head`, oldest) amd64 .deb, unpacked into $SR
   [ -e "$SR/.$2" ] && return
@@ -32,7 +34,7 @@ ffmpeg() { # ffmpeg name [configure args]: a static FFmpeg (LGPL) in target-cros
 case $1 in
 mac)
   ffmpeg mac
-  shift; exec cargo build --release --target-dir target-cross --features ffmpeg "$@" ;;
+  shift; exec cargo build --release --target-dir target-cross --features ffmpeg $C "$@" ;;
 linux)
   # The oldest ALSA, so its glibc needs are within the 2.31 we target (the newest wants 2.34).
   deb a/alsa-lib libasound2-dev head; deb a/alsa-lib libasound2 head; deb libv/libvpx libvpx-dev
@@ -51,5 +53,5 @@ esac
 shift
 # The packaged libvpx (both are 1.17.0, as is the macOS archive .cargo/config.toml names).
 export VPX_VERSION=$(sed -n 's/^Version: //p' "$VPX_LIB_DIR/pkgconfig/vpx.pc") VPX_STATIC=1
-cargo zigbuild --release --target "$T" --target-dir target-cross --features matrix-sdk-sqlite/bundled "$@"
+cargo zigbuild --release --target "$T" --target-dir target-cross --features bundled-sqlite $C "$@"
 printf '%-8s binary %6d KB\n' "$T" $(( $(stat -f%z "$BIN") / 1024 ))

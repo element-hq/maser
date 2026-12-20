@@ -627,7 +627,7 @@ mod imp {
         let dev = cpal::default_host().default_output_device()?;
         let cfg = dev.default_output_config().ok()?;
         let (rate, ch) = (cfg.sample_rate().0, cfg.channels() as usize);
-        let stream = crate::rtc::devices::speaker(&dev, cfg, move |out: &mut [f32]| {
+        let stream = crate::devices::speaker(&dev, cfg, move |out: &mut [f32]| {
             let mut s = shared.lock().unwrap();
             let (live, vol) = (s.since.is_some(), if s.muted { 0.0 } else { 1.0 });
             for o in out {
