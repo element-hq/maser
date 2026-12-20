@@ -1381,6 +1381,11 @@ pub(crate) fn run(client: Client, ui: UiSender, cmd: RoomCmd) {
                 .await
             }
         };
+        // (Also to the log: an invitation is accepted from the room list, with no dialog to
+        // show why it could not be.)
+        if let Err(e) = &done {
+            crate::note(&format!("rooms: {e}"));
+        }
         ui.send(move |m| {
             m.dialog_busy = false;
             match done {

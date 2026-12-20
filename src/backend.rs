@@ -1656,11 +1656,17 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                         {
                             // Off the loop: a slow page must not hold up diffs and sends (no local
                             // echoes).
-                            let ui = ui.clone();
+                            let (ui, portable) = (ui.clone(), s.client.photon().is_portable());
                             crate::spawn(async move {
                                 // An error is not "reached the start": leave at_start false so a
                                 // scroll retries.
                                 let res = tl.paginate_backwards(40).await;
+                                // (Unless there is no server to have more: an invitation's
+                                // timeline asks one, and with none would ask at every frame.)
+                                let res = match res {
+                                    Err(_) if portable => Ok(true),
+                                    res => res,
+                                };
                                 if let Err(e) = &res {
                                     eprintln!("maser: paginate: {e}");
                                 }
