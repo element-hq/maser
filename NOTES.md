@@ -321,6 +321,40 @@ Color Emoji also claims space, digits, # and *; bare `❤` without the selector
 stays monochrome; only png/jpeg media decode (no gif/webp); the topic collapses to one truncated line; no macOS app-menu
 Log out.
 
+## Branch `hadron`
+
+Forked from `egui` on 2026-12-19, onto the hadron SDK stack (README: "Hadron rooms and their
+transports", "Building"). What the port took, and what the transports ask of an application:
+
+* The SDK moved from 0.19 to 0.21 and from the ruma fork to crates.io's 0.18: the event cache is
+  `client.event_cache()` (an `Option`) and a room's is `.room(id)` on it; download progress is
+  the SDK's own (`get_media_content(..).subscribe_to_recv_progress()`), so maser's `RECV_PROGRESS`
+  patch is gone. Of maser's other SDK patches the four that still apply were carried over;
+  laser's size trimming was not (so `verification`, `backups` and `html` are not features here,
+  and the binary is bigger: not measured).
+* `matrix-sdk-sqlite` needs `experimental-photon` named here: `matrix-sdk` turns it on only in a
+  store it depends on itself, and we open ours. Without it making a room fails with "This event
+  cache store doesn't support photon rooms".
+* `transport::connect` runs first in `Sdk::start`: a transport in the homeserver's place has to
+  be there before the first key upload. It registers hadron's handlers (`client.photon()`), opens
+  the route off the launch path, and calls `resync` every minute (which publishes KeyPackages,
+  saves the rooms for our other devices and tells members how far we have got).
+* A hadron room is an ordinary `Room` (invite, join, send and leave go through the usual calls;
+  `join_room_by_id_or_alias` knows one), made by `photon().create_room`. Each user also has a
+  device group, a room of its own devices: `Photon::is_device_group` (made public in our SDK
+  branch) keeps it out of the room list.
+* With a homeserver, `Recovery::enable` and `recover` do hadron's part too (the succession key).
+  Without one there is no key backup to make, so `transport::set_up` and `recover` do the steps
+  themselves: cross-signing, a secret store, `store_succession_key`, KeyPackages; and
+  `open_secret_store`, `import_secrets`, `recover_with`.
+* On a mixnet the client has a homeserver URL nothing listens at (`transport::NOWHERE`), retries
+  off, and a session of our own making; `SyncService` is built and never started. The room list
+  is `client.joined_rooms()` on a tick, which needs no sync.
+* Tested 2026-12-20, two instances each: Matrix to-device (the :8028 Synapse, which knows
+  nothing of hadron) and the same with `MASER_IROH=lan`; Pigeonhole on the local docker mixnet
+  (`../portable-matrix/katzenpost/local.sh`, daemon at 127.0.0.1:33000,
+  which wants a few minutes after starting before it has a PKI document).
+
 ## Known gaps
 
 * Enter-to-send relies on the vendored blenderui patch that forwards the kit's
