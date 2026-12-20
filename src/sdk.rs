@@ -293,6 +293,9 @@ pub(crate) struct Sdk {
     /// The display names of those the room list's previews are by, per room (None: they have
     /// none); `name_senders` fills it.
     senders: HashMap<(OwnedRoomId, OwnedUserId), Option<String>>,
+    /// Our hadron rooms, and whether each is our device group (the room our own devices keep
+    /// each other in step through: not one to list); `name_senders` fills it.
+    hadron: HashMap<OwnedRoomId, bool>,
 }
 
 /// A change of room state in words, with what it was changed to (`name`: a user id as people call
@@ -748,6 +751,7 @@ impl Sdk {
             thread_list: None,
             reacted: Default::default(),
             senders: HashMap::new(),
+            hadron: HashMap::new(),
         })
     }
 
@@ -994,6 +998,10 @@ impl Sdk {
     // ponytail: kept for the session; a name changed since shows after a restart.
     pub(crate) async fn name_senders(&mut self) {
         for r in self.client.joined_rooms() {
+            if r.is_photon() && !self.hadron.contains_key(r.room_id()) {
+                let ours = self.client.photon().is_device_group(r.room_id()).await;
+                self.hadron.insert(r.room_id().to_owned(), ours);
+            }
             // (Someone the store does not have yet, the last condition, is asked after again.)
             if let LatestEventValue::Remote(ev) = matrix_sdk::BaseRoom::latest_event(&r)
                 && let Some(u) = ev.raw().get_field::<OwnedUserId>("sender").ok().flatten()
@@ -1030,6 +1038,7 @@ impl Sdk {
         let custom = ROOM_SECTIONS.lock().unwrap().clone();
         let rooms: Vec<RoomSummary> = all
             .filter(|(r, _)| !r.is_space() && !replaced(r))
+            .filter(|(r, _)| self.hadron.get(r.room_id()) != Some(&true))
             .map(|(r, invite)| {
                 // the sync one, not Room::latest_event().await
                 let latest = matrix_sdk::BaseRoom::latest_event(&r);
@@ -1856,6 +1865,11 @@ fn clip_keeps_words_whole() {
 }
 
 pub(crate) async fn list_threads(room: &Room) -> Vec<ThreadRow> {
+    // ponytail: a hadron room's threads are not listed (the list is the server's to give, and
+    // no server holds the room); walk its event cache for thread roots if they are missed.
+    if room.is_photon() {
+        return vec![];
+    }
     let service = ThreadListService::new(room.clone());
     // ponytail: the first page only (the room list shows the lately active, which are on it); the
     // threads panel pages on, with a service of its own.

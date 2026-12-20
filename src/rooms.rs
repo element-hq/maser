@@ -973,11 +973,32 @@ pub(crate) fn run(client: Client, ui: UiSender, cmd: RoomCmd) {
         let err = |e: matrix_sdk::Error| e.to_string();
         let done: Result<Option<OwnedRoomId>, String> = match cmd {
             RoomCmd::Users(q) => {
-                let Ok(r) = client.search_users(&q, 10).await else {
+                // With no server there is no directory: those whose keys the transport has
+                // brought us (on a mixnet, the group's members as their posts arrive).
+                let known = async {
+                    let users = client.encryption().tracked_users().await.ok()?;
+                    let q = q.to_lowercase();
+                    Some(
+                        users
+                            .into_iter()
+                            .filter(|u| u.as_str().to_lowercase().contains(&q))
+                            .map(|u| {
+                                ruma::api::client::user_directory::search_users::v3::User::new(u)
+                            })
+                            .collect::<Vec<_>>(),
+                    )
+                };
+                let results = match client.photon().is_portable() {
+                    true => known.await,
+                    false => {
+                        drop(known);
+                        client.search_users(&q, 10).await.ok().map(|r| r.results)
+                    }
+                };
+                let Some(results) = results else {
                     return;
                 };
-                let found: Vec<Member> = r
-                    .results
+                let found: Vec<Member> = results
                     .into_iter()
                     .filter(|u| Some(&*u.user_id) != client.user_id())
                     .map(|u| Member {
