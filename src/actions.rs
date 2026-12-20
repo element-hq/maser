@@ -704,6 +704,9 @@ impl Maser {
                     tr("Otherwise the space panel shows only those with something unread."),
                 );
             }
+            Setting::Sfu if !crate::rtc::AVAILABLE => {
+                help(ui, tr("This build has no calls."));
+            }
             Setting::Sfu => {
                 field_label(ui, "SFU");
                 ui.add(

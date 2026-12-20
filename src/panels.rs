@@ -222,6 +222,9 @@ impl Maser {
     }
 
     pub(crate) fn call(&mut self, id: OwnedRoomId) {
+        if !rtc::AVAILABLE {
+            return;
+        }
         self.ringback(&id);
         (self.call, self.call_room) = (
             Some(rtc::CallState {
@@ -1708,7 +1711,8 @@ impl Maser {
                                 self.toggle_threads();
                             }
                         }
-                        if room.is_some()
+                        if rtc::AVAILABLE
+                            && room.is_some()
                             && self.call.as_ref().is_none_or(|c| c.ended)
                             && self.icon_button(ui, "video-call").clicked()
                             && let Some(id) = self.selected.clone()

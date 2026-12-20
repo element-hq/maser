@@ -601,6 +601,9 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                         .await;
                         add(r, &dir, &mut accounts, &ui).await;
                     }
+                    #[cfg(not(feature = "calls"))]
+                    Cmd::Call(..) => {}
+                    #[cfg(feature = "calls")]
                     Cmd::Call(id, sfu) => {
                         if let Some(s) = accounts.get_mut(cur) {
                             let encrypted = match s.client.get_room(&id) {

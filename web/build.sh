@@ -8,7 +8,7 @@ set -e
 cd "$(dirname "$0")/.."
 PROFILE=${1:-release}
 OUT=web/dist
-cargo build --target wasm32-unknown-unknown --profile "$PROFILE"
+cargo build --target wasm32-unknown-unknown --profile "$PROFILE" --features calls
 rm -rf "$OUT" && mkdir -p "$OUT"
 wasm-bindgen "target/wasm32-unknown-unknown/$PROFILE/maser.wasm" --out-dir "$OUT" --target web --no-typescript
 cp web/index.html web/callback.html web/_redirects assets/icon.png "$OUT"

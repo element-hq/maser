@@ -23,6 +23,8 @@ mod blur;
 mod composer;
 mod controls;
 mod cpd;
+#[cfg(not(target_arch = "wasm32"))]
+mod devices;
 mod emoji;
 mod files;
 mod forward;
@@ -35,6 +37,7 @@ mod modals;
 mod panels;
 mod roomlist;
 mod rooms;
+#[cfg_attr(not(feature = "calls"), path = "rtc_off.rs")]
 mod rtc;
 mod rte;
 mod sdk;
@@ -875,6 +878,7 @@ enum Cmd {
     Bootstrap(String),
     /// Join the room's call (needs an encrypted room), publishing on that SFU (settings;
     /// `MASER_SFU` overrides).
+    #[cfg_attr(not(feature = "calls"), allow(dead_code))]
     Call(OwnedRoomId, String),
     Hangup,
     /// The microphone and camera to capture from (this call and the next).

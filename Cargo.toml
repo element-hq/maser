@@ -55,14 +55,14 @@ widestring = "1"
 ogg = "0.9"
 
 
-# MatrixRTC calling. Signalling: matrix-rust-rtc (../matrix-rust-rtc, local commits: no LiveKit
+# MatrixRTC calling, behind the `calls` feature (off unless asked for). Signalling: matrix-rust-rtc (../matrix-rust-rtc, local commits: no LiveKit
 # token override, JoinTransport::Custom, its matrix-sdk bridge on wasm); it pins matrix-sdk by
 # wire format here, the rest by target.
-matrix-rtc-core = { path = "../matrix-rust-rtc-hadron/crates/matrix-rtc-core" }
-matrix-rtc-call = { path = "../matrix-rust-rtc-hadron/crates/matrix-rtc-call" }
-matrix-rtc-matrix-sdk = { path = "../matrix-rust-rtc-hadron/crates/matrix-rtc-matrix-sdk" }
-matrix-rtc-transport = { path = "../matrix-rust-rtc-hadron/crates/matrix-rtc-transport" }
-matrix-rtc-call-sdk = { path = "../matrix-rust-rtc-hadron/crates/matrix-rtc-call-sdk", default-features = false }
+matrix-rtc-core = { path = "../matrix-rust-rtc-hadron/crates/matrix-rtc-core", optional = true }
+matrix-rtc-call = { path = "../matrix-rust-rtc-hadron/crates/matrix-rtc-call", optional = true }
+matrix-rtc-matrix-sdk = { path = "../matrix-rust-rtc-hadron/crates/matrix-rtc-matrix-sdk", optional = true }
+matrix-rtc-transport = { path = "../matrix-rust-rtc-hadron/crates/matrix-rtc-transport", optional = true }
+matrix-rtc-call-sdk = { path = "../matrix-rust-rtc-hadron/crates/matrix-rtc-call-sdk", default-features = false, optional = true }
 
 # Everything but the web build: the SQLite stores, TLS, calls, audio, camera, files.
 # What language a message is in, for translating it.
@@ -91,9 +91,9 @@ matrix-sdk-portable-pigeonhole = { path = "../matrix-rust-sdk-hadron/crates/matr
 # Microphone capture and playback.
 cpal = "0.15"
 # VP8 via the system libvpx (`brew install libvpx`); `generate` runs bindgen (no pregenerated bindings for 1.17).
-env-libvpx-sys = { version = "5", features = ["generate"] }
+env-libvpx-sys = { version = "5", features = ["generate"], optional = true }
 # Camera capture (the backend is picked per platform below).
-nokhwa = { version = "0.10", default-features = false }
+nokhwa = { version = "0.10", default-features = false, optional = true }
 # Native file picker for attachments (Linux adds the portal backend below).
 rfd = { version = "0.18", default-features = false }
 # Copied files, for pasting them as attachments (egui's own clipboard is this, but only hands over text and images).
@@ -121,6 +121,11 @@ web-sys = { version = "0.3", features = ["Window", "Document", "Element", "HtmlC
 default = ["iroh"]
 iroh = ["dep:matrix-sdk-portable-iroh"]
 pigeonhole = ["dep:matrix-sdk-portable-pigeonhole"]
+calls = [
+    "dep:matrix-rtc-core", "dep:matrix-rtc-call", "dep:matrix-rtc-matrix-sdk",
+    "dep:matrix-rtc-transport", "dep:matrix-rtc-call-sdk",
+    "dep:env-libvpx-sys", "dep:nokhwa",
+]
 # X-Wing (post-quantum) in hadron rooms' MLS, as Element X's Tachyon builds have: the two
 # ciphersuites do not interoperate, so every device in a room is built one way.
 pq = ["matrix-sdk/experimental-hadron-pq"]
@@ -130,7 +135,7 @@ bergamot = ["dep:flate2"]
 
 # Device location for sharing (CoreLocation; already in the graph via rfd's notification path).
 [target.'cfg(target_os = "macos")'.dependencies]
-nokhwa = { version = "0.10", default-features = false, features = ["input-avfoundation"] }
+nokhwa = { version = "0.10", default-features = false, features = ["input-avfoundation"], optional = true }
 objc2 = "0.5"
 # eframe's own winit, named for its macOS launch options (test runs do not take the foreground).
 winit = { version = "0.30", default-features = false }
@@ -139,7 +144,7 @@ objc2-core-location = { version = "0.2", default-features = false, features = ["
 
 [target.'cfg(target_os = "linux")'.dependencies]
 eframe = { version = "0.37", default-features = false, features = ["x11", "wayland"] }
-nokhwa = { version = "0.10", default-features = false, features = ["input-v4l"] }
+nokhwa = { version = "0.10", default-features = false, features = ["input-v4l"], optional = true }
 rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
 # Device location from GeoClue over D-Bus (zbus is already in the graph via accesskit).
 zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"] }

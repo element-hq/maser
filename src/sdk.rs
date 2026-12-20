@@ -677,7 +677,8 @@ impl Sdk {
                         seen: false,
                     };
                     ui.send(move |m| {
-                        if !m.rings.iter().any(|r| r.event == ring.event) {
+                        // (A build with no calls has nothing to answer one with.)
+                        if rtc::AVAILABLE && !m.rings.iter().any(|r| r.event == ring.event) {
                             m.rings.push(ring);
                         }
                     });

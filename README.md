@@ -29,6 +29,7 @@ and Windows builds cross-compile but have never been run.
 * **Rooms**: public directory, create rooms and chats, invites, room settings, member list and
   profiles, power levels, remove and ban.
 * **Calls**: MatrixRTC voice and video (Opus, VP8 simulcast, SFrame) over
+  build with `--features calls` (off by default; the scripts that make releases ask for it).
 * **Updates**: on macOS the app checks for signed releases and updates itself.
 
 ## Hadron rooms and their transports (branch `hadron`)
@@ -82,7 +83,7 @@ These forks are not published yet, so for now the project cannot be built from t
 alone.
 
 ```sh
-cargo run --release        # the bare binary
+cargo run --release        # the bare binary (add --features calls for calls)
 ./bundle.sh                # wraps it as target/release/maser.app
 ```
 
