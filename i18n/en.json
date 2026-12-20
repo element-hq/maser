@@ -491,7 +491,7 @@
   "Direct route between devices (iroh)": "Direct route between devices (iroh)",
   "Off": "Off",
   "Local network": "Local network",
-  "And through relays": "And through relays",
+  "With relays": "And through relays",
   "A user id looks like @name:domain": "A user id looks like @name:domain",
   "This account is not on a mixnet": "This account is not on a mixnet",
   "This build of maser has no Pigeonhole transport": "This build of maser has no Pigeonhole transport",

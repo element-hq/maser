@@ -95,7 +95,7 @@ pub(crate) fn route(ui: &mut egui::Ui, iroh: &mut Iroh) -> bool {
         ui.spacing_mut().item_spacing.x = SPACE_6X;
         radio(ui, iroh, Iroh::Off, tr("Off"));
         radio(ui, iroh, Iroh::Lan, tr("Local network"));
-        radio(ui, iroh, Iroh::Relay, tr("And through relays"));
+        radio(ui, iroh, Iroh::Relay, tr("With relays"));
     });
     was != *iroh
 }
