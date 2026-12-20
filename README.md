@@ -51,11 +51,17 @@ It is kept beside the session, as `transport.json`.
   place in a room, which goes into none until recovery is set up: Settings, Transport, "Set up
   recovery" (it shows the recovery key, which is what another device of the account is let in
   with).
-* On a mixnet there is nobody to ask who a user id is: people meet by being in one group. A
-  device either founds a group or asks to join one, and is then shown a code (Settings,
-  Transport) to hand, by some other way, to someone in it, who pastes it into "Admit a device"
-  there. Once in, the group's members are who the people picker offers. Everything takes as
-  long as the mixnet does: seconds a step on a local one, minutes on a public one.
+* On a mixnet there is nobody to ask who a user id is, so people meet by a code handed over
+  some other way. As it is logged in by default ("Rooms as groups of their own"), a room is a
+  mixnet group of its own with no MLS, the login's group holds only the account's own devices,
+  and two users meet in a group of the two of them: one shows a code (Settings, Transport,
+  Contacts) and the other adds it. From then each can invite the other to rooms. Nothing needs
+  setting up first (a first device makes its identity itself). Not there yet, in the SDK: a
+  second device, removing a member, leaving, receipts and typing.
+* With that switch off, rooms are hadron's own (MLS) and everyone meets in the one group: a
+  device founds it or asks to join, and is shown a code to hand someone in it, who pastes it
+  into "Admit a device". Recovery has to be set up, as above.
+* Everything takes as long as the mixnet does: seconds to minutes a step on a local one.
 
 ```sh
 cargo run --release --features pigeonhole
@@ -154,10 +160,11 @@ MASER_OPEN="room name" MASER_KEYS="appsettings" maser --screenshot out.png --wai
 [NOTES.md](NOTES.md). Use a throwaway `HOME`: tests act on whatever session is in `~/.maser`.
 
 For hadron: `MASER_IROH=off|lan|relay` overrides an account's route, and
-`MASER_PIGEONHOLE="@user:domain <daemon> <group> [found]"` logs in on a mixnet. Hooks: `setup`
-(recovery; the key is logged), `hadron` (the switch, in `dialog:create`), `joininvite` (accepts
-the first invitation) and `admit:<code>` (the code a joining device logs as `pigeonhole:
-voucher`).
+`MASER_PIGEONHOLE="@user:domain <daemon> <group> [found] [mls]"` logs in on a mixnet (`mls`:
+rooms are hadron's, in one shared group). Hooks: `setup` (recovery; the key is logged), `hadron`
+(the switch, in `dialog:create`), `joininvite` (accepts the first invitation), `admit:<code>`
+(the code a joining device logs as `pigeonhole: voucher`), and `contact` (logs `pigeonhole:
+contact code`) with `contact:<code>` (adds whose it is).
 
 ## Source layout
 
