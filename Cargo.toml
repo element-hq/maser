@@ -76,7 +76,8 @@ eframe = { version = "0.37", default-features = false, features = ["clipboard", 
 tokio = { version = "1", features = ["rt-multi-thread"] }
 # State, crypto, event-cache (offline history) and media (avatars/thumbnails offline) stores.
 # System libsqlite3 (macOS ships one): the `bundled` feature would compile sqlite in.
-matrix-sdk-sqlite = { path = "../matrix-rust-sdk-hadron/crates/matrix-sdk-sqlite", default-features = false, features = ["state-store", "crypto-store", "event-cache-store", "media-store"] }
+# experimental-photon: hadron rooms' DAG tables (matrix-sdk turns it on only in a store of its own).
+matrix-sdk-sqlite = { path = "../matrix-rust-sdk-hadron/crates/matrix-sdk-sqlite", default-features = false, features = ["state-store", "crypto-store", "event-cache-store", "media-store", "experimental-photon"] }
 # reqwest is built with `rustls-no-provider`; ring is much smaller than the default aws-lc-rs.
 rustls = { version = "0.23", default-features = false, features = ["ring"] }
 # Release signatures (update.rs); already in the tree via the SDK's crypto.

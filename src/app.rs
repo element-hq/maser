@@ -1086,6 +1086,13 @@ impl eframe::App for Maser {
                     Some(("bootstrap", pw)) => self.send(Cmd::Bootstrap(pw.to_owned())),
                     // Hadron (the first account's): setup makes its recovery key (logged), as
                     // Settings, Transport does; admit:<code> lets a device into its mixnet group.
+                    // joininvite accepts the first invitation in the room list.
+                    None if k == "joininvite" => {
+                        if let Some(r) = self.rooms.iter().find(|r| r.section == Section::Invite) {
+                            let cmd = RoomCmd::Join(r.id.to_string());
+                            self.send_as(r.who.first().cloned(), Cmd::Rooms(cmd));
+                        }
+                    }
                     None if k == "setup" => {
                         if let Some(a) = self.accounts.first() {
                             self.send(Cmd::SetUp(a.user.clone()));
