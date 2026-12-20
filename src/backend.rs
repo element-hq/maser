@@ -601,9 +601,6 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                         .await;
                         add(r, &dir, &mut accounts, &ui).await;
                     }
-                    #[cfg(not(feature = "calls"))]
-                    Cmd::Call(..) => {}
-                    #[cfg(feature = "calls")]
                     Cmd::Call(id, sfu) => {
                         if let Some(s) = accounts.get_mut(cur) {
                             let encrypted = match s.client.get_room(&id) {
@@ -656,37 +653,22 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                                 // going on is quiet.
                                 // (The call library sends nothing either way once someone else is
                                 // in.)
-                                use matrix_rtc_call::{CallKind, GroupNotify, RingConfig};
                                 let room = s.client.get_room(&id);
-                                let start =
+                                let starting =
                                     !room.as_ref().is_some_and(|r| r.has_active_room_call());
                                 let direct = match &room {
                                     Some(r) => r.is_direct().await.unwrap_or(false),
                                     None => false,
                                 };
-                                let intent = Some("video".to_owned());
-                                let kind = if direct {
-                                    CallKind::Direct {
-                                        ring: start.then(|| RingConfig {
-                                            intent,
-                                            ..Default::default()
-                                        }),
-                                    }
-                                } else {
-                                    CallKind::Group {
-                                        notify: start.then(|| GroupNotify {
-                                            intent,
-                                            ..Default::default()
-                                        }),
-                                    }
-                                };
-                                s.call = Some(rtc::start(
-                                    s.client.clone(),
-                                    id.to_string(),
+                                let Some(calls) = rtc::calls() else { continue };
+                                s.call = Some((calls.join)(rtc::Join {
+                                    client: s.client.clone(),
+                                    room_id: id.to_string(),
                                     sfu,
-                                    kind,
-                                    devices.clone(),
-                                    Arc::new(move |up| match up {
+                                    direct,
+                                    starting,
+                                    devices: devices.clone(),
+                                    ui: Arc::new(move |up| match up {
                                         rtc::Up::Devices(mics, cams) => {
                                             ui2.send(move |m| m.call_devices = (mics, cams))
                                         }
@@ -710,7 +692,7 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                                             m.call_frames.remove(&id);
                                         }),
                                     }),
-                                ));
+                                }));
                             }
                         }
                     }

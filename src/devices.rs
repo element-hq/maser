@@ -4,14 +4,14 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, Sample, SizedSample, Stream};
 
 /// Linear resampler: `step` input samples per output sample.
-pub(crate) struct Resampler {
+pub struct Resampler {
     step: f32,
     pos: f32,
     last: i16,
 }
 
 impl Resampler {
-    pub(crate) fn new(from_hz: u32, to_hz: u32) -> Self {
+    pub fn new(from_hz: u32, to_hz: u32) -> Self {
         Self {
             step: from_hz as f32 / to_hz as f32,
             pos: 1.0,
@@ -19,7 +19,7 @@ impl Resampler {
         }
     }
 
-    pub(crate) fn run(&mut self, inp: &[i16]) -> Vec<i16> {
+    pub fn run(&mut self, inp: &[i16]) -> Vec<i16> {
         if inp.is_empty() {
             return Vec::new();
         }
@@ -44,7 +44,7 @@ impl Resampler {
 
 /// The microphone of that name (else the default), started: `sink` gets what it hears as
 /// 48 kHz mono.
-pub(crate) fn microphone(
+pub fn microphone(
     mic: Option<&str>,
     mut sink: impl FnMut(Vec<i16>) + Send + 'static,
 ) -> Result<Stream, String> {
@@ -72,7 +72,7 @@ pub(crate) fn microphone(
 }
 
 /// A started stream on that speaker, which `source` fills (floats, whatever the device takes).
-pub(crate) fn speaker(
+pub fn speaker(
     output: &cpal::Device,
     cfg: cpal::SupportedStreamConfig,
     source: impl FnMut(&mut [f32]) + Send + 'static,

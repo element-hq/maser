@@ -28,8 +28,8 @@ and Windows builds cross-compile but have never been run.
   paste or drag and drop.
 * **Rooms**: public directory, create rooms and chats, invites, room settings, member list and
   profiles, power levels, remove and ban.
-* **Calls**: MatrixRTC voice and video (Opus, VP8 simulcast, SFrame) over
-  build with `--features calls` (off by default; the scripts that make releases ask for it).
+* **Calls**: MatrixRTC voice and video, in builds that have calls: what makes them is a crate
+  of its own, built on this one, and is not in this repository.
 * **Updates**: on macOS the app checks for signed releases and updates itself.
 
 ## Hadron rooms and their transports (branch `hadron`)
@@ -77,19 +77,17 @@ maser builds against patched checkouts of its main dependencies, expected as sib
 | directory | what |
 |---|---|
 | `../matrix-rust-sdk-hadron` | matrix-rust-sdk with hadron and its transports: a worktree of `../matrix-rust-sdk` on branch `maser-hadron`, which is `../sdk-transport`'s branch with maser's SDK patches on top (to take up new commits there: fetch that branch into it and rebase). It uses crates.io's ruma, so there is no `../ruma` and no event allowlist on this branch |
-| `../matrix-rust-rtc-hadron` | MatrixRTC signalling: a worktree of `../matrix-rust-rtc` on branch `maser-hadron` (built against the newer SDK and ruma) |
 
 These forks are not published yet, so for now the project cannot be built from this repository
 alone.
 
 ```sh
-cargo run --release        # the bare binary (add --features calls for calls)
+cargo run --release        # the bare binary
 ./bundle.sh                # wraps it as target/release/maser.app
 ```
 
 Use the `.app` for anything that needs a macOS permission prompt (camera, microphone, location).
-Needs a recent stable Rust and CMake (Opus is built from source; libvpx is vendored for macOS
-arm64). `./cross.sh linux|windows` cross-compiles with cargo-zigbuild.
+Needs a recent stable Rust and CMake (Opus is built from source). `./cross.sh linux|windows` cross-compiles with cargo-zigbuild.
 
 Sessions, stores and settings live in `~/.maser`.
 
@@ -110,14 +108,6 @@ for release, `wasm-opt` and `brotli`. The same app on the same canvas (eframe's 
 with the browser's own IndexedDB (the SDK's stores), localStorage (ours), fetch, file dialogs
 and downloads; videos play in a `<video>` laid over the canvas, and voice messages record and play
 through WebAudio (`web/voice-test.mjs` tries that end to end with Playwright).
-
-Calls are Chromium only (WebTransport and WebCodecs: Opus and VP8 are the browser's, each
-tile a `<video>` over the canvas). An SFU with a self-signed certificate has to be named by
-its hash, `?MASER_SFU_HASH=<base64 SHA-256 of the DER certificate>`:
-
-```sh
-  | openssl x509 -outform der | openssl dgst -sha256 -binary | base64
-```
 
 Messages can be translated there (an experiment: the translate button on a message's hover
 bar for that message, and the one in the room's header for every message in view of the room
@@ -178,7 +168,7 @@ contact code`) with `contact:<code>` (adds whose it is).
 | `backend.rs`, `sdk.rs` | the SDK thread: sync, timelines, media |
 | `roomlist.rs`, `timeline.rs`, `composer.rs`, `panels.rs`, `media.rs`, `text.rs` | the view |
 | `actions.rs`, `rooms.rs`, `modals.rs`, `login.rs` | message actions, room management, dialogs, login |
-| `rtc.rs`, `video.rs`, `geo.rs` | calls, video playback, location |
+| `rtc.rs`, `video.rs`, `geo.rs` | what the app needs of a call, video playback, location |
 | `emoji.rs` | emoji picker, custom emoji (MSC2545) |
 | `transport.rs` | what carries an account's hadron rooms: Matrix, an iroh route, Katzenpost Pigeonhole |
 | `update.rs` | self-update |

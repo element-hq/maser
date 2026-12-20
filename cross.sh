@@ -8,6 +8,8 @@
 # does FFmpeg (Linux's video player; Windows has Media Foundation).
 set -e
 cd "$(dirname "$0")"
+# MASER_CALLS: the directory of a crate that builds maser with calls, to build in maser's place.
+C=${MASER_CALLS:+--manifest-path $MASER_CALLS/Cargo.toml}
 SR=target-cross/sysroot-$1; mkdir -p "$SR"
 deb() { # deb pool-dir package [head]: newest (or with `head`, oldest) amd64 .deb, unpacked into $SR
   [ -e "$SR/.$2" ] && return
@@ -32,14 +34,14 @@ ffmpeg() { # ffmpeg name [configure args]: a static FFmpeg (LGPL) in target-cros
 case $1 in
 mac)
   ffmpeg mac
-  shift; exec cargo build --release --target-dir target-cross --features ffmpeg,calls "$@" ;;
+  shift; exec cargo build --release --target-dir target-cross --features ffmpeg $C "$@" ;;
 linux)
   # The oldest ALSA, so its glibc needs are within the 2.31 we target (the newest wants 2.34).
   deb a/alsa-lib libasound2-dev head; deb a/alsa-lib libasound2 head; deb libv/libvpx libvpx-dev
   export PKG_CONFIG_SYSROOT_DIR="$PWD/$SR" PKG_CONFIG_LIBDIR="$PWD/$SR/usr/lib/x86_64-linux-gnu/pkgconfig" PKG_CONFIG_ALLOW_CROSS=1
   export VPX_LIB_DIR="$PWD/$SR/usr/lib/x86_64-linux-gnu" VPX_INCLUDE_DIR="$PWD/$SR/usr/include"
   ffmpeg linux --enable-cross-compile --arch=x86_64 --target-os=linux --cc="zig cc -target x86_64-linux-gnu.2.31" --ar="zig ar" --ranlib="zig ranlib" --strip=true
-  set -- "$@" --features ffmpeg,calls
+  set -- "$@" --features ffmpeg
   T=x86_64-unknown-linux-gnu.2.31; BIN=target-cross/x86_64-unknown-linux-gnu/release/maser ;;
 windows)
   [ -e "$SR/ucrt64/lib/libvpx.a" ] || { f=$(curl -s https://repo.msys2.org/mingw/ucrt64/ | grep -o 'mingw-w64-ucrt-x86_64-libvpx-[0-9][^"<> ]*\.zst' | sort -uV | tail -1)
@@ -51,5 +53,5 @@ esac
 shift
 # The packaged libvpx (both are 1.17.0, as is the macOS archive .cargo/config.toml names).
 export VPX_VERSION=$(sed -n 's/^Version: //p' "$VPX_LIB_DIR/pkgconfig/vpx.pc") VPX_STATIC=1
-cargo zigbuild --release --target "$T" --target-dir target-cross --features matrix-sdk-sqlite/bundled,calls "$@"
+cargo zigbuild --release --target "$T" --target-dir target-cross --features bundled-sqlite $C "$@"
 printf '%-8s binary %6d KB\n' "$T" $(( $(stat -f%z "$BIN") / 1024 ))

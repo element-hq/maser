@@ -41,8 +41,6 @@ tracing = { version = "0.1", features = ["release_max_level_off"] }
 
 async-trait = "0.1"
 futures-core = "0.3"
-# matrix-rust-rtc logs through `log`; MASER_TRACE prints its warnings.
-log = "0.4"
 # Attachment MIME from the extension (already in the graph via egui_extras).
 mime_guess2 = "2"
 mime = "0.3"
@@ -55,16 +53,7 @@ widestring = "1"
 ogg = "0.9"
 
 
-# MatrixRTC calling, behind the `calls` feature (off unless asked for). Signalling: matrix-rust-rtc (../matrix-rust-rtc, local commits: no LiveKit
-# token override, JoinTransport::Custom, its matrix-sdk bridge on wasm); it pins matrix-sdk by
-# wire format here, the rest by target.
-matrix-rtc-core = { path = "../matrix-rust-rtc-hadron/crates/matrix-rtc-core", optional = true }
-matrix-rtc-call = { path = "../matrix-rust-rtc-hadron/crates/matrix-rtc-call", optional = true }
-matrix-rtc-matrix-sdk = { path = "../matrix-rust-rtc-hadron/crates/matrix-rtc-matrix-sdk", optional = true }
-matrix-rtc-transport = { path = "../matrix-rust-rtc-hadron/crates/matrix-rtc-transport", optional = true }
-matrix-rtc-call-sdk = { path = "../matrix-rust-rtc-hadron/crates/matrix-rtc-call-sdk", default-features = false, optional = true }
-
-# Everything but the web build: the SQLite stores, TLS, calls, audio, camera, files.
+# Everything but the web build: the SQLite stores, TLS, audio, files.
 # What language a message is in, for translating it.
 whatlang = "0.16"
 
@@ -87,17 +76,13 @@ ed25519-dalek = { version = "3", default-features = false }
 # place; it links pigeonhole_protocols, which is AGPL-3.0-only, and so is a binary built with it.
 matrix-sdk-portable-iroh = { path = "../matrix-rust-sdk-hadron/crates/matrix-sdk-portable-iroh", optional = true }
 matrix-sdk-portable-pigeonhole = { path = "../matrix-rust-sdk-hadron/crates/matrix-sdk-portable-pigeonhole", optional = true }
-# the system libopus: `brew install opus`). In a browser those are its own (src/web/rtc.rs).
 # Microphone capture and playback.
 cpal = "0.15"
-# VP8 via the system libvpx (`brew install libvpx`); `generate` runs bindgen (no pregenerated bindings for 1.17).
-env-libvpx-sys = { version = "5", features = ["generate"], optional = true }
-# Camera capture (the backend is picked per platform below).
-nokhwa = { version = "0.10", default-features = false, optional = true }
 # Native file picker for attachments (Linux adds the portal backend below).
 rfd = { version = "0.18", default-features = false }
 # Copied files, for pasting them as attachments (egui's own clipboard is this, but only hands over text and images).
 arboard = { version = "3.7", default-features = false }
+# Voice messages' Opus (a browser has its own).
 audiopus = "0.2"
 # Video playback where the OS has no decoder to lend (Linux): FFmpeg, static (cross.sh builds it
 # and names it in FFMPEG_INCLUDE_DIR / FFMPEG_LIBS_DIR). Behind the `ffmpeg` feature.
@@ -121,21 +106,17 @@ web-sys = { version = "0.3", features = ["Window", "Document", "Element", "HtmlC
 default = ["iroh"]
 iroh = ["dep:matrix-sdk-portable-iroh"]
 pigeonhole = ["dep:matrix-sdk-portable-pigeonhole"]
-calls = [
-    "dep:matrix-rtc-core", "dep:matrix-rtc-call", "dep:matrix-rtc-matrix-sdk",
-    "dep:matrix-rtc-transport", "dep:matrix-rtc-call-sdk",
-    "dep:env-libvpx-sys", "dep:nokhwa",
-]
 # X-Wing (post-quantum) in hadron rooms' MLS, as Element X's Tachyon builds have: the two
 # ciphersuites do not interoperate, so every device in a room is built one way.
 pq = ["matrix-sdk/experimental-hadron-pq"]
 ffmpeg = ["dep:rusty_ffmpeg"]
+# SQLite compiled in, where there is no system one to link (cross.sh).
+bundled-sqlite = ["matrix-sdk-sqlite/bundled"]
 # Translation in the desktop build: Bergamot, linked in (bergamot.sh builds it, which wants cmake).
 bergamot = ["dep:flate2"]
 
 # Device location for sharing (CoreLocation; already in the graph via rfd's notification path).
 [target.'cfg(target_os = "macos")'.dependencies]
-nokhwa = { version = "0.10", default-features = false, features = ["input-avfoundation"], optional = true }
 objc2 = "0.5"
 # eframe's own winit, named for its macOS launch options (test runs do not take the foreground).
 winit = { version = "0.30", default-features = false }
@@ -144,33 +125,19 @@ objc2-core-location = { version = "0.2", default-features = false, features = ["
 
 [target.'cfg(target_os = "linux")'.dependencies]
 eframe = { version = "0.37", default-features = false, features = ["x11", "wayland"] }
-nokhwa = { version = "0.10", default-features = false, features = ["input-v4l"], optional = true }
 rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
 # Device location from GeoClue over D-Bus (zbus is already in the graph via accesskit).
 zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"] }
 
 [target.'cfg(windows)'.dependencies]
-nokhwa = { version = "0.10", default-features = false, features = ["input-msmf"] }
 # Device location from Windows.Devices.Geolocation (this `windows` is already in the graph via cpal).
 # Also video playback, from Media Foundation.
 windows = { version = "0.54", features = ["Devices_Geolocation", "Foundation", "Win32_Foundation", "Win32_Media_MediaFoundation", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant"] }
-
-# matrix-rust-rtc names ruma by git rev; the hadron SDK is on crates.io's.
-[patch."https://github.com/ruma/ruma"]
-ruma = "0.18.0"
-
-# matrix-rust-rtc names matrix-sdk by git rev; resolve it to the sibling checkout.
-[patch."https://github.com/matrix-org/matrix-rust-sdk"]
-matrix-sdk = { path = "../matrix-rust-sdk-hadron/crates/matrix-sdk" }
-matrix-sdk-base = { path = "../matrix-rust-sdk-hadron/crates/matrix-sdk-base" }
-matrix-sdk-ui = { path = "../matrix-rust-sdk-hadron/crates/matrix-sdk-ui" }
 
 [patch.crates-io]
 async-compat = { git = "https://github.com/element-hq/async-compat", rev = "5a27c8b290f1f1dcfc0c4ec22c464e38528aa591" }
 # Opus from bundled source, statically (see vendor/audiopus_sys).
 audiopus_sys = { path = "vendor/audiopus_sys" }
-# nokhwa's AVFoundation bindings with set_all mended (see "maser:" in its src/lib.rs).
-nokhwa-bindings-macos = { path = "vendor/nokhwa-bindings-macos" }
 const_panic = { git = "https://github.com/jplatte/const_panic", rev = "e0b317a9a7bde2d48a7d15b6a60d70e4a41d3b5f" }
 
 [profile.release]

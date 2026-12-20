@@ -104,6 +104,7 @@ const SETTINGS: [(usize, Setting, &[&str]); 14] = [
         Setting::Sfu,
         &[
             "SFU",
+            "The server your side of a call publishes on (host:port). Used from the next \
              call.",
         ],
     ),
@@ -704,20 +705,21 @@ impl Maser {
                     tr("Otherwise the space panel shows only those with something unread."),
                 );
             }
-            Setting::Sfu if !crate::rtc::AVAILABLE => {
+            Setting::Sfu if crate::rtc::calls().is_none() => {
                 help(ui, tr("This build has no calls."));
             }
             Setting::Sfu => {
                 field_label(ui, "SFU");
                 ui.add(
                     egui::TextEdit::singleline(&mut self.layout.sfu)
-                        .hint_text(crate::rtc::SFU)
+                        .hint_text(crate::rtc::calls().map_or("", |c| c.sfu))
                         .margin(INPUT)
                         .desired_width(f32::INFINITY),
                 );
                 help(
                     ui,
                     tr(
+                        "The server your side of a call publishes on (host:port). Used from \
                          the next call.",
                     ),
                 );

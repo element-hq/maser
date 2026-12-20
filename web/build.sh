@@ -8,7 +8,8 @@ set -e
 cd "$(dirname "$0")/.."
 PROFILE=${1:-release}
 OUT=web/dist
-cargo build --target wasm32-unknown-unknown --profile "$PROFILE" --features calls
+# MASER_CALLS: the directory of a crate that builds maser with calls, to build in maser's place.
+cargo build --target wasm32-unknown-unknown --profile "$PROFILE" --target-dir target ${MASER_CALLS:+--manifest-path "$MASER_CALLS/Cargo.toml"}
 rm -rf "$OUT" && mkdir -p "$OUT"
 wasm-bindgen "target/wasm32-unknown-unknown/$PROFILE/maser.wasm" --out-dir "$OUT" --target web --no-typescript
 cp web/index.html web/callback.html web/_redirects assets/icon.png "$OUT"
