@@ -157,7 +157,8 @@ impl Maser {
                 self.hadron.login.pigeonhole = mixnet.then(|| transport::Pigeonhole {
                     daemon: "127.0.0.1:33000".into(),
                     group: "hadron".into(),
-                    found: false,
+                    found: true,
+                    rooms: true,
                 });
                 self.user.clear();
             }
@@ -188,6 +189,15 @@ impl Maser {
                 &mut p.found,
                 tr("Found the group"),
                 tr("Otherwise one of its members lets this device in, with a code it is shown."),
+            );
+            toggle(
+                ui,
+                &mut p.rooms,
+                tr("Rooms as groups of their own"),
+                tr(
+                    "No MLS, and far less for the mixnet to carry; the group above is then \
+                     only your own devices'. Otherwise everyone meets in that one group.",
+                ),
             );
             if transport::IROH {
                 transport::route(ui, &mut self.hadron.login.iroh);

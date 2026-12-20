@@ -1103,6 +1103,14 @@ impl eframe::App for Maser {
                             self.send(Cmd::Admit(a.user.clone(), code.to_owned()));
                         }
                     }
+                    // contact mints a code to be added with (logged); contact:<code> adds whose
+                    // it is.
+                    _ if k.split(':').next() == Some("contact") => {
+                        if let Some(a) = self.accounts.first() {
+                            let code = k.split_once(':').map(|(_, c)| c.to_owned());
+                            self.send(Cmd::Contact(a.user.clone(), code));
+                        }
+                    }
                     Some(("say", text)) => {
                         self.draft = text.replace('_', " ");
                         self.send_draft();
@@ -1963,8 +1971,9 @@ impl eframe::App for Maser {
         } else if self.restoring {
             self.main(ui); // empty skeleton in the saved layout
         } else {
-            // Smoke test: MASER_PIGEONHOLE="@user:domain daemon group [found]" logs in on a
-            // mixnet (a build with the pigeonhole feature).
+            // Smoke test: MASER_PIGEONHOLE="@user:domain daemon group [found] [mls]" logs in
+            // on a mixnet (a build with the pigeonhole feature); without mls its rooms are
+            // groups of their own.
             if let Ok(how) = crate::env::var("MASER_PIGEONHOLE")
                 && let [user, daemon, group, found @ ..] =
                     how.split_whitespace().collect::<Vec<_>>().as_slice()
@@ -1973,7 +1982,8 @@ impl eframe::App for Maser {
                 self.hadron.login.pigeonhole = Some(transport::Pigeonhole {
                     daemon: daemon.to_string(),
                     group: group.to_string(),
-                    found: !found.is_empty(),
+                    found: found.contains(&"found"),
+                    rooms: !found.contains(&"mls"),
                 });
                 self.user = user.to_string();
                 self.password_login();

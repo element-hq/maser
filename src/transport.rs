@@ -38,6 +38,11 @@ pub(crate) struct Pigeonhole {
     pub(crate) group: String,
     /// Found the group, instead of asking one of its members for a place in it.
     pub(crate) found: bool,
+    /// The transport carries rooms itself: each a group of its own, with no MLS. `group` then
+    /// holds only our own devices, and each user we know is met in a group of the two of us
+    /// (`Live::contact`).
+    #[serde(default)]
+    pub(crate) rooms: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -85,6 +90,11 @@ pub(crate) struct Form {
     /// A code being typed, to admit its device, and what came of the last.
     pub(crate) admit: String,
     pub(crate) admitted: String,
+    /// Codes minted for someone to add us as a contact with (or why one could not be), by
+    /// account; one being typed, to add whose it is, and what came of the last.
+    pub(crate) codes: HashMap<OwnedUserId, anyhow_lite::Result<String>>,
+    pub(crate) contact: String,
+    pub(crate) contacted: String,
 }
 
 /// The choice of a direct route. True if it was changed.
@@ -151,6 +161,22 @@ impl Live {
         let _ = code;
         Err(tr("This account is not on a mixnet").to_owned())
     }
+
+    /// Meet another user (a mixnet whose rooms are groups of their own): with no code, mint
+    /// one for them to add us with, which takes the mixnet a round trip or two; with theirs,
+    /// make the group of the two of us. Our keys, and invitations to rooms, pass there.
+    pub(crate) async fn contact(&self, code: Option<&str>) -> anyhow_lite::Result<String> {
+        #[cfg(all(feature = "pigeonhole", not(target_arch = "wasm32")))]
+        if let Some(p) = &self.pigeonhole {
+            return match code {
+                None => p.contact_voucher().await,
+                Some(code) => p.contact_add(code).await.map(|()| String::new()),
+            }
+            .map_err(|e| e.to_string());
+        }
+        let _ = code;
+        Err(tr("This account is not on a mixnet").to_owned())
+    }
 }
 
 /// Start an account's hadron traffic over what it was logged in on. Before anything else is
@@ -174,6 +200,7 @@ pub(crate) async fn connect(client: &Client, dir: &std::path::Path) -> anyhow_li
                 found: p.found,
                 // (The rate the mixnet has its clients send at.)
                 reads: None,
+                rooms: p.rooms,
             };
             let transport = kp::connect(client, &p.daemon, config).await.map_err(|e| {
                 tf!(
@@ -183,6 +210,15 @@ pub(crate) async fn connect(client: &Client, dir: &std::path::Path) -> anyhow_li
                 )
             })?;
             live.pigeonhole = Some(transport);
+            // Rooms with no MLS want only an identity to sign events with (no recovery, no
+            // KeyPackages), so a first device makes its own.
+            // ponytail: a second device has no way to that identity yet (nor has the SDK).
+            if p.rooms && p.found {
+                let enc = client.encryption();
+                if let Err(e) = enc.bootstrap_cross_signing_if_needed(None).await {
+                    note(&format!("pigeonhole: no cross-signing identity: {e}"));
+                }
+            }
         }
         #[cfg(not(all(feature = "pigeonhole", not(target_arch = "wasm32"))))]
         {

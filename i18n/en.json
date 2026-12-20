@@ -491,10 +491,18 @@
   "Direct route between devices (iroh)": "Direct route between devices (iroh)",
   "Off": "Off",
   "Local network": "Local network",
-  "With relays": "And through relays",
+  "With relays": "With relays",
   "A user id looks like @name:domain": "A user id looks like @name:domain",
   "This account is not on a mixnet": "This account is not on a mixnet",
   "This build of maser has no Pigeonhole transport": "This build of maser has no Pigeonhole transport",
   "No Katzenpost client daemon at {daemon} ({e})": "No Katzenpost client daemon at {daemon} ({e})",
-  "Transport": "Transport"
+  "Transport": "Transport",
+  " Each room is a group of its own (no MLS).": " Each room is a group of its own (no MLS).",
+  "Contacts": "Contacts",
+  "People meet by a code one hands the other: show yours, or add theirs. Then either can invite the other to rooms.": "People meet by a code one hands the other: show yours, or add theirs. Then either can invite the other to rooms.",
+  "Show a code": "Show a code",
+  "The code they were shown": "The code they were shown",
+  "Added: you can invite each other once the mixnet has carried your keys.": "Added: you can invite each other once the mixnet has carried your keys.",
+  "Rooms as groups of their own": "Rooms as groups of their own",
+  "No MLS, and far less for the mixnet to carry; the group above is then only your own devices'. Otherwise everyone meets in that one group.": "No MLS, and far less for the mixnet to carry; the group above is then only your own devices'. Otherwise everyone meets in that one group."
 }

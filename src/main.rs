@@ -748,6 +748,9 @@ enum Cmd {
     SetIroh(OwnedUserId, transport::Iroh),
     /// Give the device whose code this is a place in that account's mixnet group.
     Admit(OwnedUserId, String),
+    /// Meet another user on that account's mixnet: mint a code for them to add us with, or
+    /// add whoever's code this is.
+    Contact(OwnedUserId, Option<String>),
     /// Set that account's recovery up (and with it its hadron identity); the view is told the
     /// recovery key.
     SetUp(OwnedUserId),

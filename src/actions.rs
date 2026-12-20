@@ -455,12 +455,15 @@ impl Maser {
                 match &a.transport.pigeonhole {
                     Some(p) => help(
                         ui,
-                        &tf!(
+                        &(tf!(
                             "Katzenpost Pigeonhole: the group {group}, through the client daemon \
                              at {daemon}. No homeserver.",
                             group = p.group,
                             daemon = p.daemon
-                        ),
+                        ) + match p.rooms {
+                            true => tr(" Each room is a group of its own (no MLS)."),
+                            false => "",
+                        }),
                     ),
                     None => help(
                         ui,
@@ -512,9 +515,45 @@ impl Maser {
                     }
                     (None, None) => {}
                 }
-                if ui
-                    .add(action(tr("Set up recovery"), Act::Secondary))
-                    .clicked()
+                let rooms = a.transport.pigeonhole.as_ref().is_some_and(|p| p.rooms);
+                if rooms {
+                    field_label(ui, tr("Contacts"));
+                    help(
+                        ui,
+                        tr(
+                            "People meet by a code one hands the other: show yours, or add \
+                             theirs. Then either can invite the other to rooms.",
+                        ),
+                    );
+                    if ui.add(action(tr("Show a code"), Act::Secondary)).clicked() {
+                        self.hadron.codes.remove(&a.user);
+                        self.send(Cmd::Contact(a.user.clone(), None));
+                    }
+                    match self.hadron.codes.get(&a.user) {
+                        Some(Ok(c)) => code(ui, c),
+                        Some(Err(e)) => help(ui, e),
+                        None => {}
+                    }
+                    ui.add(
+                        TextEdit::singleline(&mut self.hadron.contact)
+                            .margin(INPUT)
+                            .hint_text(tr("The code they were shown"))
+                            .desired_width(f32::INFINITY),
+                    );
+                    if ui.add(action(tr("Add"), Act::Secondary)).clicked()
+                        && !self.hadron.contact.trim().is_empty()
+                    {
+                        let code = std::mem::take(&mut self.hadron.contact);
+                        self.hadron.contacted.clear();
+                        self.send(Cmd::Contact(a.user.clone(), Some(code)));
+                    }
+                    help(ui, &self.hadron.contacted);
+                }
+                // (Rooms with no MLS have no leaf to recover.)
+                if !rooms
+                    && ui
+                        .add(action(tr("Set up recovery"), Act::Secondary))
+                        .clicked()
                 {
                     self.hadron.keys.remove(&a.user);
                     self.send(Cmd::SetUp(a.user.clone()));

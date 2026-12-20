@@ -2337,6 +2337,30 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                             });
                         }
                     }
+                    Cmd::Contact(u, code) => {
+                        if let Some(s) = accounts.iter().find(|s| is(s, &u)) {
+                            let (live, ui) = (s.transport.clone(), ui.clone());
+                            crate::spawn(async move {
+                                let res = live.contact(code.as_deref()).await;
+                                match (&res, &code) {
+                                    (Ok(c), None) => note(&format!("pigeonhole: contact code {c}")),
+                                    (Ok(_), Some(_)) => note("pigeonhole: contact added"),
+                                    (Err(e), _) => note(&format!("pigeonhole: contact: {e}")),
+                                }
+                                ui.send(move |m| match code {
+                                    None => drop(m.hadron.codes.insert(u, res)),
+                                    Some(_) => {
+                                        m.hadron.contacted = match res {
+                                            Ok(_) => tr("Added: you can invite each other once \
+                                                         the mixnet has carried your keys.")
+                                            .to_owned(),
+                                            Err(e) => e,
+                                        }
+                                    }
+                                });
+                            });
+                        }
+                    }
                     Cmd::SetIroh(u, iroh) => {
                         if let Some(s) = accounts.iter_mut().find(|s| is(s, &u)) {
                             s.transport.config.iroh = iroh;
