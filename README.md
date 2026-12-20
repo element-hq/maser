@@ -56,8 +56,10 @@ It is kept beside the session, as `transport.json`.
   mixnet group of its own with no MLS, the login's group holds only the account's own devices,
   and two users meet in a group of the two of them: one shows a code (Settings, Transport,
   Contacts) and the other adds it. From then each can invite the other to rooms. Nothing needs
-  setting up first (a first device makes its identity itself). Not there yet, in the SDK: a
-  second device, removing a member, leaving, receipts and typing.
+  setting up first (a first device makes its identity itself). Invite someone only once the
+  mixnet has carried their keys over (until then: "is not a contact of ours"). Not there yet,
+  in the SDK: a room of more than two, a second device, removing a member, leaving, receipts,
+  typing and verification.
 * With that switch off, rooms are hadron's own (MLS) and everyone meets in the one group: a
   device founds it or asks to join, and is shown a code to hand someone in it, who pastes it
   into "Admit a device". Recovery has to be set up, as above.
