@@ -2449,6 +2449,26 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                         let t1 = crate::Instant::now();
                         let mut list = s.rooms();
                         let t2 = crate::Instant::now();
+                        // (Traced: when an invitation, a member or a message got here, for
+                        // timing a slow transport.)
+                        if std::env::var_os("MASER_TRACE").is_some() {
+                            static WAS: std::sync::Mutex<String> =
+                                std::sync::Mutex::new(String::new());
+                            let now = list
+                                .iter()
+                                .map(|r| {
+                                    format!(
+                                        "{} {:?} members {} says {:?}; ",
+                                        r.name, r.section, r.members, r.preview
+                                    )
+                                })
+                                .collect::<String>();
+                            let mut was = WAS.lock().unwrap();
+                            if *was != now {
+                                note(&format!("rooms: {now}"));
+                                *was = now;
+                            }
+                        }
                         s.threads(&mut list).await;
                         for (n, d) in [t1 - t0, t2 - t1, t2.elapsed()].into_iter().enumerate() {
                             parts[n] += d;

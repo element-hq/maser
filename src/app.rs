@@ -1039,6 +1039,7 @@ impl eframe::App for Maser {
                 if crate::env::var_os("MASER_TRACE").is_some()
                     && !k.starts_with("wait")
                     && !k.starts_with("until")
+                    && !k.starts_with("feed")
                     && !(k.starts_with("sas") && !matches!(self.verify, Verify::Emoji(_)))
                 {
                     eprintln!("hook: t {:.3} {k}", t());
@@ -1061,6 +1062,15 @@ impl eframe::App for Maser {
                             next = keys.trim().to_owned();
                             ctx.request_repaint_after(Duration::from_millis(50));
                         }
+                    }
+                    // feed:<path> takes the steps a test writes to that file (and removes it),
+                    // then waits for more: for a test that goes by what the log says.
+                    #[cfg(not(target_arch = "wasm32"))]
+                    Some(("feed", path)) => {
+                        let more = std::fs::read_to_string(path).unwrap_or_default();
+                        let _ = std::fs::remove_file(path);
+                        next = format!("{} {k} {rest}", more.replace('\n', " "));
+                        ctx.request_repaint_after(Duration::from_millis(50));
                     }
                     Some(("wheel", d)) => self.inject_scroll = d.parse().ok(),
                     Some(("open", n)) => {
