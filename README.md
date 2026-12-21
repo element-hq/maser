@@ -133,8 +133,8 @@ caches have loaded for all of the words. Not in the web build yet: rich copy and
 ## Releases
 
 `./release.sh <version>` tags a release; GitHub Actions (`.github/workflows/release.yml`) builds
-the macOS bundle, signs it with the project's ed25519 update key and attaches it to the GitHub
-release. A small public manifest ([maser-releases](https://github.com/ara4n/maser-releases)) tells
+the macOS bundle and the Linux and Windows binaries (x86_64, by `cross.sh`), signs the bundle with
+the project's ed25519 update key and attaches all three to the GitHub release. A small public manifest ([maser-releases](https://github.com/ara4n/maser-releases)) tells
 running apps that a newer version exists. The app then has the user's browser download the build
 (which needs access to this repository), verifies its signature and replaces itself. Builds are
 ad-hoc code signed, not notarised.

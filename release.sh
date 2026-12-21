@@ -1,7 +1,7 @@
 #!/bin/sh
 # Cut a release: ./release.sh 0.1.1. Pushes snapshots of the sibling checkouts to the private
-# maser-deps (one branch each) for CI, pins them in deps.lock, tags v<version> and pushes:
-# .github/workflows/release.yml builds, signs and publishes from there.
+# maser-deps (one branch each) for CI, pins them in deps.lock, tags v<version> and pushes to
+# the remote this branch tracks: .github/workflows/release.yml builds, signs and publishes from there.
 set -e
 cd "$(dirname "$0")"
 V=${1:?usage: release.sh <version>}
@@ -17,24 +17,25 @@ snapshot() {
     git -C "../$1" push -q -f https://github.com/maser-deps.git "$sha:refs/heads/$1"
     echo "$1 $sha"
 }
-for d in matrix-rust-sdk ruma matrix-rich-text-editor; do
+for d in matrix-rust-sdk-hadron matrix-rich-text-editor; do
     snapshot "$d" >> deps.lock
 done
 # Local builds say which release they follow (CI's are stamped with the tag itself).
 sed -i '' "1,/^version = /s/^version = .*/version = \"$V\"/" Cargo.toml
 cargo update --workspace --offline -q
-# The build with calls, where there is one beside us (../maser-calls): the checkouts it alone
+# The build with calls, where there is one beside us (../maser-calls-hadron): the checkouts it alone
 # builds on (it lists them in `deps`, and keeps their pins in its own deps.lock), then itself,
 # locked onto this version of maser.
-if [ -d ../maser-calls ]; then
-    : > ../maser-calls/deps.lock
-    for d in $(cat ../maser-calls/deps); do
-        snapshot "$d" >> ../maser-calls/deps.lock
+C=maser-calls-hadron
+if [ -d ../$C ]; then
+    : > ../$C/deps.lock
+    for d in $(cat ../$C/deps); do
+        snapshot "$d" >> ../$C/deps.lock
     done
-    (cd ../maser-calls && cargo update --workspace --offline -q && git add deps.lock Cargo.lock && git commit -qm "maser $V" --allow-empty)
-    snapshot maser-calls >> deps.lock
+    (cd ../$C && cargo update --workspace --offline -q && git add deps.lock Cargo.lock && git commit -qm "maser $V" --allow-empty)
+    snapshot $C >> deps.lock
 fi
 git add deps.lock Cargo.toml Cargo.lock
 git commit -qm "Release $V" --allow-empty
 git tag "v$V"
-git push origin HEAD "v$V"
+git push "$(git config "branch.$(git branch --show-current).remote")" HEAD "v$V"
