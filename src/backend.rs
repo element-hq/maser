@@ -2200,6 +2200,9 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                                     Ok(Some(key))
                                 }
                                 .await;
+                                if let Ok(Some(key)) = &r {
+                                    crate::note(&format!("reset: recovery key {key}"));
+                                }
                                 let v = match r {
                                     Ok(Some(key)) => Verify::Key(key),
                                     Ok(None) => Verify::Password,

@@ -414,6 +414,16 @@ impl Maser {
                             device."))
                             .color(c(TEXT_SECONDARY)),
                         );
+                        if let Some(theirs) =
+                            self.verify_as.as_ref().and_then(|u| self.hadron.foreign.get(u))
+                        {
+                            ui.add_space(SPACE_3X);
+                            ui.label(
+                                RichText::new(crate::transport::mismatch(theirs))
+                                    .size(FONT_SIZE_BODY_SM)
+                                    .color(c(CRITICAL)),
+                            );
+                        }
                         ui.add_space(SPACE_3X);
                         ui.add(
                             TextEdit::singleline(&mut self.recovery_key)
@@ -444,11 +454,12 @@ impl Maser {
                         });
                         if !portable
                             && ui
-                                .add(action(tr("Reset identity…"), Act::Destructive))
+                                .add(action(tr("Reset identity…"), Act::Secondary))
                                 .clicked()
                         {
                             self.verify = Verify::Reset;
                         }
+                        ui.add_space(SPACE_3X);
                         if ui.add(action(tr("Log out"), Act::Destructive)).clicked() {
                             self.logging_out = self.verify_as.clone();
                         }

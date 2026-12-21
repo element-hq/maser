@@ -431,6 +431,21 @@ impl Sdk {
         ui: UiSender,
     ) -> anyhow_lite::Result<Sdk> {
         let transport = transport::connect(&client, &dir).await?;
+        // Invisible chats in a key agreement this build has not: said, where the user would
+        // otherwise look for them.
+        let (ui2, client2) = (ui.clone(), client.clone());
+        crate::spawn(async move {
+            if let (Some(theirs), Some(me)) = (
+                transport::foreign(&client2).await,
+                client2.user_id().map(ToOwned::to_owned),
+            ) {
+                crate::note(&format!(
+                    "hadron: {me} uses {theirs}, not {}",
+                    transport::KEY_AGREEMENT
+                ));
+                ui2.send(move |m| drop(m.hadron.foreign.insert(me, theirs)));
+            }
+        });
         let sas: Flow = Default::default();
         // Attachments on their way up say how far they are (`Item::upload`).
         client.send_queue().enable_upload_progress(true);

@@ -87,6 +87,8 @@ pub(crate) struct Form {
     pub(crate) vouchers: HashMap<OwnedUserId, Option<String>>,
     /// Recovery keys just made (or why one could not be), by account.
     pub(crate) keys: HashMap<OwnedUserId, anyhow_lite::Result<String>>,
+    /// Accounts whose invisible chats are in a key agreement this build does not have: which.
+    pub(crate) foreign: HashMap<OwnedUserId, String>,
     /// Whose was made last, until the settings have scrolled to it.
     pub(crate) fresh: Option<OwnedUserId>,
     /// A code being typed, to admit its device, and what came of the last.
@@ -187,6 +189,33 @@ pub(crate) const KEY_AGREEMENT: &str = if cfg!(feature = "pq") {
 } else {
     "X25519"
 };
+
+/// The key agreement the account's invisible chats are in (as its account data says), where
+/// that is not this build's: none of them can be taken up here.
+pub(crate) async fn foreign(client: &Client) -> Option<String> {
+    use matrix_sdk::photon::Photon;
+    let suites = client.photon().account_suites().await.ok()?;
+    if suites.is_empty() || suites.contains(&Photon::SUITE) {
+        return None;
+    }
+    let name = |suite: &u16| match suite {
+        1 => "X25519".to_owned(),
+        0x4D => "X-Wing".to_owned(),
+        other => format!("MLS ciphersuite {other:#x}"),
+    };
+    Some(suites.iter().map(name).collect::<Vec<_>>().join(", "))
+}
+
+/// What to tell the user of such an account.
+pub(crate) fn mismatch(theirs: &str) -> String {
+    tf!(
+        "This account's invisible chats use {theirs} key agreement, and this build of maser \
+         only has {ours}: they will not appear here, and ones made here will not appear on your \
+         other devices.",
+        theirs,
+        ours = KEY_AGREEMENT
+    )
+}
 
 /// Start an account's hadron traffic over what it was logged in on. Before anything else is
 /// asked of the client: a transport in the homeserver's place takes its first key upload.

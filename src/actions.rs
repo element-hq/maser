@@ -471,6 +471,13 @@ impl Maser {
                         &tf!("Matrix: to-device messages through {hs}.", hs = a.hs),
                     ),
                 }
+                if let Some(theirs) = self.hadron.foreign.get(&a.user) {
+                    ui.label(
+                        RichText::new(transport::mismatch(theirs))
+                            .size(FONT_SIZE_BODY_SM)
+                            .color(c(CRITICAL)),
+                    );
+                }
                 let mut iroh = a.transport.iroh;
                 if IROH && route(ui, &mut iroh) {
                     self.accounts[n].transport.iroh = iroh;

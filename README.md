@@ -157,7 +157,12 @@ For hadron: `MASER_IROH=off|lan|relay` overrides an account's route, and
 rooms are hadron's, in one shared group). Hooks: `setup` (recovery; the key is logged), `hadron`
 (the switch, in `dialog:create`), `joininvite` (accepts the first invitation), `admit:<code>`
 (the code a joining device logs as `pigeonhole: voucher`), and `contact` (logs `pigeonhole:
-contact code`) with `contact:<code>` (adds whose it is).
+contact code`) with `contact:<code>` (adds whose it is). `reset:<password>` resets the account's
+identity as the verify prompt's button does (the new recovery key is logged).
+
+An account says which key agreement its invisible chats use (account data
+`org.matrix.experimental.hadron.suites`). Where that is not this build's (`pq` or not), the verify
+prompt and Settings say that they will not appear here; nothing is shared between the two.
 
 ## Source layout
 

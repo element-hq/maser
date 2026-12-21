@@ -1096,6 +1096,12 @@ impl eframe::App for Maser {
                         }
                     }
                     Some(("bootstrap", pw)) => self.send(Cmd::Bootstrap(pw.to_owned())),
+                    // reset:<password> resets the identity, as the verify prompt's button does
+                    // once confirmed (the new recovery key is logged).
+                    Some(("reset", pw)) => {
+                        self.verify = Verify::Busy(tr("Resetting…").into());
+                        self.send(Cmd::Reset(Some(pw.to_owned())));
+                    }
                     // Hadron (the first account's): setup makes its recovery key (logged), as
                     // Settings, Transport does; admit:<code> lets a device into its mixnet group.
                     // joininvite accepts the first invitation in the room list.
