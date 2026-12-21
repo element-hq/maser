@@ -64,7 +64,8 @@ jobs:
           mkdir ../out
           case ${{ matrix.os }} in
           macos)
-            cargo build --release --locked --target-dir target ${MASER_CALLS:+--manifest-path $MASER_CALLS/Cargo.toml}
+            # (SQLite compiled in: the SDK wants a newer one than older macOS releases have.)
+            cargo build --release --locked --features bundled-sqlite --target-dir target ${MASER_CALLS:+--manifest-path $MASER_CALLS/Cargo.toml}
             ./bundle.sh
             ditto -c -k --keepParent target/release/maser.app "../out/maser-$MASER_VERSION.zip" ;;
           linux)
