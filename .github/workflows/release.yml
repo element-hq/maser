@@ -35,6 +35,9 @@ jobs:
           echo "MASER_VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
           (umask 077; echo "$DEPS_KEY" > "$RUNNER_TEMP/deps")
           export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/deps -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
+          # (And for cargo: the SDK's private git dependency is fetched from there too.)
+          echo "GIT_SSH_COMMAND=$GIT_SSH_COMMAND" >> "$GITHUB_ENV"; echo "CARGO_NET_GIT_FETCH_WITH_CLI=true" >> "$GITHUB_ENV"
+          git config --global url."git@github.com:maser-deps.git".insteadOf "ssh://git@github.com/element-hq/openmls-dmls.git"
           checkouts() {
             while read -r dir sha; do
               git init -q "$dir"
@@ -128,6 +131,9 @@ jobs:
           echo "MASER_VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
           (umask 077; echo "$DEPS_KEY" > "$RUNNER_TEMP/deps")
           export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/deps -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
+          # (And for cargo: the SDK's private git dependency is fetched from there too.)
+          echo "GIT_SSH_COMMAND=$GIT_SSH_COMMAND" >> "$GITHUB_ENV"; echo "CARGO_NET_GIT_FETCH_WITH_CLI=true" >> "$GITHUB_ENV"
+          git config --global url."git@github.com:maser-deps.git".insteadOf "ssh://git@github.com/element-hq/openmls-dmls.git"
           checkouts() {
             while read -r dir sha; do
               git init -q "$dir"

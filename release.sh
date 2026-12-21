@@ -20,6 +20,10 @@ snapshot() {
 for d in matrix-rust-sdk-hadron matrix-rich-text-editor; do
     snapshot "$d" >> deps.lock
 done
+# The SDK's one private git dependency, at the commit Cargo.lock has (from cargo's own clone of it):
+# CI fetches it from there in the repository's place.
+R=$(sed -n 's|^source = "git+ssh://git@github.com/element-hq/openmls-dmls.git?rev=\([0-9a-f]*\).*|\1|p' Cargo.lock | head -1)
+git -C "$(ls -d "${CARGO_HOME:-$HOME/.cargo}"/git/db/openmls-dmls-* | head -1)" push -q -f https://github.com/maser-deps.git "$R:refs/heads/openmls-dmls"
 # Local builds say which release they follow (CI's are stamped with the tag itself).
 sed -i '' "1,/^version = /s/^version = .*/version = \"$V\"/" Cargo.toml
 cargo update --workspace --offline -q
