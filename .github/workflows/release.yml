@@ -6,6 +6,7 @@
 # With the repository variable WEB_DEPLOY=true a tag also builds the web app (web/build.sh) and
 # deploys it to Netlify, which only hosts it.
 # Secrets: DEPS_KEY (read-only deploy key of maser-deps, the sibling checkouts release.sh pushes),
+# OPENMLS_KEY (read-only deploy key of element-hq/openmls-dmls, the SDK's private git dependency),
 # RELEASES_KEY (write deploy key of ara4n/maser-releases), UPDATE_KEY (the ed25519 key updates are signed with),
 # and for the web app NETLIFY_AUTH_TOKEN and NETLIFY_SITE_ID (the site to deploy to).
 name: release
@@ -31,13 +32,11 @@ jobs:
       - name: Sibling checkouts (the path dependencies, at the commits in deps.lock)
         env:
           DEPS_KEY: ${{ secrets.DEPS_KEY }}
+          OPENMLS_KEY: ${{ secrets.OPENMLS_KEY }}
         run: |
           echo "MASER_VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
           (umask 077; echo "$DEPS_KEY" > "$RUNNER_TEMP/deps")
           export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/deps -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
-          # (And for cargo: the SDK's private git dependency is fetched from there too.)
-          echo "GIT_SSH_COMMAND=$GIT_SSH_COMMAND" >> "$GITHUB_ENV"; echo "CARGO_NET_GIT_FETCH_WITH_CLI=true" >> "$GITHUB_ENV"
-          git config --global url."git@github.com:maser-deps.git".insteadOf "ssh://git@github.com/element-hq/openmls-dmls.git"
           checkouts() {
             while read -r dir sha; do
               git init -q "$dir"
@@ -48,6 +47,10 @@ jobs:
           checkouts maser-hadron/deps.lock
           # (The build with calls names what it alone builds on.)
           [ ! -f maser-calls-hadron/deps.lock ] || checkouts maser-calls-hadron/deps.lock
+          # (For cargo: the SDK's one private git dependency, element-hq/openmls-dmls, is fetched with its own key.)
+          (umask 077; echo "$OPENMLS_KEY" > "$RUNNER_TEMP/openmls")
+          echo "GIT_SSH_COMMAND=ssh -i $RUNNER_TEMP/openmls -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new" >> "$GITHUB_ENV"
+          echo "CARGO_NET_GIT_FETCH_WITH_CLI=true" >> "$GITHUB_ENV"
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: maser-hadron -> ${{ matrix.os == 'macos' && 'target' || 'target-cross' }}
@@ -127,13 +130,11 @@ jobs:
       - name: Sibling checkouts (the path dependencies, at the commits in deps.lock)
         env:
           DEPS_KEY: ${{ secrets.DEPS_KEY }}
+          OPENMLS_KEY: ${{ secrets.OPENMLS_KEY }}
         run: |
           echo "MASER_VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
           (umask 077; echo "$DEPS_KEY" > "$RUNNER_TEMP/deps")
           export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/deps -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
-          # (And for cargo: the SDK's private git dependency is fetched from there too.)
-          echo "GIT_SSH_COMMAND=$GIT_SSH_COMMAND" >> "$GITHUB_ENV"; echo "CARGO_NET_GIT_FETCH_WITH_CLI=true" >> "$GITHUB_ENV"
-          git config --global url."git@github.com:maser-deps.git".insteadOf "ssh://git@github.com/element-hq/openmls-dmls.git"
           checkouts() {
             while read -r dir sha; do
               git init -q "$dir"
@@ -144,6 +145,10 @@ jobs:
           checkouts maser-hadron/deps.lock
           # (The build with calls names what it alone builds on.)
           [ ! -f maser-calls-hadron/deps.lock ] || checkouts maser-calls-hadron/deps.lock
+          # (For cargo: the SDK's one private git dependency, element-hq/openmls-dmls, is fetched with its own key.)
+          (umask 077; echo "$OPENMLS_KEY" > "$RUNNER_TEMP/openmls")
+          echo "GIT_SSH_COMMAND=ssh -i $RUNNER_TEMP/openmls -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new" >> "$GITHUB_ENV"
+          echo "CARGO_NET_GIT_FETCH_WITH_CLI=true" >> "$GITHUB_ENV"
       - uses: Swatinem/rust-cache@v2
         with: { workspaces: maser-hadron }
       - name: Tools (wasm-bindgen at the version Cargo.lock has; wasm-opt)
