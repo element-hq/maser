@@ -87,6 +87,8 @@ pub(crate) struct Form {
     pub(crate) vouchers: HashMap<OwnedUserId, Option<String>>,
     /// Recovery keys just made (or why one could not be), by account.
     pub(crate) keys: HashMap<OwnedUserId, anyhow_lite::Result<String>>,
+    /// Whose was made last, until the settings have scrolled to it.
+    pub(crate) fresh: Option<OwnedUserId>,
     /// A code being typed, to admit its device, and what came of the last.
     pub(crate) admit: String,
     pub(crate) admitted: String,

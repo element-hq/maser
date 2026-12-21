@@ -2356,6 +2356,7 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                                     Err(e) => note(&format!("hadron: no recovery: {e}")),
                                 }
                                 ui.send(move |m| {
+                                    m.hadron.fresh = Some(u.clone());
                                     m.hadron.keys.insert(u, r);
                                 });
                             });

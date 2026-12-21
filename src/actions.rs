@@ -573,6 +573,11 @@ impl Maser {
                     Some(Err(e)) => help(ui, e),
                     None => {}
                 }
+                // (Below the fold of a list that has more than one account's: brought into view.)
+                if self.hadron.fresh.as_ref() == Some(&a.user) {
+                    self.hadron.fresh = None;
+                    ui.scroll_to_cursor(Some(egui::Align::BOTTOM));
+                }
             });
         }
     }
