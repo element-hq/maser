@@ -103,11 +103,12 @@ js-sys = "0.3"
 web-sys = { version = "0.3", features = ["Window", "Document", "Element", "HtmlCanvasElement", "Storage", "Location", "BroadcastChannel", "MessageEvent", "console", "HtmlElement", "HtmlMediaElement", "HtmlVideoElement", "CssStyleDeclaration", "Blob", "Url", "File", "FileList", "HtmlInputElement", "HtmlAnchorElement"] }
 
 [features]
-default = ["iroh"]
+default = ["iroh", "pq"]
 iroh = ["dep:matrix-sdk-portable-iroh"]
 pigeonhole = ["dep:matrix-sdk-portable-pigeonhole"]
 # X-Wing (post-quantum) in hadron rooms' MLS, as Element X's Tachyon builds have: the two
-# ciphersuites do not interoperate, so every device in a room is built one way.
+# ciphersuites do not interoperate, so every device in a room is built one way. On by default;
+# an X25519 build is `--no-default-features --features iroh`.
 pq = ["matrix-sdk/experimental-hadron-pq"]
 ffmpeg = ["dep:rusty_ffmpeg"]
 # SQLite compiled in, where there is no system one to link (cross.sh).

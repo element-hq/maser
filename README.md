@@ -161,8 +161,9 @@ contact code`) with `contact:<code>` (adds whose it is). `reset:<password>` rese
 identity as the verify prompt's button does (the new recovery key is logged).
 
 An account says which key agreement its invisible chats use (account data
-`org.matrix.experimental.hadron.suites`). Where that is not this build's (`pq` or not), the verify
-prompt and Settings say that they will not appear here; nothing is shared between the two.
+`org.matrix.experimental.hadron.suites`). Where that is not this build's (X-Wing by default; X25519
+with `--no-default-features --features iroh`), the verify prompt and Settings say that they will
+not appear here; nothing is shared between the two.
 
 ## Source layout
 
