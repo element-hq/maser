@@ -311,6 +311,25 @@ pub(crate) async fn recover(client: &Client, key: &str) -> anyhow_lite::Result<(
     Ok(())
 }
 
+/// After the recovery key is given: an account whose recovery another client set up has no
+/// succession key in it (so its leaf goes into no room), and one is made and put there now.
+pub(crate) async fn pin(client: &Client, key: &str) {
+    let Ok(store) = client
+        .encryption()
+        .secret_storage()
+        .open_secret_store(key)
+        .await
+    else {
+        return;
+    };
+    if let Ok(None) = store
+        .get_secret(matrix_sdk::photon::Photon::SUCCESSION_SECRET)
+        .await
+    {
+        client.photon().store_succession_key(&store).await;
+    }
+}
+
 /// A hadron room, with those invited: made on this device, with no server asked.
 pub(crate) async fn create_room(
     client: &Client,

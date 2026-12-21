@@ -2148,6 +2148,9 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                                         .await
                                         .map_err(|e| e.to_string()),
                                 };
+                                if r.is_ok() {
+                                    transport::pin(&client, &key).await;
+                                }
                                 let v = match r {
                                     Ok(()) => Verify::Done,
                                     Err(e) => Verify::Failed(tf!("Recovery failed: {e}", e)),
