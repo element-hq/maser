@@ -61,19 +61,20 @@ jobs:
           rustup update stable && rustup default stable
           # (With calls, where release.sh pushed the crate that has them.)
           [ ! -d ../maser-calls-hadron ] || export MASER_CALLS=../maser-calls-hadron
+          # (X-Wing in invisible chats, as Element's Tachyon builds have: the feature pq.)
           mkdir ../out
           case ${{ matrix.os }} in
           macos)
-            cargo build --release --locked --target-dir target ${MASER_CALLS:+--manifest-path $MASER_CALLS/Cargo.toml}
+            cargo build --release --locked --features pq --target-dir target ${MASER_CALLS:+--manifest-path $MASER_CALLS/Cargo.toml}
             ./bundle.sh
             ditto -c -k --keepParent target/release/maser.app "../out/maser-$MASER_VERSION.zip" ;;
           linux)
             brew install zig cargo-zigbuild nasm && rustup target add x86_64-unknown-linux-gnu
-            ./cross.sh linux --locked
+            ./cross.sh linux --locked --features pq
             tar czf "../out/maser-$MASER_VERSION-linux-x86_64.tar.gz" -C target-cross/x86_64-unknown-linux-gnu/release maser ;;
           windows)
             brew install zig cargo-zigbuild && rustup target add x86_64-pc-windows-gnu
-            ./cross.sh windows --locked
+            ./cross.sh windows --locked --features pq
             zip -j "../out/maser-$MASER_VERSION-windows-x86_64.zip" target-cross/x86_64-pc-windows-gnu/release/maser.exe ;;
           esac
       - uses: actions/upload-artifact@v4
