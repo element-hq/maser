@@ -662,6 +662,8 @@ impl Maser {
         let mut accounts: Vec<(usize, Account)> =
             self.accounts.clone().into_iter().enumerate().collect();
         accounts.sort_by_key(|(_, a)| self.rail_rank(a.user.as_str()));
+        // (With one account there is nothing to switch between: a click is its menu.)
+        let only = accounts.len() == 1;
         for (n, a) in accounts {
             let on = self.account_on(&a.user);
             let resp = self
@@ -675,10 +677,9 @@ impl Maser {
                 resp.dragged(),
                 resp.drag_stopped(),
             ));
-            if resp.secondary_clicked() {
+            if resp.secondary_clicked() || (only && resp.clicked()) {
                 egui::Popup::open_id(ui.ctx(), egui::Popup::default_response_id(&resp));
-            }
-            if resp.clicked() {
+            } else if resp.clicked() {
                 if ui.input(|i| i.modifiers.shift) {
                     self.set_account(&a.user, None, Some(!on));
                 } else {
