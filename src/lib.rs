@@ -861,6 +861,9 @@ enum Cmd {
     /// Recovery key: restores the cross-signing secrets (so this device signs itself) and key
     /// backup.
     Recover(String),
+    /// Replace the account's cryptographic identity (nothing left to prove this device by), and
+    /// set up recovery for the new one. With the account's password, once the server asked.
+    Reset(Option<String>),
     /// Ask the user's other devices to verify this one (emoji SAS).
     Verify,
     /// Ask that user to verify with us (emoji SAS), in our direct chat with them.
@@ -905,6 +908,11 @@ enum Verify {
     Emoji(Vec<(&'static str, &'static str)>),
     Done,
     Failed(String),
+    /// Reset the account's cryptographic identity: asked whether to, asked for the password
+    /// (a server that wants one for it), and the recovery key the new identity was given.
+    Reset,
+    Password,
+    Key(String),
 }
 
 /// What `session.json` holds: homeserver + either auth API's session.

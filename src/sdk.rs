@@ -2193,6 +2193,7 @@ pub(crate) async fn verify_flow(
                     Verify::Emoji(_) => "emoji",
                     Verify::Done => "done",
                     Verify::Failed(e) => e,
+                    Verify::Reset | Verify::Password | Verify::Key(_) => "reset",
                 }
             );
         }

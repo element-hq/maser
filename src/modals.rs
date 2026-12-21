@@ -382,6 +382,7 @@ impl Maser {
                     Verify::Emoji(_) => "emoji",
                     Verify::Done => "done",
                     Verify::Failed(_) => "failed",
+                    Verify::Reset | Verify::Password | Verify::Key(_) => "reset",
                 }
             );
         }
@@ -436,8 +437,69 @@ impl Maser {
                             send = Some(Cmd::Verify);
                         }
                         ui.add_space(SPACE_3X);
+                        // (With no homeserver there is no identity on one to replace.)
+                        let portable = self.accounts.iter().any(|a| {
+                            Some(&a.user) == self.verify_as.as_ref()
+                                && a.transport.pigeonhole.is_some()
+                        });
+                        if !portable
+                            && ui
+                                .add(action(tr("Reset identity…"), Act::Destructive))
+                                .clicked()
+                        {
+                            self.verify = Verify::Reset;
+                        }
                         if ui.add(action(tr("Log out"), Act::Destructive)).clicked() {
                             self.logging_out = self.verify_as.clone();
+                        }
+                    }
+                    Verify::Reset | Verify::Password => {
+                        let password = self.verify == Verify::Password;
+                        ui.label(
+                            RichText::new(match password {
+                                false => tr("If you have no recovery key and no other device,                                 you can reset your identity. Encrypted messages you can only                                 read with the old recovery key are lost, your other devices                                 must be verified again, and so must you by everyone who had                                 verified you."),
+                                true => tr("Your server wants your password to reset your                                 identity."),
+                            })
+                            .color(c(TEXT_SECONDARY)),
+                        );
+                        ui.add_space(SPACE_3X);
+                        if password {
+                            ui.add(
+                                TextEdit::singleline(&mut self.recovery_key)
+                                    .margin(INPUT)
+                                    .hint_text(tr("Password"))
+                                    .password(true)
+                                    .desired_width(f32::INFINITY),
+                            );
+                            ui.add_space(SPACE_1X);
+                        }
+                        let ready = !password || !self.recovery_key.is_empty();
+                        ui.horizontal(|ui| {
+                            ui.add_space((ui.available_width() - 200.0).max(0.0) / 2.0);
+                            if ui
+                                .add_enabled(ready, action(tr("Reset identity"), Act::Destructive))
+                                .clicked()
+                            {
+                                self.verify = Verify::Busy(tr("Resetting…").into());
+                                let pw = std::mem::take(&mut self.recovery_key);
+                                send = Some(Cmd::Reset(password.then_some(pw)));
+                            }
+                            if ui.add(action(tr("Cancel"), Act::Secondary)).clicked() {
+                                self.recovery_key.clear();
+                                self.verify = Verify::Idle;
+                            }
+                        });
+                    }
+                    Verify::Key(key) => {
+                        ui.label(
+                            RichText::new(tr("Your identity is reset. This is your new recovery                             key: what your next device is let in with. Keep it somewhere safe."))
+                            .color(c(TEXT_SECONDARY)),
+                        );
+                        ui.add_space(SPACE_3X);
+                        ui.add(egui::Label::new(RichText::new(key).monospace()).selectable(true));
+                        ui.add_space(SPACE_3X);
+                        if ui.add(action(tr("I have saved it"), Act::Secondary)).clicked() {
+                            self.verify = Verify::Idle;
                         }
                     }
                     Verify::Asked => {

@@ -2159,6 +2159,56 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                             });
                         }
                     }
+                    Cmd::Reset(pw) => {
+                        if let Some(s) = accounts.get(cur) {
+                            let (client, ui) = (s.client.clone(), ui.clone());
+                            crate::spawn(async move {
+                                use matrix_sdk::encryption::CrossSigningResetAuthType as Auth;
+                                let recovery = client.encryption().recovery();
+                                // (None: the server wants a password we were not given.)
+                                let r: anyhow_lite::Result<Option<String>> = async {
+                                    let user = client.user_id().ok_or("not logged in")?.to_owned();
+                                    let handle = recovery
+                                        .reset_identity()
+                                        .await
+                                        .map_err(|e| e.to_string())?;
+                                    if let Some(handle) = handle {
+                                        let auth = match (handle.auth_type(), pw) {
+                                            // Approved on the account service's page, which we
+                                            // open: the reset waits for it (two minutes).
+                                            (Auth::OAuth(o), _) => {
+                                                open_external(o.approval_url.as_str());
+                                                ui.send(|m| {
+                                                    m.verify = Verify::Busy(
+                                                        tr("Approve the reset in your browser…")
+                                                            .into(),
+                                                    )
+                                                });
+                                                o.as_auth_data()
+                                            }
+                                            (Auth::Uiaa(u), Some(pw)) => {
+                                                u.as_password_auth_data(user.into(), pw)
+                                            }
+                                            (Auth::Uiaa(_), None) => {
+                                                handle.cancel().await;
+                                                return Ok(None);
+                                            }
+                                        };
+                                        handle.reset(auth).await.map_err(|e| e.to_string())?;
+                                    }
+                                    let key = recovery.enable().await.map_err(|e| e.to_string())?;
+                                    Ok(Some(key))
+                                }
+                                .await;
+                                let v = match r {
+                                    Ok(Some(key)) => Verify::Key(key),
+                                    Ok(None) => Verify::Password,
+                                    Err(e) => Verify::Failed(tf!("Reset failed: {e}", e)),
+                                };
+                                ui.send(move |m| m.verify = v);
+                            });
+                        }
+                    }
                     Cmd::Verify => {
                         if let Some(s) = accounts.get(cur) {
                             let (client, ui, slot) = (s.client.clone(), ui.clone(), s.sas.clone());
