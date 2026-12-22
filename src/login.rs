@@ -238,7 +238,8 @@ impl Maser {
                 ui.small(tr("Discovering login mechanisms…"));
                 return;
             };
-            if transport::IROH {
+            transport::hadron(ui, &mut self.hadron.login.hadron);
+            if self.hadron.login.hadron && transport::IROH {
                 transport::route(ui, &mut self.hadron.login.iroh);
             }
             if !oidc {

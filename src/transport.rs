@@ -47,6 +47,10 @@ pub(crate) struct Pigeonhole {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Transport {
+    /// Whether the account has hadron rooms at all. Off unless chosen: an account without
+    /// takes no part in them (and makes no hadron identity when its recovery is set up).
+    #[serde(default)]
+    pub(crate) hadron: bool,
     #[serde(default)]
     pub(crate) iroh: Iroh,
     /// `None`: Matrix (the homeserver's to-device messages).
@@ -55,8 +59,13 @@ pub(crate) struct Transport {
 }
 
 impl Transport {
-    /// An account's, as saved (Matrix alone if never). `MASER_IROH=off|lan|relay` overrides
-    /// the route, for tests.
+    /// Whether hadron is on: chosen, or all there is (an account with no homeserver).
+    pub(crate) fn on(&self) -> bool {
+        self.hadron || self.pigeonhole.is_some()
+    }
+
+    /// An account's, as saved (Matrix alone, without hadron, if never). `MASER_HADRON=on|off`
+    /// and `MASER_IROH=off|lan|relay` override it, for tests.
     pub(crate) fn load(dir: &std::path::Path) -> Transport {
         let mut t: Transport = files::read(&dir.join("transport.json"))
             .and_then(|b| serde_json::from_slice(&b).ok())
@@ -66,6 +75,9 @@ impl Transport {
             .and_then(|v| serde_json::from_value(v.into()).ok())
         {
             t.iroh = iroh;
+        }
+        if let Ok(v) = crate::env::var("MASER_HADRON") {
+            t.hadron = v == "on";
         }
         t
     }
@@ -99,6 +111,21 @@ pub(crate) struct Form {
     pub(crate) codes: HashMap<OwnedUserId, anyhow_lite::Result<String>>,
     pub(crate) contact: String,
     pub(crate) contacted: String,
+}
+
+/// Whether an account has hadron rooms. True if it was changed.
+pub(crate) fn hadron(ui: &mut egui::Ui, on: &mut bool) -> bool {
+    let was = *on;
+    toggle(
+        ui,
+        on,
+        tr("Invisible chats (Hadron)"),
+        tr(
+            "Rooms kept only on their members' devices, which no server sees. Experimental. A \
+             change takes effect when maser next starts.",
+        ),
+    );
+    was != *on
 }
 
 /// The choice of a direct route. True if it was changed.
@@ -226,6 +253,10 @@ pub(crate) async fn connect(client: &Client, dir: &std::path::Path) -> anyhow_li
         config: config.clone(),
         ..Default::default()
     };
+    if !config.on() {
+        client.set_photon_off(true);
+        return Ok(live);
+    }
     if let Some(p) = &config.pigeonhole {
         #[cfg(all(feature = "pigeonhole", not(target_arch = "wasm32")))]
         {

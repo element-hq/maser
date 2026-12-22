@@ -356,10 +356,15 @@ impl Maser {
                                 tr("Standard: a room on your homeserver"),
                             );
                         }
-                        ui.horizontal(|ui| {
-                            radio(ui, &mut f.hadron, true, tr("Invisible chat (Hadron)"));
-                            self.invisible_mark(ui, 16.0);
-                        });
+                        // (Where some account has them on.)
+                        // ponytail: not asked of the account the room is made on; it says why
+                        // when that one has them off.
+                        if self.accounts.iter().any(|a| a.transport.on()) {
+                            ui.horizontal(|ui| {
+                                radio(ui, &mut f.hadron, true, tr("Invisible chat (Hadron)"));
+                                self.invisible_mark(ui, 16.0);
+                            });
+                        }
                         if f.hadron {
                             help(
                                 ui,

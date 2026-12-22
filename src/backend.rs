@@ -2403,6 +2403,12 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                             });
                         }
                     }
+                    Cmd::SetHadron(u, on) => {
+                        if let Some(s) = accounts.iter_mut().find(|s| is(s, &u)) {
+                            s.transport.config.hadron = on;
+                            s.transport.config.save(&s.dir);
+                        }
+                    }
                     Cmd::SetIroh(u, iroh) => {
                         if let Some(s) = accounts.iter_mut().find(|s| is(s, &u)) {
                             s.transport.config.iroh = iroh;

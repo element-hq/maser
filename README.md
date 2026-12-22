@@ -152,7 +152,8 @@ MASER_OPEN="room name" MASER_KEYS="appsettings" maser --screenshot out.png --wai
 `MASER_TRACE=1` logs timeline, scroll and sync state. The hooks are listed feature by feature in
 [NOTES.md](NOTES.md). Use a throwaway `HOME`: tests act on whatever session is in `~/.maser`.
 
-For hadron: `MASER_IROH=off|lan|relay` overrides an account's route, and
+For hadron: `MASER_HADRON=on|off` overrides whether an account has it (off unless switched on at
+login or in Settings, Transport), `MASER_IROH=off|lan|relay` overrides its route, and
 `MASER_PIGEONHOLE="@user:domain <daemon> <group> [found] [mls]"` logs in on a mixnet (`mls`:
 rooms are hadron's, in one shared group). Hooks: `setup` (recovery; the key is logged), `hadron`
 (the switch, in `dialog:create`), `joininvite` (accepts the first invitation), `admit:<code>`

@@ -122,6 +122,7 @@ const SETTINGS: [(usize, Setting, &[&str]); 14] = [
         &[
             "Hadron rooms are encrypted with MLS and held by their members' devices, not by a \
              server. This is what carries each account's.",
+            "Invisible chats (Hadron)",
             "Direct route between devices (iroh)",
             "Set up recovery",
             "Admit a device",
@@ -477,6 +478,17 @@ impl Maser {
                             .size(FONT_SIZE_BODY_SM)
                             .color(c(CRITICAL)),
                     );
+                }
+                // (An account with no homeserver has nothing but hadron.)
+                if a.transport.pigeonhole.is_none() {
+                    let mut on = a.transport.hadron;
+                    if transport::hadron(ui, &mut on) {
+                        self.accounts[n].transport.hadron = on;
+                        self.send(Cmd::SetHadron(a.user.clone(), on));
+                    }
+                    if !on {
+                        return;
+                    }
                 }
                 let mut iroh = a.transport.iroh;
                 if IROH && route(ui, &mut iroh) {

@@ -433,8 +433,11 @@ impl Sdk {
         let transport = transport::connect(&client, &dir).await?;
         // Invisible chats in a key agreement this build has not: said, where the user would
         // otherwise look for them.
-        let (ui2, client2) = (ui.clone(), client.clone());
+        let (ui2, client2, on) = (ui.clone(), client.clone(), transport.config.on());
         crate::spawn(async move {
+            if !on {
+                return;
+            }
             if let (Some(theirs), Some(me)) = (
                 transport::foreign(&client2).await,
                 client2.user_id().map(ToOwned::to_owned),
