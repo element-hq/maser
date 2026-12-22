@@ -1111,6 +1111,20 @@ impl eframe::App for Maser {
                             self.send_as(r.who.first().cloned(), Cmd::Rooms(cmd));
                         }
                     }
+                    // hadronon switches it on for the first account, as Settings, Transport does;
+                    // takeup:<key> gives its recovery key there (_ for a space).
+                    None if k == "hadronon" => {
+                        if let Some(a) = self.accounts.first_mut() {
+                            a.transport.hadron = true;
+                            let user = a.user.clone();
+                            self.send(Cmd::SetHadron(user, true));
+                        }
+                    }
+                    Some(("takeup", key)) => {
+                        if let Some(a) = self.accounts.first() {
+                            self.send(Cmd::TakeUp(a.user.clone(), key.replace('_', " ")));
+                        }
+                    }
                     None if k == "setup" => {
                         if let Some(a) = self.accounts.first() {
                             self.send(Cmd::SetUp(a.user.clone()));

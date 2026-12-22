@@ -747,8 +747,10 @@ enum Cmd {
         hs: String,
         transport: transport::Transport,
     },
-    /// Whether that account has hadron rooms, from its next start.
+    /// Whether that account has hadron rooms: on at once, off from its next start.
     SetHadron(OwnedUserId, bool),
+    /// Give that account's recovery key, for its device here to take up its hadron rooms.
+    TakeUp(OwnedUserId, String),
     /// Whether that account has a direct route (iroh) beside its server, from its next start.
     SetIroh(OwnedUserId, transport::Iroh),
     /// Give the device whose code this is a place in that account's mixnet group.

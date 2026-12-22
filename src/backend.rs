@@ -2362,6 +2362,7 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                                     m.hadron.fresh = Some(u.clone());
                                     m.hadron.keys.insert(u, r);
                                 });
+                                transport::check(&client, &ui).await;
                             });
                         }
                     }
@@ -2407,6 +2408,37 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                         if let Some(s) = accounts.iter_mut().find(|s| is(s, &u)) {
                             s.transport.config.hadron = on;
                             s.transport.config.save(&s.dir);
+                            if on {
+                                if !s.transport.started {
+                                    s.transport.started = true;
+                                    transport::start(&s.client, &s.transport.config);
+                                }
+                                let (client, ui) = (s.client.clone(), ui.clone());
+                                crate::spawn(async move { transport::check(&client, &ui).await });
+                            } else {
+                                ui.send(move |m| drop(m.hadron.unready.remove(&u)));
+                            }
+                        }
+                    }
+                    Cmd::TakeUp(u, key) => {
+                        if let Some(s) = accounts.iter().find(|s| is(s, &u)) {
+                            let (client, ui) = (s.client.clone(), ui.clone());
+                            crate::spawn(async move {
+                                let r = client.encryption().recovery().recover(&key).await;
+                                if r.is_ok() {
+                                    transport::pin(&client, &key).await;
+                                }
+                                let said = match r {
+                                    // (Its devices are asked first, for a few seconds.)
+                                    Ok(()) => {
+                                        tr("Taking up this account's invisible chats…").into()
+                                    }
+                                    Err(e) => tf!("Recovery failed: {e}", e),
+                                };
+                                ui.send(move |m| m.hadron.took = said);
+                                crate::sleep(Duration::from_secs(15)).await;
+                                transport::check(&client, &ui).await;
+                            });
                         }
                     }
                     Cmd::SetIroh(u, iroh) => {

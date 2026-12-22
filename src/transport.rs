@@ -97,6 +97,12 @@ pub(crate) struct Form {
     /// Accounts waiting for a place in their mixnet group, and the code to hand one of its
     /// members once there is one.
     pub(crate) vouchers: HashMap<OwnedUserId, Option<String>>,
+    /// Accounts with hadron on whose device here cannot take part yet (it holds no leaf of the
+    /// user's): whether the account has recovery set up (so the key is what is wanted), and
+    /// the key being typed, and what came of the last.
+    pub(crate) unready: HashMap<OwnedUserId, bool>,
+    pub(crate) key: String,
+    pub(crate) took: String,
     /// Recovery keys just made (or why one could not be), by account.
     pub(crate) keys: HashMap<OwnedUserId, anyhow_lite::Result<String>>,
     /// Accounts whose invisible chats are in a key agreement this build does not have: which.
@@ -121,8 +127,8 @@ pub(crate) fn hadron(ui: &mut egui::Ui, on: &mut bool) -> bool {
         on,
         tr("Invisible chats (Hadron)"),
         tr(
-            "Rooms kept only on their members' devices, which no server sees. Experimental. A \
-             change takes effect when maser next starts.",
+            "Rooms kept only on their members' devices, which no server sees. Experimental. \
+             Switching them off takes effect when maser next starts.",
         ),
     );
     was != *on
@@ -161,6 +167,8 @@ pub(crate) fn session(user: &str) -> anyhow_lite::Result<MatrixSession> {
 #[derive(Clone, Default)]
 pub(crate) struct Live {
     pub(crate) config: Transport,
+    /// Hadron's traffic has been started in this run (`start`).
+    pub(crate) started: bool,
     #[cfg(all(feature = "pigeonhole", not(target_arch = "wasm32")))]
     pub(crate) pigeonhole: Option<Arc<matrix_sdk_portable_pigeonhole::PigeonholeTransport>>,
 }
@@ -257,6 +265,7 @@ pub(crate) async fn connect(client: &Client, dir: &std::path::Path) -> anyhow_li
         client.set_photon_off(true);
         return Ok(live);
     }
+    live.started = true;
     if let Some(p) = &config.pigeonhole {
         #[cfg(all(feature = "pigeonhole", not(target_arch = "wasm32")))]
         {
@@ -295,6 +304,34 @@ pub(crate) async fn connect(client: &Client, dir: &std::path::Path) -> anyhow_li
             return Err(tr("This build of maser has no Pigeonhole transport").to_owned());
         }
     }
+    start(client, &config);
+    Ok(live)
+}
+
+/// Whether the account's device here can take part in hadron rooms, told to the view (which
+/// asks for what is missing: recovery set up, or the recovery key).
+pub(crate) async fn check(client: &Client, ui: &UiSender) {
+    let Some(me) = client.user_id().map(ToOwned::to_owned) else {
+        return;
+    };
+    let enc = client.encryption();
+    enc.wait_for_e2ee_initialization_tasks().await;
+    let ready = client.photon().ready().await;
+    let recovery = enc.secret_storage().is_enabled().await.unwrap_or(false);
+    note(&format!(
+        "hadron: {me} ready {ready}, recovery set up {recovery}"
+    ));
+    ui.send(move |m| {
+        match ready {
+            true => m.hadron.unready.remove(&me),
+            false => m.hadron.unready.insert(me, recovery),
+        };
+    });
+}
+
+/// Hadron's traffic for an account that has it on: at launch, or once it is switched on.
+pub(crate) fn start(client: &Client, config: &Transport) {
+    client.set_photon_off(false);
     // (Its handlers: invites, Welcomes and events arrive as to-device messages.)
     let _ = client.photon();
     // Off the launch: opening the route tells the members of our rooms where we are, which
@@ -332,7 +369,6 @@ pub(crate) async fn connect(client: &Client, dir: &std::path::Path) -> anyhow_li
             crate::sleep(Duration::from_secs(60)).await;
         }
     });
-    Ok(live)
 }
 
 /// A user's first device on a transport with no homeserver: a cross-signing identity, secret

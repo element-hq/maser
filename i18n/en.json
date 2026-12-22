@@ -508,7 +508,6 @@
   "Rooms as groups of their own": "Rooms as groups of their own",
   "No MLS, and far less for the mixnet to carry; the group above is then only your own devices'. Otherwise everyone meets in that one group.": "No MLS, and far less for the mixnet to carry; the group above is then only your own devices'. Otherwise everyone meets in that one group.",
   "Invisible chats (Hadron)": "Invisible chats (Hadron)",
-  "Rooms kept only on their members' devices, which no server sees. Experimental. A change takes effect when maser next starts.": "Rooms kept only on their members' devices, which no server sees. Experimental. A change takes effect when maser next starts.",
   "This build has no calls.": "This build has no calls.",
   "Approve the reset in your browser…": "Approve the reset in your browser…",
   "Reset failed: {e}": "Reset failed: {e}",
@@ -532,5 +531,9 @@
   "Reset identity": "Reset identity",
   "Resetting…": "Resetting…",
   "Your identity is reset. This is your new recovery                             key: what your next device is let in with. Keep it somewhere safe.": "Your identity is reset. This is your new recovery                             key: what your next device is let in with. Keep it somewhere safe.",
-  "I have saved it": "I have saved it"
+  "I have saved it": "I have saved it",
+  "This device has not taken up this account's invisible chats. Enter the account's recovery key:": "This device has not taken up this account's invisible chats. Enter the account's recovery key:",
+  "Invisible chats need this account's recovery set up first (below).": "Invisible chats need this account's recovery set up first (below).",
+  "Taking up this account's invisible chats…": "Taking up this account's invisible chats…",
+  "Rooms kept only on their members' devices, which no server sees. Experimental. Switching them off takes effect when maser next starts.": "Rooms kept only on their members' devices, which no server sees. Experimental. Switching them off takes effect when maser next starts."
 }

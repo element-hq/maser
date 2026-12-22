@@ -155,7 +155,8 @@ MASER_OPEN="room name" MASER_KEYS="appsettings" maser --screenshot out.png --wai
 For hadron: `MASER_HADRON=on|off` overrides whether an account has it (off unless switched on at
 login or in Settings, Transport), `MASER_IROH=off|lan|relay` overrides its route, and
 `MASER_PIGEONHOLE="@user:domain <daemon> <group> [found] [mls]"` logs in on a mixnet (`mls`:
-rooms are hadron's, in one shared group). Hooks: `setup` (recovery; the key is logged), `hadron`
+rooms are hadron's, in one shared group). Hooks: `hadronon` (switches it on for the first account) and `takeup:<key>` (gives its recovery
+key, for a device that has not taken its invisible chats up), `setup` (recovery; the key is logged), `hadron`
 (the switch, in `dialog:create`), `joininvite` (accepts the first invitation), `admit:<code>`
 (the code a joining device logs as `pigeonhole: voucher`), and `contact` (logs `pigeonhole:
 contact code`) with `contact:<code>` (adds whose it is). `reset:<password>` resets the account's

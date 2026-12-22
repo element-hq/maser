@@ -438,6 +438,9 @@ impl Sdk {
             if !on {
                 return;
             }
+            if !client2.photon().is_portable() {
+                transport::check(&client2, &ui2).await;
+            }
             if let (Some(theirs), Some(me)) = (
                 transport::foreign(&client2).await,
                 client2.user_id().map(ToOwned::to_owned),

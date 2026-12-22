@@ -490,6 +490,36 @@ impl Maser {
                         return;
                     }
                 }
+                match self.hadron.unready.get(&a.user) {
+                    Some(true) => {
+                        help(
+                            ui,
+                            tr(
+                                "This device has not taken up this account's invisible chats. \
+                                 Enter the account's recovery key:",
+                            ),
+                        );
+                        ui.add(
+                            TextEdit::singleline(&mut self.hadron.key)
+                                .margin(INPUT)
+                                .hint_text(tr("Recovery key"))
+                                .desired_width(f32::INFINITY),
+                        );
+                        if ui.add(action(tr("Recover"), Act::Secondary)).clicked()
+                            && !self.hadron.key.trim().is_empty()
+                        {
+                            let key = std::mem::take(&mut self.hadron.key);
+                            self.hadron.took = tr("Recovering…").into();
+                            self.send(Cmd::TakeUp(a.user.clone(), key.trim().to_owned()));
+                        }
+                        help(ui, &self.hadron.took);
+                    }
+                    Some(false) => help(
+                        ui,
+                        tr("Invisible chats need this account's recovery set up first (below)."),
+                    ),
+                    None => {}
+                }
                 let mut iroh = a.transport.iroh;
                 if IROH && route(ui, &mut iroh) {
                     self.accounts[n].transport.iroh = iroh;
