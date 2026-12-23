@@ -1605,6 +1605,12 @@ impl Maser {
             if ui.button(tr("Copy link")).clicked() {
                 ask(self, RoomCmd::Link(id.clone()));
             }
+            if ui
+                .button(RichText::new(tr("Leave room")).color(c(CRITICAL)))
+                .clicked()
+            {
+                ask(self, RoomCmd::Leave(id.clone()));
+            }
         });
         ctx.global_style_mut(|s| s.animation_time = anim);
         if !open {

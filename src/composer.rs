@@ -281,6 +281,12 @@ impl Maser {
         if self.draft.trim().is_empty() {
             return;
         }
+        // /part (or /leave) leaves the room, as the room list's menu does.
+        if matches!(self.draft.trim(), "/part" | "/leave") {
+            self.draft.clear();
+            self.send(Cmd::Rooms(RoomCmd::Leave(room)));
+            return;
+        }
         let body = match self.rich_on() {
             true => self.rich_body(),
             false => pill_expand(&self.draft, &self.draft_pills),
