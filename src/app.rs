@@ -102,6 +102,7 @@ impl Maser {
             update: None,
             update_skipped: None,
             update_status: String::new(),
+            report: Default::default(),
             quit: false,
             list_filter: [false; 4],
             tiles: None,
@@ -1143,6 +1144,8 @@ impl eframe::App for Maser {
                             self.send(Cmd::Contact(a.user.clone(), code));
                         }
                     }
+                    // report:<text> sends a problem report, as the settings' button does.
+                    Some(("report", text)) => self.send(Cmd::Report(text.replace('_', " "))),
                     Some(("say", text)) => {
                         self.draft = text.replace('_', " ");
                         self.send_draft();

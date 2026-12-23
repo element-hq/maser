@@ -761,6 +761,27 @@ pub(crate) async fn backend(mut rx: UnboundedReceiver<Cmd>, ui: UiSender) {
                             s.push_thread_items(&ui);
                         }
                     }
+                    #[cfg(not(target_arch = "wasm32"))]
+                    Cmd::Report(text) => {
+                        let ids = accounts.first().and_then(|s| {
+                            Some((
+                                s.client.user_id()?.to_string(),
+                                s.client.device_id()?.to_string(),
+                            ))
+                        });
+                        let ui = ui.clone();
+                        crate::spawn(async move {
+                            let sent = crate::report::submit(text, ids).await;
+                            ui.send(move |m| match sent {
+                                Ok(()) => {
+                                    m.report = (String::new(), tr("Report sent. Thank you!").into())
+                                }
+                                Err(e) => m.report.1 = tf!("Could not send the report ({e})", e),
+                            });
+                        });
+                    }
+                    #[cfg(target_arch = "wasm32")]
+                    Cmd::Report(_) => {}
                     Cmd::Mute(muted) => {
                         if let Some(c) = accounts.iter().find_map(|s| s.call.as_ref()) {
                             c.set_muted(muted);

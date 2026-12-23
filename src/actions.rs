@@ -22,6 +22,7 @@ enum Setting {
     Emoji,
     Transport,
     About,
+    Report,
 }
 
 /// The settings dialog's tabs.
@@ -39,7 +40,7 @@ const SETTINGS_HEIGHT: f32 = SPACE_64X;
 /// search field finds it by and marks.
 // ponytail: these repeat the literals in `setting`; a setting drawn into a list would end that.
 // Buttons, the language chosen and the version are shown but not searched.
-const SETTINGS: [(usize, Setting, &[&str]); 14] = [
+const SETTINGS: [(usize, Setting, &[&str]); 15] = [
     (0, Setting::Theme, &["Theme", "Dark", "Light"]),
     (
         0,
@@ -129,6 +130,17 @@ const SETTINGS: [(usize, Setting, &[&str]); 14] = [
         ],
     ),
     (5, Setting::About, &["maser"]),
+    (
+        5,
+        Setting::Report,
+        &[
+            "Report a problem",
+            "What went wrong?",
+            "Send report",
+            "Sends what you write here and this app's logs to Element. The logs name your \
+             accounts, devices and rooms.",
+        ],
+    ),
 ];
 
 /// Whether every one of `words` (lower case) is somewhere in `texts`.
@@ -789,6 +801,32 @@ impl Maser {
                     .clicked();
             }
             Setting::Transport => self.transports(ui),
+            Setting::Report => {
+                field_label(ui, tr("Report a problem"));
+                ui.add(
+                    TextEdit::multiline(&mut self.report.0)
+                        .hint_text(tr("What went wrong?"))
+                        .margin(INPUT)
+                        .desired_rows(3)
+                        .desired_width(f32::INFINITY),
+                );
+                help(
+                    ui,
+                    tr(
+                        "Sends what you write here and this app's logs to Element. The logs \
+                         name your accounts, devices and rooms.",
+                    ),
+                );
+                let ready = !self.report.0.trim().is_empty();
+                if ui
+                    .add_enabled(ready, action(tr("Send report"), Act::Secondary))
+                    .clicked()
+                {
+                    self.send(Cmd::Report(self.report.0.clone()));
+                    self.report.1 = tr("Sending…").into();
+                }
+                help(ui, &self.report.1);
+            }
             Setting::About => {
                 field_label(ui, &format!("maser {}", crate::update::VERSION));
                 // (Builds that update themselves: releases, run from the app bundle.)

@@ -33,6 +33,7 @@ mod login;
 mod media;
 mod modals;
 mod panels;
+mod report;
 mod roomlist;
 mod rooms;
 pub mod rtc;
@@ -894,6 +895,8 @@ enum Cmd {
     Mute(bool),
     /// The language changed: the open timelines again, with their state lines in it.
     Retranslate,
+    /// "Report a problem": what the user wrote, sent with the logs.
+    Report(String),
     /// Camera off (true) or on.
     Video(bool),
     /// A member's tile size in physical pixels (simulcast layer choice).
@@ -1245,6 +1248,8 @@ struct Maser {
     update_skipped: Option<String>,
     /// What the last look for one found, for the settings.
     update_status: String,
+    /// "Report a problem": what is being written, and how sending it went.
+    report: (String, String),
     quit: bool,
     /// The room list's filter pill that is on (`Maser::PILLS`), while they are shown.
     list_filter: [bool; 4],
@@ -1447,6 +1452,17 @@ pub fn run() {
     }
     t(); // (The clock launch is timed by starts here.)
     note(&format!("started, version {}", update::VERSION));
+    // The SDK's log lines go where ours do. MASER_LOG chooses which, as RUST_LOG would
+    // (`debug`, `matrix_sdk::event_cache=debug`): by default, what it reports at info and up.
+    // ponytail: the log is cut to size only at launch; rotate while running if a session's
+    // grows too large (a report sends each file's last megabyte).
+    tracing_subscriber::fmt()
+        .with_writer(std::io::stderr)
+        .with_ansi(false)
+        .with_env_filter(tracing_subscriber::EnvFilter::new(
+            std::env::var("MASER_LOG").unwrap_or_else(|_| "info".into()),
+        ))
+        .init();
     rustls::crypto::ring::default_provider()
         .install_default()
         .expect("rustls provider");

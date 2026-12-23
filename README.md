@@ -162,6 +162,13 @@ key, for a device that has not taken its invisible chats up), `setup` (recovery;
 contact code`) with `contact:<code>` (adds whose it is). `reset:<password>` resets the account's
 identity as the verify prompt's button does (the new recovery key is logged).
 
+Logs: the SDK's lines go to stderr with maser's own (`~/.maser/maser.log` when launched as an
+app), at info and up unless `MASER_LOG` says otherwise (`MASER_LOG=debug`, or
+`matrix_sdk::event_cache=debug`, as `RUST_LOG` would). Settings, "Report a problem" sends the
+end of that log to Element's rageshake server, as Element Web's reports go (and under its app id
+for now, labelled `maser`). `MASER_RAGESHAKE_URL` points a test at another server; the hook is
+`report:<text>`.
+
 An account says which key agreement its invisible chats use (account data
 `org.matrix.experimental.hadron.suites`). Where that is not this build's (X-Wing by default; X25519
 with `--no-default-features --features iroh`), the verify prompt and Settings say that they will

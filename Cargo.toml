@@ -37,7 +37,8 @@ futures-util = { version = "0.3", default-features = false }
 # Slippy maps for m.location and live shares. Defaults off: they pull aws-lc-rs; our reqwest/rustls
 # (ring) are shared with the SDK. Vector tiles/pmtiles stay off.
 walkers = { version = "0.65", default-features = false }
-tracing = { version = "0.1", features = ["release_max_level_off"] }
+# (Trace is compiled out of release builds; what is logged is chosen at launch: `MASER_LOG`.)
+tracing = { version = "0.1", features = ["release_max_level_debug"] }
 
 async-trait = "0.1"
 futures-core = "0.3"
@@ -60,6 +61,8 @@ whatlang = "0.16"
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 # The translation models come gzipped (the `bergamot` feature).
 flate2 = { version = "1", optional = true }
+# The SDK's log lines, on stderr with ours (so in ~/.maser/maser.log, which "Report a problem" sends).
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "env-filter", "std"] }
 matrix-sdk = { path = "../matrix-rust-sdk-hadron/crates/matrix-sdk", default-features = false, features = ["experimental-search"] }
 eframe = { version = "0.37", default-features = false, features = ["clipboard", "links", "system_fonts"] }
 tokio = { version = "1", features = ["rt-multi-thread"] }

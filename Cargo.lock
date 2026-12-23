@@ -5014,6 +5014,7 @@ dependencies = [
  "sys-locale",
  "tokio",
  "tracing",
+ "tracing-subscriber",
  "url",
  "walkers",
  "wasm-bindgen",
