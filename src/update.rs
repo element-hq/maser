@@ -64,12 +64,17 @@ fn bundle() -> Option<std::path::PathBuf> {
     (cfg!(target_os = "macos") && app.extension().is_some_and(|e| e == "app")).then_some(app)
 }
 
-/// The manifest to poll, if this build updates itself: released builds, run from a bundle
-/// (MASER_UPDATE_URL points a test at another manifest).
-pub(crate) fn source() -> Option<String> {
-    let test = std::env::var("MASER_UPDATE_URL").ok();
-    (bundle().is_some() && (option_env!("MASER_VERSION").is_some() || test.is_some()))
-        .then(|| test.unwrap_or_else(|| MANIFEST.to_owned()))
+/// The manifest of releases (MASER_UPDATE_URL points a test at another).
+fn manifest() -> String {
+    std::env::var("MASER_UPDATE_URL").unwrap_or_else(|_| MANIFEST.to_owned())
+}
+
+/// Whether this build updates itself: released builds (or a test's), run from a bundle. Others
+/// only say that there is a newer one, and only when asked.
+fn applies() -> bool {
+    let known =
+        option_env!("MASER_VERSION").is_some() || std::env::var_os("MASER_UPDATE_URL").is_some();
+    bundle().is_some() && known
 }
 
 /// Settings' "Check for updates": the poll below, now.
@@ -78,12 +83,20 @@ pub(crate) fn check() {
     CHECK.notify_one();
 }
 
-/// Look for a newer release now, every few minutes and when asked, offering it (once: not again
-/// after "Later", until asked), and saying what was found for the settings to show.
+/// Look for a newer release when asked and, in a build that updates itself, now and every few
+/// minutes, offering it there (once: not again after "Later", until asked), and saying what was
+/// found for the settings to show.
 pub(crate) fn watch(ui: UiSender) {
-    let Some(url) = source() else { return };
+    // (Not in a browser: the page is the build.)
+    if cfg!(target_arch = "wasm32") {
+        return;
+    }
+    let (url, auto) = (manifest(), applies());
     tokio::spawn(async move {
         loop {
+            if !auto {
+                CHECK.notified().await;
+            }
             let got = async {
                 matrix_sdk::reqwest::get(&url)
                     .await
@@ -103,7 +116,9 @@ pub(crate) fn watch(ui: UiSender) {
                 }
                 Some(u) => {
                     m.update_status = tf!("maser {0} is available", 0 = u.version);
-                    if m.update_skipped.as_deref() != Some(&u.version)
+                    m.update_notes = Some(u.notes_url.clone());
+                    if auto
+                        && m.update_skipped.as_deref() != Some(&u.version)
                         && m.update
                             .as_ref()
                             .is_none_or(|x| x.state.is_none() && x.version != u.version)
@@ -112,7 +127,9 @@ pub(crate) fn watch(ui: UiSender) {
                     }
                 }
             });
-            tokio::select! { _ = tokio::time::sleep(POLL) => {}, _ = CHECK.notified() => {} }
+            if auto {
+                tokio::select! { _ = tokio::time::sleep(POLL) => {}, _ = CHECK.notified() => {} }
+            }
         }
     });
 }

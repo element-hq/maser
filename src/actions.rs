@@ -129,7 +129,7 @@ const SETTINGS: [(usize, Setting, &[&str]); 15] = [
             "Admit a device",
         ],
     ),
-    (5, Setting::About, &["maser"]),
+    (5, Setting::About, &["maser", "Check for updates"]),
     (
         5,
         Setting::Report,
@@ -829,9 +829,13 @@ impl Maser {
             }
             Setting::About => {
                 field_label(ui, &format!("maser {}", crate::update::VERSION));
-                // (Builds that update themselves: releases, run from the app bundle.)
-                if crate::update::source().is_some() {
+                // (A build that updates itself, a release run from the app bundle, then offers
+                // what it finds; others say that there is one, with its page.)
+                if cfg!(not(target_arch = "wasm32")) {
                     help(ui, &self.update_status);
+                    if let Some(url) = &self.update_notes {
+                        ui.hyperlink_to(tr("What's new"), url);
+                    }
                     // Asked for: one declined with "Later" is offered again.
                     if ui
                         .add(action(tr("Check for updates"), Act::Secondary))
@@ -839,6 +843,7 @@ impl Maser {
                     {
                         self.update_skipped = None;
                         self.update_status = tr("Checking…").into();
+                        self.update_notes = None;
                         crate::update::check();
                     }
                 }

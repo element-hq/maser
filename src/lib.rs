@@ -1248,6 +1248,8 @@ struct Maser {
     update_skipped: Option<String>,
     /// What the last look for one found, for the settings.
     update_status: String,
+    /// The newer release's page, once one was found.
+    update_notes: Option<String>,
     /// "Report a problem": what is being written, and how sending it went.
     report: (String, String),
     quit: bool,

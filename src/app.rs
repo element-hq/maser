@@ -102,6 +102,7 @@ impl Maser {
             update: None,
             update_skipped: None,
             update_status: String::new(),
+            update_notes: None,
             report: Default::default(),
             quit: false,
             list_filter: [false; 4],
@@ -1144,6 +1145,8 @@ impl eframe::App for Maser {
                             self.send(Cmd::Contact(a.user.clone(), code));
                         }
                     }
+                    // checkupdate looks for a newer release, as the settings' button does.
+                    None if k == "checkupdate" => crate::update::check(),
                     // report:<text> sends a problem report, as the settings' button does.
                     Some(("report", text)) => self.send(Cmd::Report(text.replace('_', " "))),
                     Some(("say", text)) => {
