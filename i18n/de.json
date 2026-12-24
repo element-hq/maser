@@ -297,7 +297,7 @@
   "The release has no valid signature": "Die Veröffentlichung hat keine gültige Signatur",
   "The release has no download": "Die Veröffentlichung enthält keinen Download",
   "No home folder": "Kein Benutzerordner",
-  "Waiting for your browser to download it (signed in to GitHub, with access to maser)…": "Warte darauf, dass dein Browser sie herunterlädt (bei GitHub angemeldet, mit Zugriff auf maser)…",
+  "Waiting for your browser to download it…": "Warte darauf, dass dein Browser sie herunterlädt…",
   "Installing…": "Installation…",
   "Could not unpack beside the app": "Entpacken neben der App fehlgeschlagen",
   "Could not unpack the download": "Der Download konnte nicht entpackt werden",

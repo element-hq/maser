@@ -1,7 +1,6 @@
-//! Self-update (the macOS bundle): poll the releases repo's manifest, offer what is newer (with a
-//! link to its notes, which like the build are in the private repository), and on yes have the
-//! browser fetch the build (a release asset of the private repository: the user's GitHub session is
-//! what may read it), check its signature and swap it for the bundle we run from.
+//! Self-update (the macOS bundle): poll the latest release's manifest, offer what is newer (with a
+//! link to its notes), and on yes have the browser fetch the build (a release asset), check its
+//! signature and swap it for the bundle we run from.
 
 use super::*;
 
@@ -10,9 +9,9 @@ pub(crate) const VERSION: &str = match option_env!("MASER_VERSION") {
     Some(v) => v,
     None => env!("CARGO_PKG_VERSION"),
 };
-/// The public repo the manifest is published to (.github/workflows/release.yml); the builds
-/// themselves stay private.
-const MANIFEST: &str = "https://raw.githubusercontent.com/ara4n/maser-releases/main/latest.json";
+/// The manifest of the latest release (an asset .github/workflows/release.yml attaches).
+const MANIFEST: &str =
+    "https://github.com/element-hq/maser/releases/latest/download/latest.json";
 /// The ed25519 key releases are signed with (its private half is the release workflow's UPDATE_KEY
 /// secret).
 const KEY: &str = "7c5392e61a875f436d8e2e54280731a1ec0599063bc9b0b0575c8bb45d1eff83";
@@ -24,11 +23,10 @@ static CANCEL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::ne
 #[derive(Clone, Deserialize)]
 pub(crate) struct Update {
     pub(crate) version: String,
-    /// The zipped bundle (for a browser signed in to GitHub), and its ed25519 signature (hex).
+    /// The zipped bundle (for the browser to fetch), and its ed25519 signature (hex).
     url: String,
     sig: String,
-    /// The release on GitHub, with what changed: there for those who may see the (private)
-    /// repository.
+    /// The release on GitHub, with what changed.
     pub(crate) notes_url: String,
     /// None: offered. Some(Ok): what is being done. Some(Err): how it failed.
     #[serde(skip)]
@@ -175,9 +173,7 @@ pub(crate) async fn apply(u: Update, ui: UiSender) -> Result<(), String> {
     CANCEL.store(false, std::sync::atomic::Ordering::Relaxed);
     if !signed() {
         open_external(&u.url);
-        say(tr(
-            "Waiting for your browser to download it (signed in to GitHub, with access to maser)…",
-        ));
+        say(tr("Waiting for your browser to download it…"));
         while !signed() {
             if CANCEL.load(std::sync::atomic::Ordering::Relaxed) {
                 return Ok(());

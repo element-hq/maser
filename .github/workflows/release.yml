@@ -1,14 +1,10 @@
 # A tag v* builds maser for macOS (the bundle), Linux and Windows (both x86_64, cross-compiled by
 # cross.sh), signs the macOS bundle for the in-app updater (src/update.rs) and releases all three
-# here (private: the updater has the user's browser fetch it); only the manifest the app polls
-# goes to the public ara4n/maser-releases.
+# here, with the manifest the app polls (latest.json, an asset of the latest release).
 # Run by hand (workflow_dispatch) it only builds, and keeps the builds as the run's artifacts.
 # With the repository variable WEB_DEPLOY=true a tag also builds the web app (web/build.sh) and
 # deploys it to Netlify, which only hosts it.
-# Secrets: DEPS_KEY (read-only deploy key of maser-deps, the sibling checkouts release.sh pushes),
-# OPENMLS_KEY (read-only deploy key of element-hq/openmls-dmls, the SDK's private git dependency),
-# RELEASES_KEY (write deploy key of ara4n/maser-releases), UPDATE_KEY (the ed25519 key updates are signed with),
-# and for the web app NETLIFY_AUTH_TOKEN and NETLIFY_SITE_ID (the site to deploy to).
+# Secrets: UPDATE_KEY (the ed25519 key updates are signed with), and for the web app NETLIFY_AUTH_TOKEN and NETLIFY_SITE_ID (the site to deploy to).
 name: release
 on:
   push:
@@ -26,56 +22,30 @@ jobs:
       matrix:
         os: [macos, linux, windows]
     steps:
-      # (maser-hadron: the name the build with calls knows this checkout by.)
       - uses: actions/checkout@v4
-        with: { path: maser-hadron }
-      - name: Sibling checkouts (the path dependencies, at the commits in deps.lock)
-        env:
-          DEPS_KEY: ${{ secrets.DEPS_KEY }}
-          OPENMLS_KEY: ${{ secrets.OPENMLS_KEY }}
-        run: |
-          echo "MASER_VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
-          (umask 077; echo "$DEPS_KEY" > "$RUNNER_TEMP/deps")
-          export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/deps -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
-          checkouts() {
-            while read -r dir sha; do
-              git init -q "$dir"
-              git -C "$dir" fetch -q --depth 1 git@github.com:maser-deps.git "$sha"
-              git -C "$dir" checkout -q FETCH_HEAD
-            done < "$1"
-          }
-          checkouts maser-hadron/deps.lock
-          # (The build with calls names what it alone builds on.)
-          [ ! -f maser-calls-hadron/deps.lock ] || checkouts maser-calls-hadron/deps.lock
-          # (For cargo: the SDK's one private git dependency, element-hq/openmls-dmls, is fetched with its own key.)
-          (umask 077; echo "$OPENMLS_KEY" > "$RUNNER_TEMP/openmls")
-          echo "GIT_SSH_COMMAND=ssh -i $RUNNER_TEMP/openmls -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new" >> "$GITHUB_ENV"
-          echo "CARGO_NET_GIT_FETCH_WITH_CLI=true" >> "$GITHUB_ENV"
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: maser-hadron -> ${{ matrix.os == 'macos' && 'target' || 'target-cross' }}
+          workspaces: . -> ${{ matrix.os == 'macos' && 'target' || 'target-cross' }}
           key: ${{ matrix.os }}
       - name: Build
-        working-directory: maser-hadron
         run: |
           rustup update stable && rustup default stable
-          # (With calls, where release.sh pushed the crate that has them.)
-          [ ! -d ../maser-calls-hadron ] || export MASER_CALLS=../maser-calls-hadron
-          mkdir ../out
+          echo "MASER_VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"; MASER_VERSION=${GITHUB_REF_NAME#v}
+          mkdir out
           case ${{ matrix.os }} in
           macos)
             # (SQLite compiled in: the SDK wants a newer one than older macOS releases have.)
-            cargo build --release --locked --features bundled-sqlite --target-dir target ${MASER_CALLS:+--manifest-path $MASER_CALLS/Cargo.toml}
+            cargo build --release --locked --features bundled-sqlite --target-dir target
             ./bundle.sh
-            ditto -c -k --keepParent target/release/maser.app "../out/maser-$MASER_VERSION.zip" ;;
+            ditto -c -k --keepParent target/release/maser.app "out/maser-$MASER_VERSION.zip" ;;
           linux)
             brew install zig cargo-zigbuild nasm && rustup target add x86_64-unknown-linux-gnu
             ./cross.sh linux --locked
-            tar czf "../out/maser-$MASER_VERSION-linux-x86_64.tar.gz" -C target-cross/x86_64-unknown-linux-gnu/release maser ;;
+            tar czf "out/maser-$MASER_VERSION-linux-x86_64.tar.gz" -C target-cross/x86_64-unknown-linux-gnu/release maser ;;
           windows)
             brew install zig cargo-zigbuild && rustup target add x86_64-pc-windows-gnu
             ./cross.sh windows --locked
-            zip -j "../out/maser-$MASER_VERSION-windows-x86_64.zip" target-cross/x86_64-pc-windows-gnu/release/maser.exe ;;
+            zip -j "out/maser-$MASER_VERSION-windows-x86_64.zip" target-cross/x86_64-pc-windows-gnu/release/maser.exe ;;
           esac
       - uses: actions/upload-artifact@v4
         with: { name: '${{ matrix.os }}', path: out/* }
@@ -102,58 +72,24 @@ jobs:
           prev=$(git -C maser describe --tags --abbrev=0 "$GITHUB_REF_NAME^" 2>/dev/null || true)
           if [ -n "$prev" ]; then range="$prev..$GITHUB_REF_NAME"; else range="-n30 $GITHUB_REF_NAME"; fi
           git -C maser log --format='- %s' $range > notes.md
-      - name: Release here (the builds and their notes, for those with access)
+      - name: Release (the builds, their notes and the manifest the app polls)
         env:
           GH_TOKEN: ${{ github.token }}
         # (.update: the macOS zip under a name Safari will not unpack on download; it is what the updater takes.)
         run: |
           cp "maser-$MASER_VERSION.zip" "maser-$MASER_VERSION.update"
-          gh release create "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --notes-file notes.md \
-            "maser-$MASER_VERSION.zip" "maser-$MASER_VERSION.update" "maser-$MASER_VERSION-linux-x86_64.tar.gz" "maser-$MASER_VERSION-windows-x86_64.zip"
-      - name: Publish the manifest the app polls (public, the build and its notes are not)
-        env:
-          RELEASES_KEY: ${{ secrets.RELEASES_KEY }}
-        run: |
-          mkdir pub
           jq -n --arg v "$MASER_VERSION" --arg url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/maser-$MASER_VERSION.update" --arg sig "$(cat sig)" \
-            --arg notes_url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$GITHUB_REF_NAME" '{version: $v, url: $url, sig: $sig, notes_url: $notes_url}' > pub/latest.json
-          (umask 077; echo "$RELEASES_KEY" > "$RUNNER_TEMP/releases")
-          export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/releases -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
-          cd pub && git init -q -b main && git add . && git -c user.name=ara4n -c user.email=1294269+ara4n@users.noreply.github.com commit -qm "maser $MASER_VERSION"
-          git push -f git@github.com:ara4n/maser-releases.git main
+            --arg notes_url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$GITHUB_REF_NAME" '{version: $v, url: $url, sig: $sig, notes_url: $notes_url}' > latest.json
+          gh release create "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --notes-file notes.md \
+            "maser-$MASER_VERSION.zip" "maser-$MASER_VERSION.update" "maser-$MASER_VERSION-linux-x86_64.tar.gz" "maser-$MASER_VERSION-windows-x86_64.zip" latest.json
 
   web:
     if: startsWith(github.ref, 'refs/tags/v') && vars.WEB_DEPLOY == 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-        with: { path: maser-hadron }
-      - name: Sibling checkouts (the path dependencies, at the commits in deps.lock)
-        env:
-          DEPS_KEY: ${{ secrets.DEPS_KEY }}
-          OPENMLS_KEY: ${{ secrets.OPENMLS_KEY }}
-        run: |
-          echo "MASER_VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
-          (umask 077; echo "$DEPS_KEY" > "$RUNNER_TEMP/deps")
-          export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/deps -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
-          checkouts() {
-            while read -r dir sha; do
-              git init -q "$dir"
-              git -C "$dir" fetch -q --depth 1 git@github.com:maser-deps.git "$sha"
-              git -C "$dir" checkout -q FETCH_HEAD
-            done < "$1"
-          }
-          checkouts maser-hadron/deps.lock
-          # (The build with calls names what it alone builds on.)
-          [ ! -f maser-calls-hadron/deps.lock ] || checkouts maser-calls-hadron/deps.lock
-          # (For cargo: the SDK's one private git dependency, element-hq/openmls-dmls, is fetched with its own key.)
-          (umask 077; echo "$OPENMLS_KEY" > "$RUNNER_TEMP/openmls")
-          echo "GIT_SSH_COMMAND=ssh -i $RUNNER_TEMP/openmls -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new" >> "$GITHUB_ENV"
-          echo "CARGO_NET_GIT_FETCH_WITH_CLI=true" >> "$GITHUB_ENV"
       - uses: Swatinem/rust-cache@v2
-        with: { workspaces: maser-hadron }
       - name: Tools (wasm-bindgen at the version Cargo.lock has; wasm-opt)
-        working-directory: maser-hadron
         run: |
           rustup update stable && rustup default stable && rustup target add wasm32-unknown-unknown
           v=$(grep -A1 '^name = "wasm-bindgen"$' Cargo.lock | sed -n 's/^version = "\(.*\)"/\1/p')
@@ -163,12 +99,9 @@ jobs:
           curl -sSfL https://github.com/WebAssembly/binaryen/releases/download/version_130/binaryen-version_130-x86_64-linux.tar.gz \
             | tar xz -C "$RUNNER_TEMP/bin" --strip-components 2 --wildcards '*/bin/wasm-opt'
       - name: Build
-        working-directory: maser-hadron
         run: |
-          [ ! -d ../maser-calls-hadron ] || export MASER_CALLS=../maser-calls-hadron
-          web/build.sh release
+          MASER_VERSION=${GITHUB_REF_NAME#v} web/build.sh release
       - name: Deploy
-        working-directory: maser-hadron
         env:
           NETLIFY_AUTH_TOKEN: ${{ secrets.NETLIFY_AUTH_TOKEN }}
           NETLIFY_SITE_ID: ${{ secrets.NETLIFY_SITE_ID }}

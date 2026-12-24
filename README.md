@@ -72,14 +72,14 @@ cargo run --release --features pigeonhole
 
 ## Building
 
-maser builds against patched checkouts of its main dependencies, expected as sibling directories:
+maser builds from this repository alone: cargo fetches its two forked dependencies from their public branches (`Cargo.lock` pins the commits).
 
-| directory | what |
+| dependency | what |
 |---|---|
-| `../matrix-rust-sdk-hadron` | matrix-rust-sdk with hadron and its transports: a worktree of `../matrix-rust-sdk` on branch `maser-hadron`, which is `../sdk-transport`'s branch with maser's SDK patches on top (to take up new commits there: fetch that branch into it and rebase). It uses crates.io's ruma, so there is no `../ruma` and no event allowlist on this branch |
+| [matrix-rust-sdk-tachyon](https://github.com/element-hq/matrix-rust-sdk-tachyon), branch `matthew/maser` | matrix-rust-sdk with hadron and its transports (`matthew/tachyon`), with maser's SDK patches on top. It uses crates.io's ruma |
+| [matrix-rich-text-editor](https://github.com/element-hq/matrix-rich-text-editor), branch `matthew/maser` | the composer's model, with fixes that are open as pull requests there |
 
-These forks are not published yet, so for now the project cannot be built from this repository
-alone.
+To work on either, clone it beside maser and point cargo at it with a `[patch]` section. Calls are not part of this build: they are a crate of their own (`MASER_CALLS` names it to the scripts) that is not published.
 
 ```sh
 cargo run --release        # the bare binary
@@ -134,9 +134,9 @@ caches have loaded for all of the words. Not in the web build yet: rich copy and
 
 `./release.sh <version>` tags a release; GitHub Actions (`.github/workflows/release.yml`) builds
 the macOS bundle and the Linux and Windows binaries (x86_64, by `cross.sh`), signs the bundle with
-the project's ed25519 update key and attaches all three to the GitHub release. A small public manifest ([maser-releases](https://github.com/ara4n/maser-releases)) tells
-running apps that a newer version exists. The app then has the user's browser download the build
-(which needs access to this repository), verifies its signature and replaces itself. Builds are
+the project's ed25519 update key and attaches all three to the GitHub release. The release also carries a small manifest
+(`latest.json`) that tells running apps that a newer version exists. The app then has the user's
+browser download the build, verifies its signature and replaces itself. Builds are
 ad-hoc code signed, not notarised.
 
 ## Testing
@@ -213,3 +213,7 @@ snapshots and timeline diffs to it.
 * [NOTES.md](NOTES.md): implementation notes and history.
 * [RESULTS.md](RESULTS.md): binary size and memory measurements (mostly from the earlier
   blenderui version).
+
+## Licence
+
+[AGPL-3.0-only](LICENSE).

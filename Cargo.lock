@@ -5063,6 +5063,7 @@ dependencies = [
 [[package]]
 name = "matrix-sdk"
 version = "0.21.0"
+source = "git+https://github.com/element-hq/matrix-rust-sdk-tachyon?branch=matthew%2Fmaser#862fba7b8ca296052bf7996a814c8ed48703b3b2"
 dependencies = [
  "anymap3",
  "as_variant",
@@ -5126,6 +5127,7 @@ dependencies = [
 [[package]]
 name = "matrix-sdk-base"
 version = "0.21.0"
+source = "git+https://github.com/element-hq/matrix-rust-sdk-tachyon?branch=matthew%2Fmaser#862fba7b8ca296052bf7996a814c8ed48703b3b2"
 dependencies = [
  "as_variant",
  "async-trait",
@@ -5153,6 +5155,7 @@ dependencies = [
 [[package]]
 name = "matrix-sdk-common"
 version = "0.21.0"
+source = "git+https://github.com/element-hq/matrix-rust-sdk-tachyon?branch=matthew%2Fmaser#862fba7b8ca296052bf7996a814c8ed48703b3b2"
 dependencies = [
  "eyeball-im",
  "futures-core",
@@ -5175,6 +5178,7 @@ dependencies = [
 [[package]]
 name = "matrix-sdk-crypto"
 version = "0.21.0"
+source = "git+https://github.com/element-hq/matrix-rust-sdk-tachyon?branch=matthew%2Fmaser#862fba7b8ca296052bf7996a814c8ed48703b3b2"
 dependencies = [
  "aes 0.9.4",
  "as_variant",
@@ -5212,6 +5216,7 @@ dependencies = [
 [[package]]
 name = "matrix-sdk-indexeddb"
 version = "0.21.0"
+source = "git+https://github.com/element-hq/matrix-rust-sdk-tachyon?branch=matthew%2Fmaser#862fba7b8ca296052bf7996a814c8ed48703b3b2"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -5246,6 +5251,7 @@ dependencies = [
 [[package]]
 name = "matrix-sdk-portable-iroh"
 version = "0.21.0"
+source = "git+https://github.com/element-hq/matrix-rust-sdk-tachyon?branch=matthew%2Fmaser#862fba7b8ca296052bf7996a814c8ed48703b3b2"
 dependencies = [
  "async-trait",
  "futures-util",
@@ -5263,6 +5269,7 @@ dependencies = [
 [[package]]
 name = "matrix-sdk-portable-pigeonhole"
 version = "0.21.0"
+source = "git+https://github.com/element-hq/matrix-rust-sdk-tachyon?branch=matthew%2Fmaser#862fba7b8ca296052bf7996a814c8ed48703b3b2"
 dependencies = [
  "async-trait",
  "flate2",
@@ -5280,6 +5287,7 @@ dependencies = [
 [[package]]
 name = "matrix-sdk-search"
 version = "0.21.0"
+source = "git+https://github.com/element-hq/matrix-rust-sdk-tachyon?branch=matthew%2Fmaser#862fba7b8ca296052bf7996a814c8ed48703b3b2"
 dependencies = [
  "aes 0.9.4",
  "ctr 0.10.1",
@@ -5298,6 +5306,7 @@ dependencies = [
 [[package]]
 name = "matrix-sdk-sqlite"
 version = "0.21.0"
+source = "git+https://github.com/element-hq/matrix-rust-sdk-tachyon?branch=matthew%2Fmaser#862fba7b8ca296052bf7996a814c8ed48703b3b2"
 dependencies = [
  "as_variant",
  "async-trait",
@@ -5327,6 +5336,7 @@ dependencies = [
 [[package]]
 name = "matrix-sdk-store-encryption"
 version = "0.21.0"
+source = "git+https://github.com/element-hq/matrix-rust-sdk-tachyon?branch=matthew%2Fmaser#862fba7b8ca296052bf7996a814c8ed48703b3b2"
 dependencies = [
  "base64 0.23.1",
  "blake3",
@@ -5348,6 +5358,7 @@ dependencies = [
 [[package]]
 name = "matrix-sdk-ui"
 version = "0.21.0"
+source = "git+https://github.com/element-hq/matrix-rust-sdk-tachyon?branch=matthew%2Fmaser#862fba7b8ca296052bf7996a814c8ed48703b3b2"
 dependencies = [
  "as_variant",
  "async-rx",
@@ -5424,6 +5435,7 @@ dependencies = [
 [[package]]
 name = "matrix_mentions"
 version = "0.1.0"
+source = "git+https://github.com/element-hq/matrix-rich-text-editor?branch=matthew%2Fmaser#1a90cb6c036f824809cafe2d86e2cb84f9ae58b5"
 dependencies = [
  "cfg-if",
  "ruma-common 0.15.4",
@@ -6492,7 +6504,7 @@ checksum = "c08d65885ee38876c4f86fa503fb49d7b507c2b62552df7c70b2fce627e06381"
 [[package]]
 name = "openmls"
 version = "0.6.1"
-source = "git+ssh://git@github.com/element-hq/openmls-dmls.git?rev=d84fab98b1190782d248672aebdecef3d714fc2c#d84fab98b1190782d248672aebdecef3d714fc2c"
+source = "git+https://github.com/element-hq/openmls-dmls?rev=6f11d03f8d76d30788b92f9e0143a66c931897ac#6f11d03f8d76d30788b92f9e0143a66c931897ac"
 dependencies = [
  "fluvio-wasm-timer",
  "getrandom 0.2.17",
@@ -6507,7 +6519,7 @@ dependencies = [
 [[package]]
 name = "openmls_basic_credential"
 version = "0.3.0"
-source = "git+ssh://git@github.com/element-hq/openmls-dmls.git?rev=d84fab98b1190782d248672aebdecef3d714fc2c#d84fab98b1190782d248672aebdecef3d714fc2c"
+source = "git+https://github.com/element-hq/openmls-dmls?rev=6f11d03f8d76d30788b92f9e0143a66c931897ac#6f11d03f8d76d30788b92f9e0143a66c931897ac"
 dependencies = [
  "ed25519-dalek 2.2.0",
  "openmls_traits",
@@ -6520,7 +6532,7 @@ dependencies = [
 [[package]]
 name = "openmls_libcrux_crypto"
 version = "0.2.0"
-source = "git+ssh://git@github.com/element-hq/openmls-dmls.git?rev=d84fab98b1190782d248672aebdecef3d714fc2c#d84fab98b1190782d248672aebdecef3d714fc2c"
+source = "git+https://github.com/element-hq/openmls-dmls?rev=6f11d03f8d76d30788b92f9e0143a66c931897ac#6f11d03f8d76d30788b92f9e0143a66c931897ac"
 dependencies = [
  "hpke-rs",
  "hpke-rs-crypto",
@@ -6539,7 +6551,7 @@ dependencies = [
 [[package]]
 name = "openmls_memory_storage"
 version = "0.3.0"
-source = "git+ssh://git@github.com/element-hq/openmls-dmls.git?rev=d84fab98b1190782d248672aebdecef3d714fc2c#d84fab98b1190782d248672aebdecef3d714fc2c"
+source = "git+https://github.com/element-hq/openmls-dmls?rev=6f11d03f8d76d30788b92f9e0143a66c931897ac#6f11d03f8d76d30788b92f9e0143a66c931897ac"
 dependencies = [
  "log",
  "openmls_traits",
@@ -6551,7 +6563,7 @@ dependencies = [
 [[package]]
 name = "openmls_rust_crypto"
 version = "0.3.0"
-source = "git+ssh://git@github.com/element-hq/openmls-dmls.git?rev=d84fab98b1190782d248672aebdecef3d714fc2c#d84fab98b1190782d248672aebdecef3d714fc2c"
+source = "git+https://github.com/element-hq/openmls-dmls?rev=6f11d03f8d76d30788b92f9e0143a66c931897ac#6f11d03f8d76d30788b92f9e0143a66c931897ac"
 dependencies = [
  "aes-gcm 0.10.3",
  "chacha20poly1305 0.10.1",
@@ -6576,7 +6588,7 @@ dependencies = [
 [[package]]
 name = "openmls_traits"
 version = "0.4.0"
-source = "git+ssh://git@github.com/element-hq/openmls-dmls.git?rev=d84fab98b1190782d248672aebdecef3d714fc2c#d84fab98b1190782d248672aebdecef3d714fc2c"
+source = "git+https://github.com/element-hq/openmls-dmls?rev=6f11d03f8d76d30788b92f9e0143a66c931897ac#6f11d03f8d76d30788b92f9e0143a66c931897ac"
 dependencies = [
  "serde",
  "tls_codec 0.4.2",
@@ -11149,6 +11161,7 @@ dependencies = [
 [[package]]
 name = "wysiwyg"
 version = "2.42.1"
+source = "git+https://github.com/element-hq/matrix-rich-text-editor?branch=matthew%2Fmaser#1a90cb6c036f824809cafe2d86e2cb84f9ae58b5"
 dependencies = [
  "cfg-if",
  "email_address",

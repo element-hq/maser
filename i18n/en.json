@@ -297,7 +297,7 @@
   "The release has no valid signature": "The release has no valid signature",
   "The release has no download": "The release has no download",
   "No home folder": "No home folder",
-  "Waiting for your browser to download it (signed in to GitHub, with access to maser)…": "Waiting for your browser to download it (signed in to GitHub, with access to maser)…",
+  "Waiting for your browser to download it…": "Waiting for your browser to download it…",
   "Installing…": "Installing…",
   "Could not unpack beside the app": "Could not unpack beside the app",
   "Could not unpack the download": "Could not unpack the download",

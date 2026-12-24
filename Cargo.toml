@@ -1,22 +1,22 @@
 [package]
 name = "maser"
 version = "0.1.26"
+license = "AGPL-3.0-only"
 edition = "2024"
 publish = false
 
 [dependencies]
-# The hadron stack: ../matrix-rust-sdk-hadron is a worktree of ../matrix-rust-sdk on branch
-# `maser-hadron` (../sdk-transport's branch with maser's SDK patches on top), on
-# crates.io ruma (no ../ruma, so no event allowlist). experimental-portable: hadron rooms (MLS, held
+# The hadron stack: element-hq/matrix-rust-sdk-tachyon's branch matthew/maser (matthew/tachyon with
+# maser's SDK patches on top), on crates.io ruma (no ../ruma, so no event allowlist). experimental-portable: hadron rooms (MLS, held
 # by their members' devices) and the seam their transports plug into (src/transport.rs).
-matrix-sdk = { path = "../matrix-rust-sdk-hadron/crates/matrix-sdk", default-features = false, features = ["e2e-encryption", "markdown", "experimental-portable"] }
-matrix-sdk-base = { path = "../matrix-rust-sdk-hadron/crates/matrix-sdk-base", default-features = false }
+matrix-sdk = { git = "https://github.com/element-hq/matrix-rust-sdk-tachyon", branch = "matthew/maser", default-features = false, features = ["e2e-encryption", "markdown", "experimental-portable"] }
+matrix-sdk-base = { git = "https://github.com/element-hq/matrix-rust-sdk-tachyon", branch = "matthew/maser", default-features = false }
 # spawn, sleep and JoinHandle that are tokio's natively and the page's event loop in a browser.
-matrix-sdk-common = { path = "../matrix-rust-sdk-hadron/crates/matrix-sdk-common", default-features = false }
+matrix-sdk-common = { git = "https://github.com/element-hq/matrix-rust-sdk-tachyon", branch = "matthew/maser", default-features = false }
 # std's Instant and SystemTime (which panic on wasm32-unknown-unknown), and the browser's clock there.
 web-time = "1"
 # `html`: ruma-html (html5ever) parses + sanitises formatted bodies for rich text.
-matrix-sdk-ui = { path = "../matrix-rust-sdk-hadron/crates/matrix-sdk-ui", default-features = false }
+matrix-sdk-ui = { git = "https://github.com/element-hq/matrix-rust-sdk-tachyon", branch = "matthew/maser", default-features = false }
 # eframe with the GL backend (wgpu is far larger); accesskit for screen readers; system_fonts
 # for monospace, other scripts and the platform colour emoji font (color_fonts renders them).
 # No default_fonts: Inter is bundled instead (assets/fonts).
@@ -48,7 +48,7 @@ mime = "0.3"
 # The Unicode emoji and their names, for the picker (already in the graph via matrix-sdk-ui).
 emojis = "0.9"
 # The rich text composer (a spike): Element's editor model, from a sibling checkout.
-wysiwyg = { path = "../matrix-rich-text-editor/crates/wysiwyg" }
+wysiwyg = { git = "https://github.com/element-hq/matrix-rich-text-editor", branch = "matthew/maser" }
 widestring = "1"
 # Voice messages are Opus in Ogg: the container.
 ogg = "0.9"
@@ -63,13 +63,13 @@ whatlang = "0.16"
 flate2 = { version = "1", optional = true }
 # The SDK's log lines, on stderr with ours (so in ~/.maser/maser.log, which "Report a problem" sends).
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "env-filter", "std"] }
-matrix-sdk = { path = "../matrix-rust-sdk-hadron/crates/matrix-sdk", default-features = false, features = ["experimental-search"] }
+matrix-sdk = { git = "https://github.com/element-hq/matrix-rust-sdk-tachyon", branch = "matthew/maser", default-features = false, features = ["experimental-search"] }
 eframe = { version = "0.37", default-features = false, features = ["clipboard", "links", "system_fonts"] }
 tokio = { version = "1", features = ["rt-multi-thread"] }
 # State, crypto, event-cache (offline history) and media (avatars/thumbnails offline) stores.
 # System libsqlite3 (macOS ships one): the `bundled` feature would compile sqlite in.
 # experimental-photon: hadron rooms' DAG tables (matrix-sdk turns it on only in a store of its own).
-matrix-sdk-sqlite = { path = "../matrix-rust-sdk-hadron/crates/matrix-sdk-sqlite", default-features = false, features = ["state-store", "crypto-store", "event-cache-store", "media-store", "experimental-photon"] }
+matrix-sdk-sqlite = { git = "https://github.com/element-hq/matrix-rust-sdk-tachyon", branch = "matthew/maser", default-features = false, features = ["state-store", "crypto-store", "event-cache-store", "media-store", "experimental-photon"] }
 # reqwest is built with `rustls-no-provider`; ring is much smaller than the default aws-lc-rs.
 rustls = { version = "0.23", default-features = false, features = ["ring"] }
 # Release signatures (update.rs); already in the tree via the SDK's crypto.
@@ -77,8 +77,8 @@ ed25519-dalek = { version = "3", default-features = false }
 # Hadron's transports besides Matrix itself (src/transport.rs), native only. iroh: a direct route
 # between devices beside the homeserver. Pigeonhole: the Katzenpost mixnet in the homeserver's
 # place; it links pigeonhole_protocols, which is AGPL-3.0-only, and so is a binary built with it.
-matrix-sdk-portable-iroh = { path = "../matrix-rust-sdk-hadron/crates/matrix-sdk-portable-iroh", optional = true }
-matrix-sdk-portable-pigeonhole = { path = "../matrix-rust-sdk-hadron/crates/matrix-sdk-portable-pigeonhole", optional = true }
+matrix-sdk-portable-iroh = { git = "https://github.com/element-hq/matrix-rust-sdk-tachyon", branch = "matthew/maser", optional = true }
+matrix-sdk-portable-pigeonhole = { git = "https://github.com/element-hq/matrix-rust-sdk-tachyon", branch = "matthew/maser", optional = true }
 # Microphone capture and playback.
 cpal = "0.15"
 # Native file picker for attachments (Linux adds the portal backend below).
@@ -93,10 +93,10 @@ rusty_ffmpeg = { version = "0.17", optional = true }
 
 # The web build (web/build.sh): IndexedDB stores, the browser's fetch, media and codecs.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-matrix-sdk = { path = "../matrix-rust-sdk-hadron/crates/matrix-sdk", default-features = false, features = ["js", "indexeddb"] }
-matrix-sdk-base = { path = "../matrix-rust-sdk-hadron/crates/matrix-sdk-base", default-features = false, features = ["js"] }
-matrix-sdk-ui = { path = "../matrix-rust-sdk-hadron/crates/matrix-sdk-ui", default-features = false, features = ["js"] }
-matrix-sdk-common = { path = "../matrix-rust-sdk-hadron/crates/matrix-sdk-common", default-features = false, features = ["js"] }
+matrix-sdk = { git = "https://github.com/element-hq/matrix-rust-sdk-tachyon", branch = "matthew/maser", default-features = false, features = ["js", "indexeddb"] }
+matrix-sdk-base = { git = "https://github.com/element-hq/matrix-rust-sdk-tachyon", branch = "matthew/maser", default-features = false, features = ["js"] }
+matrix-sdk-ui = { git = "https://github.com/element-hq/matrix-rust-sdk-tachyon", branch = "matthew/maser", default-features = false, features = ["js"] }
+matrix-sdk-common = { git = "https://github.com/element-hq/matrix-rust-sdk-tachyon", branch = "matthew/maser", default-features = false, features = ["js"] }
 # No system fonts in a browser: egui's own emoji and symbol fonts.
 eframe = { version = "0.37", default-features = false, features = ["default_fonts"] }
 chrono = { version = "0.4", default-features = false, features = ["wasmbind"] }

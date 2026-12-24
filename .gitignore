@@ -3,3 +3,4 @@ target-nightly
 target-cross
 target-cross-win
 web/dist
+.DS_Store

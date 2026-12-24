@@ -7,7 +7,7 @@ maser began on [blenderui](https://crates.io/crates/blenderui) (Blender's UI too
 egui. The opening, "Architecture", "Build & measure" and "Known gaps" sections describe the
 blenderui version and are history; "Branch `egui`" describes the client as it is now.
 
-Desktop sibling of [laser](../laser): how small (binary and RSS)
+Desktop sibling of laser: how small (binary and RSS)
 can a native Matrix client be on matrix-rust-sdk, with
 [blenderui](https://crates.io/crates/blenderui) (Blender's UI toolkit via a C
 kit, gpui-style Rust API) instead of a web view?
@@ -357,7 +357,7 @@ transports", "Building"). What the port took, and what the transports ask of an 
   is `client.joined_rooms()` on a tick, which needs no sync.
 * Tested 2026-12-20, two instances each: Matrix to-device (the :8028 Synapse, which knows
   nothing of hadron) and the same with `MASER_IROH=lan`; Pigeonhole on the local docker mixnet
-  (`../portable-matrix/katzenpost/local.sh`, daemon at 127.0.0.1:33000,
+  (`katzenpost/local.sh` in [portable-matrix](https://github.com/element-hq/portable-matrix), daemon at 127.0.0.1:33000,
   which wants a few minutes after starting before it has a PKI document).
 
 ## Known gaps
