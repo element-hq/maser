@@ -10,8 +10,7 @@ pub(crate) const VERSION: &str = match option_env!("MASER_VERSION") {
     None => env!("CARGO_PKG_VERSION"),
 };
 /// The manifest of the latest release (an asset .github/workflows/release.yml attaches).
-const MANIFEST: &str =
-    "https://github.com/element-hq/maser/releases/latest/download/latest.json";
+const MANIFEST: &str = "https://github.com/element-hq/maser/releases/latest/download/latest.json";
 /// The ed25519 key releases are signed with (its private half is the release workflow's UPDATE_KEY
 /// secret).
 const KEY: &str = "7c5392e61a875f436d8e2e54280731a1ec0599063bc9b0b0575c8bb45d1eff83";

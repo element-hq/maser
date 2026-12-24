@@ -2099,7 +2099,10 @@ pub(crate) async fn oidc_login(client: &Client) -> anyhow_lite::Result<()> {
             vec![OAuthGrantType::AuthorizationCode {
                 redirect_uris: vec![redirect.clone()],
             }],
-            Localized::new(Url::parse("https://github.com/element-hq/maser").unwrap(), None),
+            Localized::new(
+                Url::parse("https://github.com/element-hq/maser").unwrap(),
+                None,
+            ),
         )
     };
     let registration = ClientRegistrationData {
